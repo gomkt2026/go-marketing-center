@@ -18,6 +18,10 @@ p{margin:0 0 12px}
 .person:first-child{border-top:0}
 .person b{display:block}
 .person small{color:var(--muted)}
+.who{display:flex;gap:10px;align-items:center}
+.thumb{width:48px;height:64px;object-fit:cover;border-radius:8px;background:#E4E8EF}
+.actions{display:flex;gap:8px;align-items:center;flex:none}
+input[type=file]{font-size:13px}
 a.btn,button{font:inherit;border:0;border-radius:10px;background:var(--ink);color:#fff;font-weight:800;padding:8px 12px;text-decoration:none;cursor:pointer}
 button.ghost{background:#F4F7FB;color:var(--ink)}
 form{display:grid;gap:10px}
@@ -53,6 +57,8 @@ input,textarea{font:inherit;border:1px solid var(--line);border-radius:10px;padd
       </div>
       <label>個人網站，沒有就留白<input name="website" type="url" placeholder="https://" maxlength="200"></label>
       <label>封面上的一句話<input name="lede" maxlength="160" placeholder="精準、效率、信任。"></label>
+      <label>照片，沒有就留白<input name="photo" type="file" accept="image/jpeg,image/png"></label>
+      <p class="note">直式人像、JPG 或 PNG、2MB 以內。有照片時，LINE 名片會用這張當背景。</p>
       <button type="submit">建立名片</button>
       <p id="msg"></p>
     </form>
@@ -64,6 +70,8 @@ const form = document.getElementById("form");
 const note = document.getElementById("login-note");
 const msg = document.getElementById("msg");
 let builtin = new Set();
+let canEdit = false;
+let lastPeople = [];
 
 function pathOf(person){
   return person.slug === "chen" ? "/card/" : "/card/" + person.slug;
@@ -77,25 +85,49 @@ function render(people){
   people.forEach(person=>{
     const row = document.createElement("div");
     row.className = "person";
+    const who = document.createElement("div");
+    who.className = "who";
+    if(person.photo){
+      const img = document.createElement("img");
+      img.className = "thumb";
+      img.alt = "";
+      img.src = person.photo;
+      who.append(img);
+    }
     const text = document.createElement("div");
     const title = document.createElement("b");
     title.textContent = person.name + (person.role ? "　" + person.role : "");
     const sub = document.createElement("small");
     sub.textContent = location.origin + pathOf(person);
     text.append(title, sub);
+    who.append(text);
+    const actions = document.createElement("div");
+    actions.className = "actions";
     const open = document.createElement("a");
     open.className = "btn";
     open.href = pathOf(person);
     open.textContent = "打開";
-    row.append(text, open);
+    actions.append(open);
+    if(canEdit){
+      const pick = document.createElement("input");
+      pick.type = "file";
+      pick.accept = "image/jpeg,image/png";
+      pick.title = person.photo ? "換照片" : "上傳照片";
+      pick.onchange = () => {
+        const file = pick.files && pick.files[0];
+        if(file) uploadPhoto(person.slug, file);
+      };
+      actions.append(pick);
+    }
     if(!builtin.has(person.slug)){
       const del = document.createElement("button");
       del.className = "ghost";
       del.type = "button";
       del.textContent = "刪除";
       del.onclick = () => remove(person.slug);
-      row.append(del);
+      actions.append(del);
     }
+    row.append(who, actions);
     list.append(row);
   });
 }
@@ -111,7 +143,8 @@ async function load(){
     data = {people, builtin:people.map(p=>p.slug)};
   }
   builtin = new Set(data.builtin || []);
-  render(data.people || []);
+  lastPeople = data.people || [];
+  render(lastPeople);
 }
 async function session(){
   try{
@@ -120,6 +153,8 @@ async function session(){
     if(data.user){
       note.hidden = true;
       form.hidden = false;
+      canEdit = true;
+      if(lastPeople.length) render(lastPeople);
       return;
     }
   }catch(e){}
@@ -134,10 +169,27 @@ async function remove(slug){
   }
   await load();
 }
+async function uploadPhoto(slug, file){
+  msg.textContent = "照片上傳中…";
+  const body = new FormData();
+  body.set("slug", slug);
+  body.set("file", file);
+  const res = await fetch("/api/cards/photo", {method:"POST", credentials:"include", body});
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok){
+    msg.textContent = data.error || "照片沒有存進去";
+    return false;
+  }
+  msg.textContent = "照片已換上。重新轉傳名片後，LINE 會用這張當背景。";
+  await load();
+  return true;
+}
 form.addEventListener("submit", async (event)=>{
   event.preventDefault();
   msg.textContent = "建立中…";
   const body = Object.fromEntries(new FormData(form).entries());
+  delete body.photo;
+  const photo = form.photo.files && form.photo.files[0];
   const res = await fetch("/api/cards", {
     method:"POST",
     credentials:"include",
@@ -150,6 +202,10 @@ form.addEventListener("submit", async (event)=>{
     return;
   }
   form.reset();
+  if(photo){
+    await uploadPhoto(data.person.slug, photo);
+    return;
+  }
   msg.textContent = "已建立 " + data.url;
   await load();
 });

@@ -1,7 +1,7 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../_shared/env';
 import { requireAuth } from '../../_shared/auth';
-import { cardPath, parseCardPerson, upsertCardPerson } from '../../_shared/card-people';
+import { cardPath, listCardPeople, parseCardPerson, upsertCardPerson } from '../../_shared/card-people';
 import { error, json } from '../../_shared/response';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -18,6 +18,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!parsed.ok) return error(parsed.error, 400);
 
   try {
+    if (!parsed.value.photo) {
+      const { people } = await listCardPeople(context.request, context.env);
+      const existing = people.find((person) => person.slug === parsed.value.slug);
+      if (existing?.photo) parsed.value.photo = existing.photo;
+    }
     await upsertCardPerson(context.env, parsed.value);
     const origin = new URL(context.request.url).origin;
     return json({ ok: true, person: parsed.value, url: origin + cardPath(parsed.value) }, 201);

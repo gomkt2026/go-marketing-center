@@ -1256,6 +1256,7 @@ CREATE TABLE card_people (
   lede           TEXT NOT NULL DEFAULT '',
   quote          TEXT NOT NULL DEFAULT '',
   quote_by       TEXT NOT NULL DEFAULT '',
+  photo          TEXT NOT NULL DEFAULT '',
   updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 

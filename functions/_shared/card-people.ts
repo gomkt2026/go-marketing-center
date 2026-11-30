@@ -14,6 +14,7 @@ export interface CardPerson {
   lede: string;
   quote: string;
   quoteBy: string;
+  photo: string;
 }
 
 const RESERVED = new Set(['staff', 'index', 'api', 'people', 'card', 'showcase']);
@@ -30,6 +31,14 @@ export function cardPath(person: CardPerson): string {
 
 function clip(value: unknown, max: number): string {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+
+function cleanPhoto(value: unknown): string {
+  const photo = clip(value, 300);
+  if (!photo) return '';
+  if (/^https:\/\/[^\s]+$/i.test(photo)) return photo;
+  if (/^\/(?:card\/portraits|api\/media\/card-portraits)\/[a-z0-9-]+\.(?:jpg|jpeg|png)$/i.test(photo)) return photo;
+  return '';
 }
 
 export function displayPhone(raw: string): string {
@@ -87,6 +96,7 @@ export function parseCardPerson(body: Record<string, unknown>): { ok: true; valu
       lede: lede || '匠管股份有限公司。',
       quote,
       quoteBy,
+      photo: cleanPhoto(body.photo),
     },
   };
 }
@@ -105,6 +115,7 @@ function fromRow(row: Record<string, unknown>): CardPerson {
     lede: String(row.lede || ''),
     quote: String(row.quote || ''),
     quoteBy: String(row.quote_by || ''),
+    photo: cleanPhoto(row.photo),
   };
 }
 
@@ -137,9 +148,11 @@ export async function ensureCardPeople(env: Env): Promise<void> {
       lede           TEXT NOT NULL DEFAULT '',
       quote          TEXT NOT NULL DEFAULT '',
       quote_by       TEXT NOT NULL DEFAULT '',
+      photo          TEXT NOT NULL DEFAULT '',
       updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `;
+  await sql`ALTER TABLE card_people ADD COLUMN IF NOT EXISTS photo TEXT NOT NULL DEFAULT ''`;
 }
 
 export async function listCardPeople(request: Request, env: Env): Promise<{ people: CardPerson[]; builtin: string[] }> {
@@ -151,7 +164,7 @@ export async function listCardPeople(request: Request, env: Env): Promise<{ peop
     const sql = getSql(env);
     const rows = await sql`
       SELECT slug, name, role, employee_no, phone, phone_display, email,
-             website, website_label, lede, quote, quote_by
+             website, website_label, lede, quote, quote_by, photo
       FROM card_people
       ORDER BY updated_at ASC
     `;
@@ -170,12 +183,12 @@ export async function upsertCardPerson(env: Env, person: CardPerson): Promise<vo
   await sql`
     INSERT INTO card_people (
       slug, name, role, employee_no, phone, phone_display, email,
-      website, website_label, lede, quote, quote_by, updated_at
+      website, website_label, lede, quote, quote_by, photo, updated_at
     ) VALUES (
       ${person.slug}, ${person.name}, ${person.role}, ${person.employeeNo},
       ${person.phone}, ${person.phoneDisplay}, ${person.email},
       ${person.website}, ${person.websiteLabel}, ${person.lede},
-      ${person.quote}, ${person.quoteBy}, now()
+      ${person.quote}, ${person.quoteBy}, ${person.photo}, now()
     )
     ON CONFLICT (slug) DO UPDATE SET
       name = EXCLUDED.name,
@@ -189,6 +202,7 @@ export async function upsertCardPerson(env: Env, person: CardPerson): Promise<vo
       lede = EXCLUDED.lede,
       quote = EXCLUDED.quote,
       quote_by = EXCLUDED.quote_by,
+      photo = EXCLUDED.photo,
       updated_at = now()
   `;
 }

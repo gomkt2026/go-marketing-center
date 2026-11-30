@@ -102,6 +102,14 @@ img{display:block;max-width:100%}
 .brand.homigo .pair a.site{background:#8A6000}
 .brand.washgo .pair a.site{background:#1F4E9A}
 .more{grid-column:1 / -1;font-size:13px;font-weight:700;color:#1F4E9A}
+.portrait{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end;padding:16px 16px 12px;color:#fff;background:linear-gradient(180deg,rgba(12,18,32,0) 46%,rgba(12,18,32,.28) 70%,rgba(12,18,32,.88) 100%),var(--shot) center 8%/cover no-repeat}
+.portrait h2{margin:0;font-size:28px;line-height:1.15;font-weight:900}
+.portrait .role{margin:2px 0 0;font-size:14px;font-weight:700}
+.portrait .co{margin:2px 0 0;font-size:12px;opacity:.88}
+.portrait .quote{margin:8px 0 0;color:#fff;font-size:13px}
+.portrait .quote span{color:rgba(255,255,255,.82)}
+.portrait .facts{margin:8px 0 0}
+.portrait .facts a,.portrait .facts span{color:#fff}
 .foot{flex:none;padding:6px 16px 10px;background:#fff;display:flex;flex-direction:column;align-items:stretch;gap:0}
 .cta{border:0;border-radius:10px;background:var(--btn,#17213A);color:#fff;font-weight:900;font-size:16px;padding:10px 14px;text-align:center;text-decoration:none}
 .card.taskgo{--btn:#C6530A}
@@ -208,6 +216,7 @@ const CARDS = [
   {
     id:"me", theme:"navy", short:"名片", title:"匠管", en:"INFORCRAFT", mark:"匠",
     who:{mark:"陳", name:"陳炳寬", role:"執行長"},
+    photo:"/card/portraits/chen.jpg",
     lede:"三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。",
     quote:["「系統到底好不好，不是我們自己說了算，而是現場每天願不願意用。」","陳炳寬 · 經濟日報"],
     facts:[
@@ -390,6 +399,7 @@ function applyPerson(p){
   SLUG = p.slug;
   const me = CARDS[0];
   me.who = {mark:(p.name || "匠").slice(0,1), name:p.name, role:p.role || ""};
+  me.photo = p.photo || "";
   me.lede = p.lede || "匠管股份有限公司。";
   me.quote = p.quote ? [p.quote, p.quoteBy || p.name] : null;
   const facts = [{t:companyLine(p), href:ch("method","mt-about")}];
@@ -425,6 +435,7 @@ function applyPerson(p){
 function applyMissing(){
   const me = CARDS[0];
   me.who = {mark:"?", name:"找不到這張名片", role:""};
+  me.photo = "";
   me.lede = "這位同事還沒有名片。請向匠管確認網址，或到名冊新增。";
   me.quote = null;
   me.facts = [{t:"看同事名冊", href:"/card/staff"}];
@@ -471,8 +482,39 @@ function row(item){
   node.append(el("i",{text:"›","aria-hidden":"true"}));
   return node;
 }
+function factsList(items){
+  const ul = el("ul",{class:"facts"});
+  (items||[]).forEach(f=>{
+    if(!f.href){ ul.append(el("li",{},[el("span",{text:f.t})])); return; }
+    const a = el("a",{text:f.t});
+    bind(a, f);
+    ul.append(el("li",{},[a]));
+  });
+  return ul;
+}
 function cardEl(c){
   const article = el("article", {class:"card "+c.theme, id:"card-"+c.id, "aria-label":c.short});
+  if(c.photo && c.who){
+    const hero = el("div",{class:"portrait"});
+    hero.style.setProperty("--shot", "url(\""+String(c.photo).replace(/["\\]/g,"")+"\")");
+    hero.append(el("h2",{text:c.who.name}));
+    if(c.who.role) hero.append(el("p",{class:"role", text:c.who.role}));
+    const company = (c.facts||[]).find(f=>f.t && f.t.indexOf("匠管")===0);
+    if(company) hero.append(el("p",{class:"co", text:company.t}));
+    if(c.quote) hero.append(el("p",{class:"quote"}, [document.createTextNode(c.quote[0]), el("span",{text:c.quote[1]})]));
+    const rest = (c.facts||[]).filter(f=>f!==company);
+    const foot = el("div",{class:"foot"});
+    if(c.cta){
+      const primary = c.cta.href ? el("a",{class:"cta", text:c.cta.t}) : el("button",{class:"cta", type:"button", text:c.cta.t});
+      bind(primary, c.cta);
+      foot.append(primary);
+    }
+    const linked = new Set((c.links||[]).map(l=>l.href).filter(Boolean));
+    rest.filter(f=>f.href && !linked.has(f.href)).forEach(f=>foot.append(action(f,"textlink",f.t)));
+    (c.links||[]).forEach(l=>foot.append(action(l,"textlink",l.t)));
+    article.append(hero, foot);
+    return article;
+  }
   const head = el("div", {class:"head"});
   if(c.logo) head.append(el("span",{class:"plate"}, [el("img",{src:c.logo, alt:""})]));
   else head.append(el("span",{class:"monogram","aria-hidden":"true", text:c.mark}));
@@ -603,6 +645,12 @@ function liffOpenUrl(){
   return "https://liff.line.me/" + LIFF_ID + "?" + q.toString();
 }
 const BEN_IG = "https://www.instagram.com/ben.shoots.only/";
+function absolutePhoto(url){
+  if(!url) return "";
+  if(/^https:\/\//i.test(url)) return url;
+  if(url.charAt(0)==="/") return "https://go-marketing-center.pages.dev" + url;
+  return "";
+}
 function uriBtn(label, uri, color){
   return {type:"button", style:"primary", color:color || "#17213A", height:"sm", action:{type:"uri", label, uri}};
 }
@@ -654,6 +702,31 @@ function flexCard(n, total, band, header, lines, buttons){
     }
   };
 }
+function photoBubble(n, total, url, lines, buttons){
+  return {
+    type:"bubble", size:"mega",
+    styles:{footer:{backgroundColor:"#FFFFFF", separator:true, separatorColor:"#E4E8EF"}},
+    body:{
+      type:"box", layout:"vertical", paddingAll:"0px",
+      contents:[
+        {type:"image", url:url, size:"full", aspectRatio:"3:4", aspectMode:"cover"},
+        {
+          type:"box", layout:"vertical", position:"absolute",
+          offsetBottom:"0px", offsetStart:"0px", offsetEnd:"0px",
+          paddingAll:"16px", spacing:"xs", backgroundColor:"#17213A",
+          contents:lines.filter(Boolean)
+        }
+      ]
+    },
+    footer:{
+      type:"box", layout:"vertical", spacing:"sm", paddingAll:"12px",
+      contents:[
+        {type:"text", text:n + " / " + total, size:"xxs", color:"#8A93A3", align:"center"},
+        ...buttons.filter(Boolean)
+      ]
+    }
+  };
+}
 function brandBlock(color, name, sub, btnColor, siteLabel, siteUri, lineUri){
   return {
     type:"box", layout:"vertical", spacing:"sm", margin:"lg",
@@ -677,7 +750,7 @@ function brandBlock(color, name, sub, btnColor, siteLabel, siteUri, lineUri){
   };
 }
 function flexMessage(){
-  const p = ACTIVE || {slug:"chen", name:"陳炳寬", role:"執行長", employeeNo:"", phone:"0972395117", phoneDisplay:"0972-395-117", email:"Service@inforcraft.com.tw", lede:"三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。", quote:"「系統到底好不好，不是我們自己說了算，而是現場每天願不願意用。」", quoteBy:"陳炳寬 · 經濟日報"};
+  const p = ACTIVE || {slug:"chen", name:"陳炳寬", role:"執行長", employeeNo:"", phone:"0972395117", phoneDisplay:"0972-395-117", email:"Service@inforcraft.com.tw", lede:"三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。", quote:"「系統到底好不好，不是我們自己說了算，而是現場每天願不願意用。」", quoteBy:"陳炳寬 · 經濟日報", photo:"/card/portraits/chen.jpg"};
   const name = p.name;
   const role = p.role || "";
   const co = companyLine(p);
@@ -685,12 +758,27 @@ function flexMessage(){
   const tel = "tel:" + String(p.phone || "").replace(/\D/g,"");
   const mail = p.email || "";
   const ig = p.slug === "chen" ? BEN_IG : "";
+  const portrait = absolutePhoto(p.photo);
   const share = liffOpenUrl();
   const book = "https://go-marketing-center.pages.dev/showcase/";
   const deck = location.origin + "/card/" + (p.slug && p.slug !== "chen" ? "?p=" + p.slug : "") + "#sites";
   const shareBtn = linkBtn("分享名片", share);
-  const bubbles = [
-    flexCard(1, 6, "#17213A", bandHeader("匠", "匠管", "INFORCRAFT", "#FFFFFF"), [
+  const profileButtons = [
+    uriBtn("看三個網站", deck),
+    ig ? uriBtn("IG 只拍片不剪片", ig, "#1F4E9A") : null,
+    phone ? linkBtn("打電話", tel) : null,
+    linkBtn("看服務展示書", book),
+    shareBtn
+  ];
+  const profileCard = portrait
+    ? photoBubble(1, 6, portrait, [
+        flexText(name, {size:"xl", weight:"bold", color:"#FFFFFF"}),
+        flexText(role, {size:"sm", color:"#D5DCE8"}),
+        flexText(co, {size:"xs", color:"#D5DCE8"}),
+        flexText(p.quote || "", {color:"#FFFFFF", margin:"md"}),
+        flexText(mail, {size:"xs", color:"#FFFFFF", margin:"md"})
+      ], profileButtons)
+    : flexCard(1, 6, "#17213A", bandHeader("匠", "匠管", "INFORCRAFT", "#FFFFFF"), [
       flexText(name, {size:"xl", weight:"bold", color:"#17213A"}),
       flexText(role, {size:"sm", color:"#5C677A"}),
       flexText(co, {weight:"bold", color:"#17213A", margin:"md"}),
@@ -702,13 +790,9 @@ function flexMessage(){
       flexText(mail, {weight:"bold", color:"#1F4E9A"}),
       flexText(p.website ? (p.websiteLabel || p.website.replace(/^https?:\/\//,"")) : "", {weight:"bold", color:"#1F4E9A"}),
       flexText(ig ? "IG 只拍片不剪片" : "", {weight:"bold", color:"#1F4E9A"})
-    ], [
-      uriBtn("看三個網站", deck),
-      ig ? uriBtn("IG 只拍片不剪片", ig, "#1F4E9A") : null,
-      phone ? linkBtn("打電話", tel) : null,
-      linkBtn("看服務展示書", book),
-      shareBtn
-    ]),
+    ], profileButtons);
+  const bubbles = [
+    profileCard,
     flexCard(2, 6, "#17213A", bandHeader("三", "三個入口", "官網與 LINE", "#FFFFFF"), [
       flexText("點官網進入系統，點 LINE 加入官方帳號。每一套在展示書裡都有完整的一章。")
     ].concat([

@@ -50,9 +50,19 @@ function shell(origin: string, person: CardPerson): string {
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const slug = String(context.params.slug || '').toLowerCase();
   if (slug === 'staff') {
-    const file = await fetch(new URL('/card/roster.html', context.request.url));
+    const assetUrl = new URL('/card/roster.html', context.request.url);
+    const assets = (context.env as Env & { ASSETS?: { fetch: typeof fetch } }).ASSETS;
+    const file = assets
+      ? await assets.fetch(new Request(assetUrl))
+      : await fetch(assetUrl, { redirect: 'manual' });
+    const type = file.headers.get('content-type') || '';
+    if (!file.ok || !type.includes('text/html')) {
+      return new Response('名冊暫時打不開', {
+        status: 500,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
     return new Response(file.body, {
-      status: file.ok ? 200 : 404,
       headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
     });
   }

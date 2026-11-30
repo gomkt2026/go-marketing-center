@@ -59,7 +59,7 @@ img{display:block;max-width:100%}
 .deck{flex:1;min-height:0;display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 14px 8px;scroll-padding-inline:14px;scrollbar-width:none;overscroll-behavior-x:contain}
 .deck::-webkit-scrollbar{display:none}
 .card{flex:0 0 88%;scroll-snap-align:start;scroll-snap-stop:always;background:var(--paper);border-radius:18px;box-shadow:0 10px 24px rgba(16,28,48,.16);display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.head{flex:none;padding:16px 16px 14px;display:flex;gap:12px;align-items:center;color:#fff}
+.head{flex:none;padding:14px 16px 10px;display:flex;gap:12px;align-items:center;color:#fff}
 .head .plate{width:64px;height:52px;border-radius:12px;background:#fff;display:grid;place-items:center;padding:5px;flex:none}
 .head .plate img{max-height:42px;width:auto;object-fit:contain}
 .monogram{width:52px;height:52px;border-radius:14px;background:#fff;color:var(--ink);display:grid;place-items:center;font-weight:900;font-size:26px;flex:none}
@@ -102,13 +102,13 @@ img{display:block;max-width:100%}
 .brand.homigo .pair a.site{background:#8A6000}
 .brand.washgo .pair a.site{background:#1F4E9A}
 .more{grid-column:1 / -1;font-size:13px;font-weight:700;color:#1F4E9A}
-.foot{flex:none;padding:8px 16px 14px;background:#fff;display:flex;flex-direction:column;align-items:stretch;gap:2px}
-.cta{border:0;border-radius:10px;background:var(--btn,#17213A);color:#fff;font-weight:900;font-size:16px;padding:12px 14px;text-align:center;text-decoration:none}
+.foot{flex:none;padding:6px 16px 10px;background:#fff;display:flex;flex-direction:column;align-items:stretch;gap:0}
+.cta{border:0;border-radius:10px;background:var(--btn,#17213A);color:#fff;font-weight:900;font-size:16px;padding:10px 14px;text-align:center;text-decoration:none}
 .card.taskgo{--btn:#C6530A}
 .card.homigo{--btn:#8A6000}
 .card.washgo{--btn:#1F4E9A}
 .card.navy{--btn:#17213A}
-.textlink{border:0;background:transparent;color:var(--link,#17213A);font-weight:700;font-size:14px;padding:5px 4px;text-align:center;text-decoration:none}
+.textlink{border:0;background:transparent;color:var(--link,#17213A);font-weight:700;font-size:14px;padding:3px 4px;text-align:center;text-decoration:none}
 .card.taskgo{--link:#C6530A}
 .card.homigo{--link:#8A6000}
 .card.washgo{--link:#1F4E9A}
@@ -137,7 +137,7 @@ img{display:block;max-width:100%}
     <h1>傳到 LINE，左右滑。</h1>
     <p>一張電子名片。封面是公司與聯絡方式，往右是三個官網和 LINE，再往右是服務展示書的每一章、每一節。</p>
     <ul>
-      <li><b>名片</b><small>匠管股份有限公司、陳炳寬、信箱、電話</small></li>
+      <li><b>名片</b><small id="intro-who">匠管股份有限公司、陳炳寬、信箱、電話</small></li>
       <li><b><span class="swatch t"></span>TaskGo　<span class="swatch h"></span>Homigo　<span class="swatch w"></span>Washgo</b><small>各自的官網、LINE 官方帳號、展示書那一章</small></li>
       <li><b>展示書全部章節</b><small>方法、三套產品、三條串接、生態、聯絡。點列就開到那一節。</small></li>
     </ul>
@@ -168,6 +168,8 @@ img{display:block;max-width:100%}
 <script>
 const SHOW = "/showcase/";
 const ch = (page, jump) => SHOW + "#" + page + (jump ? "/" + jump : "");
+const PERSON = (new URLSearchParams(location.search).get("p")==="terence" || location.pathname.includes("/terence")) ? "terence" : "chen";
+const SHARE_BASE = PERSON==="terence" ? "/card/terence/" : "/card/";
 const CARDS = [
   {
     id:"me", theme:"navy", short:"名片", title:"匠管", en:"INFORCRAFT", mark:"匠",
@@ -343,6 +345,38 @@ const CARDS = [
   }
 ];
 
+if(PERSON==="terence"){
+  const me = CARDS[0];
+  me.who = {mark:"張", name:"張達誥", role:"Terence Chang"};
+  me.lede = "精準、效率、信任。";
+  me.quote = null;
+  me.facts = [
+    {t:"匠管股份有限公司 · 員編 00007400", href:ch("method","mt-about")},
+    {t:"0928-966-838", href:"tel:0928966838", blank:false},
+    {t:"Terence@inforcraft.com.tw", href:"mailto:Terence@inforcraft.com.tw", blank:false},
+    {t:"dev.taskgo.com.tw", href:"https://dev.taskgo.com.tw"}
+  ];
+  me.links = [
+    {t:"來信給張達誥", href:"mailto:Terence@inforcraft.com.tw", blank:false},
+    {t:"看服務展示書", href:ch("cover")},
+    {t:"轉傳這張名片", share:true}
+  ];
+  const contact = CARDS.find(c=>c.id==="contact");
+  contact.rows = contact.rows.map(r=>{
+    if(r.href && r.href.startsWith("mailto:")) return {t:"來信", s:"Terence@inforcraft.com.tw", href:"mailto:Terence@inforcraft.com.tw", blank:false};
+    if(r.href && r.href.startsWith("tel:")) return {t:"來電", s:"0928-966-838", href:"tel:0928966838", blank:false};
+    return r;
+  });
+  contact.links[0] = {t:"來信給張達誥", href:"mailto:Terence@inforcraft.com.tw", blank:false};
+  document.title = "張達誥｜匠管電子名片";
+  const whoLine = document.getElementById("intro-who");
+  if(whoLine) whoLine.textContent = "匠管股份有限公司、張達誥、信箱、電話";
+  document.querySelector(".bubble").textContent = "這是張達誥的名片。左右滑看公司、三個網站，和服務展示書的每一章。";
+  document.querySelector(".ln b").textContent = "張達誥的名片";
+  const deckLabel = document.getElementById("deck");
+  if(deckLabel) deckLabel.setAttribute("aria-label","張達誥的匠管電子名片");
+}
+
 const deck = document.getElementById("deck");
 const chips = document.getElementById("chips");
 const dots = document.getElementById("dots");
@@ -402,6 +436,7 @@ function cardEl(c){
   if(c.facts){
     const ul = el("ul",{class:"facts"});
     c.facts.forEach(f=>{
+      if(!f.href){ ul.append(el("li",{},[el("span",{text:f.t})])); return; }
       const a = el("a",{text:f.t});
       bind(a, f);
       ul.append(el("li",{},[a]));
@@ -496,8 +531,10 @@ function say(text){
   say.t = setTimeout(()=>toast.classList.remove("show"), 1800);
 }
 async function shareCard(){
-  const url = location.origin + "/card/#" + CARDS[index].id;
-  const text = "匠管電子名片｜工作、居住、生活\n左右滑看 TaskGo、Homigo、Washgo，以及服務展示書每一章。\n" + url;
+  const url = location.origin + SHARE_BASE + "#" + CARDS[index].id;
+  const text = (PERSON==="terence"
+    ? "張達誥｜匠管電子名片\n精準、效率、信任。左右滑看 TaskGo、Homigo、Washgo，以及服務展示書每一章。\n"
+    : "匠管電子名片｜工作、居住、生活\n左右滑看 TaskGo、Homigo、Washgo，以及服務展示書每一章。\n") + url;
   const mobile = /Line\/|Mobile|Android|iPhone/i.test(navigator.userAgent);
   if(mobile){
     location.href = "https://line.me/R/share?text=" + encodeURIComponent(text);

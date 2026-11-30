@@ -1,12 +1,14 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../_shared/env';
 import { requireAuth } from '../../_shared/auth';
-import { deleteCardPerson, loadSeed } from '../../_shared/card-people';
+import { deleteCardPerson, loadSeed, requireCardGate } from '../../_shared/card-people';
 import { error, json } from '../../_shared/response';
 
 export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
+  const gate = await requireCardGate(context.request, context.env);
+  if (gate) return gate;
 
   const slug = String(context.params.slug || '').toLowerCase();
   if (!/^[a-z0-9][a-z0-9-]{1,31}$/.test(slug)) return error('找不到這張名片', 404);

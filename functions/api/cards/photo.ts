@@ -1,7 +1,7 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../_shared/env';
 import { requireAuth } from '../../_shared/auth';
-import { listCardPeople, upsertCardPerson } from '../../_shared/card-people';
+import { listCardPeople, requireCardGate, upsertCardPerson } from '../../_shared/card-people';
 import { putMedia, toPublicMediaUrl } from '../../_shared/media';
 import { error, json } from '../../_shared/response';
 
@@ -10,6 +10,8 @@ const MAX_BYTES = 2 * 1024 * 1024;
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
+  const gate = await requireCardGate(context.request, context.env);
+  if (gate) return gate;
 
   let form: FormData;
   try {

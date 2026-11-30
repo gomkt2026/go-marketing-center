@@ -38,6 +38,16 @@ input,textarea{font:inherit;border:1px solid var(--line);border-radius:10px;padd
   <p class="muted">匠管 INFORCRAFT</p>
   <h1>電子名片名冊</h1>
   <p>每一位同事一張名片。左右滑的三個網站和服務展示書是同一套，封面換成這個人的姓名、電話和信箱。分享出去之後，在 LINE 聊天室裡是可以左右滑的卡片。</p>
+  <div class="card" id="gate">
+    <h2>輸入認證碼</h2>
+    <p class="note">名冊不對外開放。認證碼正確才能看同事名單，以及新增、刪除或更換照片。</p>
+    <form id="gate-form">
+      <label>認證碼<input name="code" inputmode="numeric" autocomplete="off" required maxlength="20"></label>
+      <button type="submit">進入名冊</button>
+      <p id="gate-msg"></p>
+    </form>
+  </div>
+  <div id="desk" hidden>
   <div class="card" id="list"><p class="muted">正在讀名冊…</p></div>
   <div class="card">
     <h2>新增同事</h2>
@@ -62,6 +72,7 @@ input,textarea{font:inherit;border:1px solid var(--line);border-radius:10px;padd
       <button type="submit">建立名片</button>
       <p id="msg"></p>
     </form>
+  </div>
   </div>
 </main>
 <script>
@@ -209,8 +220,35 @@ form.addEventListener("submit", async (event)=>{
   msg.textContent = "已建立 " + data.url;
   await load();
 });
-load().catch(()=>{ list.textContent = "名冊讀不到。"; });
-session();
+const gateForm = document.getElementById("gate-form");
+const gateMsg = document.getElementById("gate-msg");
+async function openDesk(){
+  document.getElementById("gate").hidden = true;
+  document.getElementById("desk").hidden = false;
+  await load();
+  await session();
+}
+gateForm.addEventListener("submit", async (event)=>{
+  event.preventDefault();
+  gateMsg.textContent = "確認中…";
+  const code = new FormData(gateForm).get("code");
+  const res = await fetch("/api/cards/gate", {
+    method:"POST",
+    credentials:"include",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({code})
+  });
+  if(!res.ok){
+    gateMsg.textContent = "認證碼不對";
+    return;
+  }
+  await openDesk();
+});
+fetch("/api/cards/gate", {credentials:"include"}).then(async (res)=>{
+  if(!res.ok) return;
+  const data = await res.json();
+  if(data.ok) await openDesk();
+}).catch(()=>{});
 </script>
 </body>
 </html>

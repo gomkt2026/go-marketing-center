@@ -1,5 +1,7 @@
 import type { Env } from './env';
+import { getSessionSecret } from './env';
 import { getSql } from './db';
+import { error } from './response';
 
 export interface CardPerson {
   slug: string;
@@ -211,4 +213,55 @@ export async function deleteCardPerson(env: Env, slug: string): Promise<void> {
   await ensureCardPeople(env);
   const sql = getSql(env);
   await sql`DELETE FROM card_people WHERE slug = ${slug}`;
+}
+
+const CARD_STAFF_CODE = '00007400';
+const CARD_GATE_COOKIE = 'gmc_card_gate';
+const CARD_GATE_MAX_AGE = 7 * 24 * 60 * 60;
+
+function sameText(given: string, expected: string): boolean {
+  if (given.length !== expected.length) return false;
+  let diff = 0;
+  for (let i = 0; i < expected.length; i++) diff |= given.charCodeAt(i) ^ expected.charCodeAt(i);
+  return diff === 0;
+}
+
+function encodeBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function cardGateToken(env: Env): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(getSessionSecret(env)),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign('HMAC', key, enc.encode('card-staff-gate'));
+  return encodeBase64Url(new Uint8Array(sig));
+}
+
+export function cardStaffCodeOk(code: unknown): boolean {
+  return typeof code === 'string' && sameText(code.trim(), CARD_STAFF_CODE);
+}
+
+export async function cardGateCookieHeader(env: Env): Promise<string> {
+  const token = await cardGateToken(env);
+  return `${CARD_GATE_COOKIE}=${token}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${CARD_GATE_MAX_AGE}`;
+}
+
+export async function hasCardGate(request: Request, env: Env): Promise<boolean> {
+  const cookie = request.headers.get('Cookie') ?? '';
+  const match = cookie.match(new RegExp(`${CARD_GATE_COOKIE}=([^;]+)`));
+  if (!match) return false;
+  return sameText(match[1], await cardGateToken(env));
+}
+
+export async function requireCardGate(request: Request, env: Env): Promise<Response | null> {
+  if (await hasCardGate(request, env)) return null;
+  return error('請先輸入名冊認證碼', 401);
 }

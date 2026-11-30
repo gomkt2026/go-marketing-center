@@ -1,12 +1,14 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../_shared/env';
 import { requireAuth } from '../../_shared/auth';
-import { cardPath, listCardPeople, parseCardPerson, upsertCardPerson } from '../../_shared/card-people';
+import { cardPath, listCardPeople, parseCardPerson, requireCardGate, upsertCardPerson } from '../../_shared/card-people';
 import { error, json } from '../../_shared/response';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
+  const gate = await requireCardGate(context.request, context.env);
+  if (gate) return gate;
 
   let body: Record<string, unknown>;
   try {

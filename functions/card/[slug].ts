@@ -49,7 +49,14 @@ function shell(origin: string, person: CardPerson): string {
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const slug = String(context.params.slug || '').toLowerCase();
-  if (slug === 'staff' || slug === 'people.json' || slug === 'index.html') {
+  if (slug === 'staff') {
+    const file = await fetch(new URL('/card/roster.html', context.request.url));
+    return new Response(file.body, {
+      status: file.ok ? 200 : 404,
+      headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+  }
+  if (slug === 'people.json' || slug === 'index.html' || slug === 'roster.html') {
     return context.next();
   }
   const { people } = await listCardPeople(context.request, context.env);

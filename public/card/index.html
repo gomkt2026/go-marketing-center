@@ -213,7 +213,8 @@ const CARDS = [
     facts:[
       {t:"匠管股份有限公司（Inforcraft）", href:ch("method","mt-about")},
       {t:"Service@inforcraft.com.tw", href:"mailto:Service@inforcraft.com.tw", blank:false},
-      {t:"0972-395-117", href:"tel:0972395117", blank:false}
+      {t:"0972-395-117", href:"tel:0972395117", blank:false},
+      {t:"IG 只拍片不剪片", href:"https://www.instagram.com/ben.shoots.only/"}
     ],
     cta:{t:"看三個網站", card:"sites"},
     links:[
@@ -395,6 +396,7 @@ function applyPerson(p){
   if(p.phoneDisplay) facts.push({t:p.phoneDisplay, href:"tel:" + String(p.phone || "").replace(/\D/g,""), blank:false});
   if(p.email) facts.push({t:p.email, href:"mailto:" + p.email, blank:false});
   if(p.website) facts.push({t:p.websiteLabel || p.website.replace(/^https?:\/\//,""), href:p.website});
+  if(p.slug === "chen") facts.push({t:"IG 只拍片不剪片", href:"https://www.instagram.com/ben.shoots.only/"});
   me.facts = facts;
   me.links = [
     ...(p.email ? [{t:"來信給" + p.name, href:"mailto:" + p.email, blank:false}] : []),
@@ -408,6 +410,10 @@ function applyPerson(p){
     return r;
   });
   if(p.email) contact.links[0] = {t:"來信給" + p.name, href:"mailto:" + p.email, blank:false};
+  if(p.slug === "chen" && !contact.rows.some(r => (r.href || "").includes("instagram.com/ben.shoots"))){
+    const at = contact.rows.findIndex(r => r.t === "來電");
+    contact.rows.splice(at + 1, 0, {t:"IG 只拍片不剪片", s:"追蹤、看影片", href:"https://www.instagram.com/ben.shoots.only/"});
+  }
   document.title = p.name + "｜匠管電子名片";
   const whoLine = document.getElementById("intro-who");
   if(whoLine) whoLine.textContent = "匠管股份有限公司、" + p.name + "、信箱、電話";
@@ -596,73 +602,164 @@ function liffOpenUrl(){
   q.set("p", ACTIVE ? ACTIVE.slug : SLUG);
   return "https://liff.line.me/" + LIFF_ID + "?" + q.toString();
 }
+const BEN_IG = "https://www.instagram.com/ben.shoots.only/";
 function uriBtn(label, uri, color){
   return {type:"button", style:"primary", color:color || "#17213A", height:"sm", action:{type:"uri", label, uri}};
 }
-function flexBubble(n, total, title, lines, buttons){
+function linkBtn(label, uri){
+  return {type:"button", style:"link", height:"sm", color:"#1F4E9A", action:{type:"uri", label, uri}};
+}
+function flexText(text, opt){
+  if(!text) return null;
+  return Object.assign({type:"text", text:String(text), wrap:true, size:"sm", color:"#3C4658"}, opt || {});
+}
+function bandHeader(mark, title, kicker, fg){
+  return {
+    type:"box", layout:"horizontal", paddingAll:"16px", spacing:"md", alignItems:"center",
+    contents:[
+      {
+        type:"box", layout:"vertical", flex:0, width:"48px", height:"48px", backgroundColor:"#FFFFFF", cornerRadius:"12px",
+        justifyContent:"center", alignItems:"center",
+        contents:[{type:"text", text:mark, align:"center", weight:"bold", size:"xl", color:"#17213A"}]
+      },
+      {
+        type:"box", layout:"vertical", flex:1, spacing:"xs",
+        contents:[
+          {type:"text", text:title, weight:"bold", size:"xl", color:fg, wrap:true},
+          {type:"text", text:kicker, size:"xs", color:fg, wrap:true}
+        ]
+      }
+    ]
+  };
+}
+function flexCard(n, total, band, header, lines, buttons){
   return {
     type:"bubble", size:"mega",
+    styles:{
+      header:{backgroundColor:band},
+      body:{backgroundColor:"#FFFFFF"},
+      footer:{backgroundColor:"#FFFFFF", separator:true, separatorColor:"#E4E8EF"}
+    },
+    header:header,
     body:{
-      type:"box", layout:"vertical", backgroundColor:"#17213A", paddingAll:"20px", spacing:"md",
-      contents:[
-        {type:"text", text:title, weight:"bold", size:"xl", color:"#FFFFFF", wrap:true},
-        ...lines.filter(Boolean).map(text => ({type:"text", text, size:"sm", color:"#D5DCE8", wrap:true}))
-      ]
+      type:"box", layout:"vertical", paddingAll:"16px", spacing:"sm",
+      contents:lines.filter(Boolean)
     },
     footer:{
-      type:"box", layout:"vertical", spacing:"sm", backgroundColor:"#F4F7FB", paddingAll:"12px",
+      type:"box", layout:"vertical", spacing:"sm", paddingAll:"12px",
       contents:[
-        {type:"text", text:n + " / " + total, size:"xxs", color:"#6B7280", align:"center"},
-        ...buttons
+        {type:"text", text:n + " / " + total, size:"xxs", color:"#8A93A3", align:"center"},
+        ...buttons.filter(Boolean)
       ]
     }
   };
 }
-function flexMessage(){
-  const p = ACTIVE || {slug:"chen", name:"陳炳寬", role:"執行長", employeeNo:"", phone:"0972395117", phoneDisplay:"0972-395-117", email:"Service@inforcraft.com.tw", lede:"三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。"};
-  const who = {
-    name:p.name,
-    role:p.role || "",
-    co:companyLine(p),
-    line1:p.lede || "",
-    phone:p.phoneDisplay || "",
-    tel:"tel:" + String(p.phone || "").replace(/\D/g,""),
-    mail:p.email || ""
+function brandBlock(color, name, sub, btnColor, siteLabel, siteUri, lineUri){
+  return {
+    type:"box", layout:"vertical", spacing:"sm", margin:"lg",
+    contents:[
+      {
+        type:"box", layout:"horizontal", spacing:"md", contents:[
+          {type:"box", layout:"vertical", flex:0, width:"6px", height:"40px", backgroundColor:color, cornerRadius:"4px", contents:[{type:"filler"}]},
+          {type:"box", layout:"vertical", flex:1, spacing:"xs", contents:[
+            {type:"text", text:name, weight:"bold", size:"md", color:"#17213A"},
+            {type:"text", text:sub, size:"xs", color:"#5C677A", wrap:true}
+          ]}
+        ]
+      },
+      {
+        type:"box", layout:"horizontal", spacing:"sm", contents:[
+          {type:"button", style:"primary", color:btnColor, height:"sm", flex:1, action:{type:"uri", label:siteLabel, uri:siteUri}},
+          {type:"button", style:"primary", color:"#06C755", height:"sm", flex:1, action:{type:"uri", label:"加 LINE", uri:lineUri}}
+        ]
+      }
+    ]
   };
+}
+function flexMessage(){
+  const p = ACTIVE || {slug:"chen", name:"陳炳寬", role:"執行長", employeeNo:"", phone:"0972395117", phoneDisplay:"0972-395-117", email:"Service@inforcraft.com.tw", lede:"三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。", quote:"「系統到底好不好，不是我們自己說了算，而是現場每天願不願意用。」", quoteBy:"陳炳寬 · 經濟日報"};
+  const name = p.name;
+  const role = p.role || "";
+  const co = companyLine(p);
+  const phone = p.phoneDisplay || "";
+  const tel = "tel:" + String(p.phone || "").replace(/\D/g,"");
+  const mail = p.email || "";
+  const ig = p.slug === "chen" ? BEN_IG : "";
   const share = liffOpenUrl();
-  const site = "https://dev.taskgo.com.tw";
-  const taskLine = "https://line.me/R/ti/p/@taskgo";
   const book = "https://go-marketing-center.pages.dev/showcase/";
-  const dock = [
-    uriBtn("官方網站", site),
-    uriBtn("官方 LINE", taskLine, "#06C755"),
-    uriBtn("分享名片", share, "#1F4E9A")
-  ];
+  const deck = location.origin + "/card/" + (p.slug && p.slug !== "chen" ? "?p=" + p.slug : "") + "#sites";
+  const shareBtn = linkBtn("分享名片", share);
   const bubbles = [
-    flexBubble(1, 6, who.name, [who.role, who.co, who.line1, who.phone, who.mail], dock),
-    flexBubble(2, 6, "三個入口", ["TaskGo 管修繕與工程。", "Homigo 管租屋與居住。", "Washgo 管洗衣與收送。", "點官網進入，點 LINE 加入官方帳號。"], dock),
-    flexBubble(3, 6, "TaskGo", ["修繕與工程。派工、回報、報價簽名、請款在同一張單。", "免費試用 14 天。"], [
-      uriBtn("免費試用", "https://app.taskgo.com.tw/register"),
-      uriBtn("LINE @taskgo", taskLine, "#06C755"),
-      uriBtn("分享名片", share, "#1F4E9A")
+    flexCard(1, 6, "#17213A", bandHeader("匠", "匠管", "INFORCRAFT", "#FFFFFF"), [
+      flexText(name, {size:"xl", weight:"bold", color:"#17213A"}),
+      flexText(role, {size:"sm", color:"#5C677A"}),
+      flexText(co, {weight:"bold", color:"#17213A", margin:"md"}),
+      flexText(p.lede || "", {margin:"md"}),
+      flexText(p.quote || "", {margin:"md"}),
+      flexText(p.quote ? (p.quoteBy || name) : "", {size:"xs", color:"#5C677A"}),
+      {type:"separator", margin:"lg", color:"#E4E8EF"},
+      flexText(phone, {weight:"bold", color:"#1F4E9A", margin:"md"}),
+      flexText(mail, {weight:"bold", color:"#1F4E9A"}),
+      flexText(p.website ? (p.websiteLabel || p.website.replace(/^https?:\/\//,"")) : "", {weight:"bold", color:"#1F4E9A"}),
+      flexText(ig ? "IG 只拍片不剪片" : "", {weight:"bold", color:"#1F4E9A"})
+    ], [
+      uriBtn("看三個網站", deck),
+      ig ? uriBtn("IG 只拍片不剪片", ig, "#1F4E9A") : null,
+      phone ? linkBtn("打電話", tel) : null,
+      linkBtn("看服務展示書", book),
+      shareBtn
     ]),
-    flexBubble(4, 6, "Homigo", ["租屋與居住。招租、收租、報修、退租收在同一個地方。"], [
-      uriBtn("前往官網", "https://www.homigo.com.tw"),
+    flexCard(2, 6, "#17213A", bandHeader("三", "三個入口", "官網與 LINE", "#FFFFFF"), [
+      flexText("點官網進入系統，點 LINE 加入官方帳號。每一套在展示書裡都有完整的一章。")
+    ].concat([
+      brandBlock("#E2680F", "TaskGo", "工作 · 派工、回報、請款", "#C6530A", "免費試用", "https://app.taskgo.com.tw/register", "https://line.me/R/ti/p/@taskgo"),
+      brandBlock("#F2B21B", "Homigo", "居住 · 收租、報修、退租", "#8A6000", "前往官網", "https://www.homigo.com.tw", "https://line.me/R/ti/p/@933pdush"),
+      brandBlock("#1F4E9A", "Washgo", "生活 · 下單、收送、儲值", "#1F4E9A", "前往官網", "https://washgo.com.tw", "https://line.me/R/ti/p/@washgo")
+    ]), [
+      linkBtn("看服務展示書", book),
+      shareBtn
+    ]),
+    flexCard(3, 6, "#E2680F", bandHeader("工", "TaskGo", "修繕與工程", "#FFFFFF"), [
+      flexText("派工、回報、報價簽名、請款在同一張單。", {weight:"bold", color:"#C6530A"}),
+      flexText("老闆看網頁，師傅用 LINE，業主看進度與簽名。免費試用 14 天。", {margin:"md"})
+    ], [
+      uriBtn("免費試用 14 天", "https://app.taskgo.com.tw/register", "#C6530A"),
+      uriBtn("LINE @taskgo", "https://line.me/R/ti/p/@taskgo", "#06C755"),
+      linkBtn("展示書這一章", book + "#taskgo"),
+      shareBtn
+    ]),
+    flexCard(4, 6, "#F2B21B", bandHeader("居", "Homigo", "租屋與居住", "#17213A"), [
+      flexText("招租、收租、報修、退租收在同一個地方。", {weight:"bold", color:"#8A6000"}),
+      flexText("房東、房客、代管用 LINE 處理，不用再翻聊天室。", {margin:"md"})
+    ], [
+      uriBtn("前往官網", "https://www.homigo.com.tw", "#8A6000"),
       uriBtn("LINE @933pdush", "https://line.me/R/ti/p/@933pdush", "#06C755"),
-      uriBtn("分享名片", share, "#1F4E9A")
+      linkBtn("展示書這一章", book + "#homigo"),
+      shareBtn
     ]),
-    flexBubble(5, 6, "Washgo", ["洗衣與收送。客人用 LINE 送洗，店名和會員仍然是店家的。"], [
-      uriBtn("前往官網", "https://washgo.com.tw"),
+    flexCard(5, 6, "#1F4E9A", bandHeader("洗", "Washgo", "洗衣與收送", "#FFFFFF"), [
+      flexText("客人用 LINE 送洗，店名和會員仍然是店家的。", {weight:"bold", color:"#1F4E9A"}),
+      flexText("門市、司機、品牌用同一套後台。", {margin:"md"})
+    ], [
+      uriBtn("前往官網", "https://washgo.com.tw", "#1F4E9A"),
       uriBtn("LINE @washgo", "https://line.me/R/ti/p/@washgo", "#06C755"),
-      uriBtn("分享名片", share, "#1F4E9A")
+      linkBtn("展示書這一章", book + "#washgo"),
+      shareBtn
     ]),
-    flexBubble(6, 6, "聯絡 " + who.name, [who.co, who.phone, who.mail, "展示書裡有每一章的完整說明。"], [
-      uriBtn("打電話", who.tel),
-      uriBtn("看展示書", book, "#1F4E9A"),
-      uriBtn("分享名片", share, "#17213A")
+    flexCard(6, 6, "#17213A", bandHeader("找", "聯絡 " + name, "先對上現場", "#FFFFFF"), [
+      flexText(co, {weight:"bold", color:"#17213A"}),
+      flexText(phone, {weight:"bold", color:"#1F4E9A", margin:"md"}),
+      flexText(mail, {weight:"bold", color:"#1F4E9A"}),
+      flexText(ig ? "IG 只拍片不剪片" : "", {weight:"bold", color:"#1F4E9A"}),
+      flexText("展示書裡有每一章的完整說明。", {margin:"md"})
+    ], [
+      phone ? uriBtn("打電話", tel) : null,
+      ig ? uriBtn("IG 只拍片不剪片", ig, "#1F4E9A") : null,
+      linkBtn("看服務展示書", book),
+      shareBtn
     ])
   ];
-  return {type:"flex", altText:who.name + "｜匠管電子名片", contents:{type:"carousel", contents:bubbles}};
+  return {type:"flex", altText:name + "｜匠管電子名片", contents:{type:"carousel", contents:bubbles}};
 }
 let liffReady = null;
 function initLiff(){

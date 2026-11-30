@@ -1,0 +1,519 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>匠管電子名片｜工作、居住、生活</title>
+<meta name="description" content="匠管的 LINE 電子名片。左右滑看公司資料、TaskGo、Homigo、Washgo 的官網與 LINE，以及服務展示書的每一章。">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="匠管 Inforcraft">
+<meta property="og:title" content="匠管電子名片｜工作、居住、生活">
+<meta property="og:description" content="左右滑看 TaskGo、Homigo、Washgo，以及服務展示書的每一章。">
+<meta property="og:url" content="https://go-marketing-center.pages.dev/card/">
+<meta property="og:image" content="https://go-marketing-center.pages.dev/showcase/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="canonical" href="https://go-marketing-center.pages.dev/card/">
+<meta name="theme-color" content="#17213A">
+<link rel="icon" href="/showcase/i/logo-taskgo.webp">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap">
+<style>
+:root{
+  --ink:#17213A; --muted:#5C677A; --line:#E4E8EF; --paper:#fff;
+  --taskgo:#E2680F; --homigo:#C4920A; --washgo:#1F4E9A;
+  --chat:#93A9C9; --bubble:#8FE18A;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:#E6E0D6;color:var(--ink)}
+body{font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;font-size:15px;line-height:1.55}
+button,a{font:inherit}
+button{cursor:pointer}
+:focus-visible{outline:3px solid var(--ink);outline-offset:2px}
+img{display:block;max-width:100%}
+.stage{min-height:100dvh;display:grid;grid-template-columns:minmax(260px,380px) 400px;gap:40px;align-items:center;justify-content:center;padding:36px 28px}
+.intro h1{font-size:40px;line-height:1.2;font-weight:900;margin:8px 0 12px;letter-spacing:-.02em}
+.kicker{margin:0;font-size:13px;font-weight:700;letter-spacing:.12em;color:var(--muted)}
+.intro p{margin:0 0 16px;color:#3C4658}
+.intro ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:10px}
+.intro li{background:#F7F4EE;border-radius:12px;padding:12px 14px}
+.intro b{display:block;font-size:15px}
+.intro small{color:var(--muted);font-size:13px}
+.swatch{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.swatch.t{background:var(--taskgo)} .swatch.h{background:#F2B21B} .swatch.w{background:#3A78E0}
+.fine{margin-top:16px;font-size:13px;color:var(--muted)}
+.phone{width:400px;height:min(844px,calc(100dvh - 48px));background:var(--chat);border-radius:28px;box-shadow:0 24px 50px rgba(30,36,48,.18);display:flex;flex-direction:column;overflow:hidden;position:relative}
+.ln{flex:none;display:flex;align-items:center;justify-content:space-between;gap:10px;background:#1B2838;color:#fff;padding:12px 14px 10px;padding-top:max(12px,env(safe-area-inset-top))}
+.ln b{display:block;font-size:16px;font-weight:700}
+.ln small{display:block;font-weight:500;opacity:.75;font-size:12px}
+.pill{flex:none;background:#F6E27A;color:#3A3410;font-size:12px;font-weight:700;border-radius:999px;padding:4px 10px}
+.chips{flex:none;display:flex;gap:6px;overflow-x:auto;padding:8px 12px 2px;scrollbar-width:none}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;border:0;background:rgba(255,255,255,.28);color:#fff;border-radius:999px;padding:4px 10px;font-size:12px;font-weight:700}
+.chip[aria-current="true"]{background:#fff;color:var(--ink)}
+.chat{flex:none;display:flex;flex-direction:column;align-items:flex-end;padding:8px 14px 4px;gap:3px}
+.bubble{max-width:86%;background:var(--bubble);color:#17301A;border-radius:16px 16px 4px 16px;padding:8px 12px;font-size:13.5px;line-height:1.45}
+.meta{font-size:11px;color:rgba(255,255,255,.88);padding-right:2px}
+.deck{flex:1;min-height:0;display:flex;gap:12px;overflow-x:auto;scroll-snap-type:x mandatory;padding:6px 14px 8px;scroll-padding-inline:14px;scrollbar-width:none;overscroll-behavior-x:contain}
+.deck::-webkit-scrollbar{display:none}
+.card{flex:0 0 88%;scroll-snap-align:start;scroll-snap-stop:always;background:var(--paper);border-radius:18px;box-shadow:0 10px 24px rgba(16,28,48,.16);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.head{flex:none;padding:16px 16px 14px;display:flex;gap:12px;align-items:center;color:#fff}
+.head .plate{width:64px;height:52px;border-radius:12px;background:#fff;display:grid;place-items:center;padding:5px;flex:none}
+.head .plate img{max-height:42px;width:auto;object-fit:contain}
+.monogram{width:52px;height:52px;border-radius:14px;background:#fff;color:var(--ink);display:grid;place-items:center;font-weight:900;font-size:26px;flex:none}
+.head h2{margin:0;font-size:22px;line-height:1.15;font-weight:900}
+.head p{margin:2px 0 0;font-size:12px;letter-spacing:.08em;opacity:.85}
+.card.navy .head{background:#17213A}
+.card.taskgo .head{background:#E2680F}
+.card.homigo .head{background:#F2B21B;color:#17213A}
+.card.homigo .head p{opacity:.75}
+.card.washgo .head{background:#1F4E9A}
+.body{flex:1;min-height:0;overflow-y:auto;padding:12px 16px 6px}
+.who{display:flex;gap:10px;align-items:center;margin-bottom:8px}
+.av{width:44px;height:44px;border-radius:12px;background:#17213A;color:#fff;display:grid;place-items:center;font-weight:900;flex:none}
+.who b{display:block;font-size:16px}
+.who small,.row small,.brand small{color:var(--muted);font-size:12px}
+.rule{height:2px;width:36px;background:currentColor;border:0;margin:0 0 8px;opacity:.85}
+.card.navy .rule{color:#17213A}
+.card.taskgo .rule{color:#E2680F}
+.card.homigo .rule{color:#C4920A}
+.card.washgo .rule{color:#1F4E9A}
+.lede{margin:0 0 8px;font-size:14px}
+.quote{margin:0 0 6px;font-size:13px;color:#3C4658}
+.quote span{display:block;margin-top:2px;color:var(--muted);font-size:12px}
+.shot{width:100%;height:92px;object-fit:cover;border-radius:10px;margin:0 0 10px;background:#EEF1F6}
+.facts{margin:0 0 8px;padding:0;list-style:none}
+.facts a,.facts span{display:block;padding:2px 0;color:#1F4E9A;font-size:14px;font-weight:700;text-decoration:underline;text-underline-offset:3px}
+.rows{display:flex;flex-direction:column}
+.row{display:flex;justify-content:space-between;gap:10px;align-items:center;text-align:left;width:100%;padding:9px 0;border:0;border-top:1px solid var(--line);background:transparent;color:inherit;text-decoration:none}
+.row b{display:block;font-size:14px;font-weight:700}
+.row i{font-style:normal;color:var(--muted);font-weight:700}
+.brand{display:grid;grid-template-columns:48px 1fr;gap:8px 10px;padding:10px 0;border-top:1px solid var(--line);align-items:center}
+.brand img{width:48px;height:40px;object-fit:contain;background:#F4F6F9;border-radius:8px;padding:3px}
+.brand b{display:block;font-size:15px;line-height:1.25}
+.brand small{display:block}
+.pair{grid-column:1 / -1;display:flex;gap:8px}
+.pair a{flex:1;text-align:center;text-decoration:none;font-weight:700;font-size:13px;border-radius:8px;padding:8px 6px}
+.pair a.site{background:var(--ink);color:#fff}
+.pair a.line{background:#E8F8EC;color:#0E7A32}
+.brand.taskgo .pair a.site{background:#E2680F}
+.brand.homigo .pair a.site{background:#8A6000}
+.brand.washgo .pair a.site{background:#1F4E9A}
+.more{grid-column:1 / -1;font-size:13px;font-weight:700;color:#1F4E9A}
+.foot{flex:none;padding:8px 16px 14px;background:#fff;display:flex;flex-direction:column;align-items:stretch;gap:2px}
+.cta{border:0;border-radius:10px;background:var(--btn,#17213A);color:#fff;font-weight:900;font-size:16px;padding:12px 14px;text-align:center;text-decoration:none}
+.card.taskgo{--btn:#C6530A}
+.card.homigo{--btn:#8A6000}
+.card.washgo{--btn:#1F4E9A}
+.card.navy{--btn:#17213A}
+.textlink{border:0;background:transparent;color:var(--link,#17213A);font-weight:700;font-size:14px;padding:5px 4px;text-align:center;text-decoration:none}
+.card.taskgo{--link:#C6530A}
+.card.homigo{--link:#8A6000}
+.card.washgo{--link:#1F4E9A}
+.pager{flex:none;display:flex;align-items:center;justify-content:center;gap:8px;padding:2px 12px 10px;padding-bottom:max(10px,env(safe-area-inset-bottom))}
+.pager button{width:28px;height:28px;border-radius:50%;border:0;background:rgba(255,255,255,.35);color:#fff;font-size:18px;line-height:1}
+.pager button:disabled{opacity:.35}
+.dots{display:flex;gap:5px}
+.dots button{width:6px;height:6px;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.45)}
+.dots button[aria-current="true"]{background:#fff;width:16px;border-radius:99px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#17213A;color:#fff;border-radius:999px;padding:8px 14px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast.show{opacity:1}
+@media(max-width:860px){
+  .stage{display:block;padding:0}
+  .intro{display:none}
+  .phone{width:100%;height:100dvh;border-radius:0;box-shadow:none}
+}
+@media(prefers-reduced-motion:reduce){
+  .deck{scroll-behavior:auto}
+}
+</style>
+</head>
+<body>
+<main class="stage">
+  <section class="intro">
+    <p class="kicker">匠管 INFORCRAFT</p>
+    <h1>傳到 LINE，左右滑。</h1>
+    <p>一張電子名片。封面是公司與聯絡方式，往右是三個官網和 LINE，再往右是服務展示書的每一章、每一節。</p>
+    <ul>
+      <li><b>名片</b><small>匠管股份有限公司、陳炳寬、信箱、電話</small></li>
+      <li><b><span class="swatch t"></span>TaskGo　<span class="swatch h"></span>Homigo　<span class="swatch w"></span>Washgo</b><small>各自的官網、LINE 官方帳號、展示書那一章</small></li>
+      <li><b>展示書全部章節</b><small>方法、三套產品、三條串接、生態、聯絡。點列就開到那一節。</small></li>
+    </ul>
+    <p class="fine">對話泡泡是示意。名片上的官網、LINE 與展示書連結可以直接打開。轉傳出去的網址會停在你正在看的那一張。</p>
+  </section>
+  <div class="phone">
+    <header class="ln">
+      <div>
+        <b>匠管電子名片</b>
+        <small id="pos">01 / 09　名片</small>
+      </div>
+      <span class="pill">示意畫面</span>
+    </header>
+    <nav class="chips" id="chips" aria-label="名片章節"></nav>
+    <div class="chat">
+      <div class="bubble">左右滑這張名片，看公司、三個網站，和服務展示書的每一章。</div>
+      <div class="meta">已讀</div>
+    </div>
+    <div class="deck" id="deck" tabindex="0" aria-roledescription="輪播" aria-label="匠管電子名片"></div>
+    <div class="pager">
+      <button type="button" id="prev" aria-label="上一張">‹</button>
+      <div class="dots" id="dots"></div>
+      <button type="button" id="next" aria-label="下一張">›</button>
+    </div>
+  </div>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+const SHOW = "/showcase/";
+const ch = (page, jump) => SHOW + "#" + page + (jump ? "/" + jump : "");
+const CARDS = [
+  {
+    id:"me", theme:"navy", short:"名片", title:"匠管", en:"INFORCRAFT", mark:"匠",
+    who:{mark:"陳", name:"陳炳寬", role:"執行長"},
+    lede:"三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。",
+    quote:["「系統到底好不好，不是我們自己說了算，而是現場每天願不願意用。」","陳炳寬 · 經濟日報"],
+    facts:[
+      {t:"匠管股份有限公司（Inforcraft）", href:ch("method","mt-about")},
+      {t:"Service@inforcraft.com.tw", href:"mailto:Service@inforcraft.com.tw", blank:false},
+      {t:"0972-395-117", href:"tel:0972395117", blank:false}
+    ],
+    cta:{t:"看三個網站", card:"sites"},
+    links:[
+      {t:"來信給匠管", href:"mailto:Service@inforcraft.com.tw", blank:false},
+      {t:"看服務展示書", href:ch("cover")},
+      {t:"轉傳這張名片", share:true}
+    ]
+  },
+  {
+    id:"sites", theme:"navy", short:"三個網站", title:"三個入口", en:"官網與 LINE", mark:"三",
+    lede:"點官網進入系統，點 LINE 加入官方帳號。每一套在展示書裡都有完整的一章。",
+    brands:[
+      {theme:"taskgo", logo:"/showcase/i/logo-taskgo.webp", name:"TaskGo", sub:"工作 · 派工、回報、請款",
+        site:"https://app.taskgo.com.tw/register", siteLabel:"免費試用",
+        line:"https://line.me/R/ti/p/@taskgo", lineLabel:"LINE @taskgo",
+        more:ch("taskgo"), moreLabel:"展示書 · TaskGo"},
+      {theme:"homigo", logo:"/showcase/i/logo-homigo.webp", name:"Homigo", sub:"居住 · 收租、報修、退租",
+        site:"https://www.homigo.com.tw", siteLabel:"前往官網",
+        line:"https://line.me/R/ti/p/@933pdush", lineLabel:"LINE @933pdush",
+        more:ch("homigo"), moreLabel:"展示書 · Homigo"},
+      {theme:"washgo", logo:"/showcase/i/logo-washgo.webp", name:"Washgo", sub:"生活 · 下單、收送、儲值",
+        site:"https://washgo.com.tw", siteLabel:"前往官網",
+        line:"https://line.me/R/ti/p/@washgo", lineLabel:"LINE @washgo",
+        more:ch("washgo"), moreLabel:"展示書 · Washgo"}
+    ],
+    cta:{t:"看進入方式", card:"method"},
+    links:[{t:"轉傳這張名片", share:true}]
+  },
+  {
+    id:"method", theme:"navy", short:"方法", title:"同一套進入方式", en:"方法", mark:"01",
+    lede:"人願意用，事情留得住，AI 才有依據。打卡、報修、送洗、通知，都在已經會用的 LINE 完成。",
+    rows:[
+      {t:"三個步驟", s:"人願意用 → 事情留得住 → AI 才有依據", href:ch("method","mt-steps")},
+      {t:"關於匠管", s:"公司、三個入口、夥伴與路徑", href:ch("method","mt-about")},
+      {t:"這一章全文", s:"三個產業，同一套進入方式", href:ch("method")}
+    ],
+    cta:{t:"看 TaskGo", card:"taskgo"},
+    links:[
+      {t:"打開展示書這一章", href:ch("method")},
+      {t:"轉傳這張名片", share:true}
+    ]
+  },
+  {
+    id:"taskgo", theme:"taskgo", short:"TaskGo", title:"TaskGo", en:"修繕與工程", logo:"/showcase/i/logo-taskgo.webp",
+    shot:{src:"/showcase/i/taskgo-screen.jpg", alt:"TaskGo 派工行事曆"},
+    lede:"紀錄被群組洗掉。老闆看網頁，師傅用 LINE，業主看進度與簽名。派工、回報、報價簽名、請款在同一張單。",
+    rows:[
+      {t:"先看問題", s:"收款、簽名、照片散在不同聊天室", href:ch("taskgo","tg-solve")},
+      {t:"客戶可以做", s:"後勤、師傅、業主各自做得到的事", href:ch("taskgo","tg-do")},
+      {t:"六個優勢", s:"LINE 就能做、一張工單、AI 排班", href:ch("taskgo","tg-adv")},
+      {t:"系統與短片", s:"派工、打卡、請款、結案的畫面", href:ch("taskgo","tg-see")},
+      {t:"從排班到算錢", s:"現場、案子、錢與人、延伸", href:ch("taskgo","tg-idx")},
+      {t:"媒體報導", s:"經濟日報，以及小編阿豪", href:ch("taskgo","tg-press")},
+      {t:"這一節的 EDM", s:"在展示書裡下載或複製連結", href:ch("taskgo","tg-edm")},
+      {t:"直接下載 PDF", s:"TaskGo 一頁服務簡介", href:"/showcase/edm/taskgo.pdf"},
+      {t:"這一章全文", s:"工地人用得下去的那一套", href:ch("taskgo")}
+    ],
+    cta:{t:"免費試用 14 天", href:"https://app.taskgo.com.tw/register"},
+    links:[
+      {t:"加 LINE @taskgo", href:"https://line.me/R/ti/p/@taskgo"},
+      {t:"轉傳這張名片", share:true}
+    ]
+  },
+  {
+    id:"homigo", theme:"homigo", short:"Homigo", title:"Homigo", en:"租屋與居住", logo:"/showcase/i/logo-homigo.webp",
+    shot:{src:"/showcase/i/homigo-home.jpg", alt:"Homigo 房東首頁：本月收租與待辦"},
+    lede:"租屋靠翻聊天室。與達觀共同推動。房東、房客、代管用 LINE 把招租、收租、報修、退租收回同一個地方。",
+    rows:[
+      {t:"四個斷點", s:"自己記、手抄對帳、報修沒下文、退租爭議", href:ch("homigo","hm-pain")},
+      {t:"以前和現在", s:"紀錄、報修、對帳、退租", href:ch("homigo","hm-then")},
+      {t:"系統畫面", s:"房東首頁、繳租、報修", href:ch("homigo","hm-see")},
+      {t:"一棟房子的一生", s:"招租到退租，再招租", href:ch("homigo","hm-life")},
+      {t:"六個優勢", s:"免下載、每日待辦、帳對得起來", href:ch("homigo","hm-adv")},
+      {t:"客戶可以做", s:"房東、房客、包租代管", href:ch("homigo","hm-do")},
+      {t:"報修四種決定", s:"找師傅才進 TaskGo，另外三種也留痕", href:ch("homigo","hm-link")},
+      {t:"收租與退租", s:"上傳、審核、催繳、點交、再招租", href:ch("homigo","hm-rent")},
+      {t:"媒體報導", s:"經濟日報，以及小編小咪", href:ch("homigo","hm-press")},
+      {t:"這一節的 EDM", s:"在展示書裡下載或複製連結", href:ch("homigo","hm-edm")},
+      {t:"直接下載 PDF", s:"Homigo 服務簡介", href:"/showcase/edm/homigo.pdf"},
+      {t:"這一章全文", s:"讓房子自己運作", href:ch("homigo")}
+    ],
+    cta:{t:"前往 Homigo 官網", href:"https://www.homigo.com.tw"},
+    links:[
+      {t:"加 LINE @933pdush", href:"https://line.me/R/ti/p/@933pdush"},
+      {t:"轉傳這張名片", share:true}
+    ]
+  },
+  {
+    id:"washgo", theme:"washgo", short:"Washgo", title:"Washgo", en:"洗衣與收送", logo:"/showcase/i/logo-washgo.webp",
+    shot:{src:"/showcase/i/washgo-field.jpg", alt:"Washgo 在洗楽門市的收件、品管、司機任務畫面"},
+    lede:"打電話、紙本、派車。客人用 LINE 送洗。門市、司機、品牌用同一套後台。店名、價目、會員仍然是你的。",
+    rows:[
+      {t:"三個斷點", s:"問進度、收送對不上、儲值對不起來", href:ch("washgo","wg-solve")},
+      {t:"誰能做什麼", s:"客人、門市、司機、品牌", href:ch("washgo","wg-do")},
+      {t:"以前和現在", s:"手寫單、問進度、派車、儲值本子", href:ch("washgo","wg-then")},
+      {t:"衣服怎麼走", s:"下單、報價簽名、品管、取回", href:ch("washgo","wg-flow")},
+      {t:"系統短片", s:"開班、收件、進度、品管、司機、點數", href:ch("washgo","wg-see")},
+      {t:"已經在現場", s:"洗楽完成導入，開放品牌加入", href:ch("washgo","wg-live")},
+      {t:"和 TaskGo 怎麼接", s:"報修單轉送洗，這一單九五折", href:ch("washgo","wg-bridge")},
+      {t:"媒體報導", s:"經濟日報，以及小編阿樂", href:ch("washgo","wg-press")},
+      {t:"這一節的 EDM", s:"在展示書裡下載或複製連結", href:ch("washgo","wg-edm")},
+      {t:"直接下載 PDF", s:"Washgo 一頁服務簡介", href:"/showcase/edm/washgo.pdf"},
+      {t:"這一章全文", s:"衣物送洗，交給 Washgo", href:ch("washgo")}
+    ],
+    cta:{t:"前往 Washgo 官網", href:"https://washgo.com.tw"},
+    links:[
+      {t:"加 LINE @washgo", href:"https://line.me/R/ti/p/@washgo"},
+      {t:"轉傳這張名片", share:true}
+    ]
+  },
+  {
+    id:"link", theme:"navy", short:"串接", title:"三條已經接上", en:"API", mark:"接",
+    shot:{src:"/showcase/i/link-repair-case.png", alt:"TaskGo 報修工單：派工、施工與場勘照片"},
+    lede:"報修怎麼變成工單、報修怎麼轉去送洗、結案怎麼用匠城演給客人看。點進去是系統畫面。",
+    rows:[
+      {t:"報修進工單", s:"Homigo × TaskGo。房客拍一張，修繕端就有案號", href:ch("link","lk-repair")},
+      {t:"修繕轉送洗", s:"TaskGo × Washgo。洗滌服務，這一單九五折", href:ch("link","lk-wash")},
+      {t:"匠城呈現", s:"書面結案之外，把工序演一遍", href:ch("link","lk-play")},
+      {t:"這一章全文", s:"三條路各自的畫面", href:ch("link")}
+    ],
+    cta:{t:"看生態怎麼收成", card:"eco"},
+    links:[
+      {t:"打開展示書這一章", href:ch("link")},
+      {t:"轉傳這張名片", share:true}
+    ]
+  },
+  {
+    id:"eco", theme:"navy", short:"生態", title:"收成一個生態", en:"三個系統", mark:"生",
+    lede:"工地、租屋、洗衣店先各自跑起來。需要合作時才用 API 接上，再把服務變多。",
+    rows:[
+      {t:"三步怎麼收成", s:"各自做好、API 接上、生態變大", href:ch("eco","ec-steps")},
+      {t:"三個入口還是三個系統", s:"工作、居住、生活，店名留在業者自己身上", href:ch("eco","ec-three")},
+      {t:"已經接上的三條", s:"找得到工班、轉得去送洗、用同一套看懂", href:ch("eco","ec-api")},
+      {t:"接下來要接的", s:"住宅服務、更多 API、AI 進流程", href:ch("eco","ec-next")},
+      {t:"這一章全文", s:"一個場景先做好，再把下一個接上", href:ch("eco")}
+    ],
+    cta:{t:"看怎麼聯絡", card:"contact"},
+    links:[
+      {t:"打開展示書這一章", href:ch("eco")},
+      {t:"轉傳這張名片", share:true}
+    ]
+  },
+  {
+    id:"contact", theme:"navy", short:"聯絡", title:"先對上現場", en:"找誰", mark:"找",
+    lede:"工程行、工班找 TaskGo。房東、包租代管找 Homigo。洗衣、乾洗品牌找 Washgo。",
+    rows:[
+      {t:"對上你的現場", s:"三個入口，各自現在就能開始", href:ch("contact","ct-who")},
+      {t:"三份 EDM 放在一起", s:"展示書封底，可轉傳", href:ch("contact","ct-edm")},
+      {t:"TaskGo PDF", s:"一頁服務簡介", href:"/showcase/edm/taskgo.pdf"},
+      {t:"Homigo PDF", s:"服務簡介", href:"/showcase/edm/homigo.pdf"},
+      {t:"Washgo PDF", s:"一頁服務簡介", href:"/showcase/edm/washgo.pdf"},
+      {t:"來信", s:"Service@inforcraft.com.tw", href:"mailto:Service@inforcraft.com.tw", blank:false},
+      {t:"來電", s:"0972-395-117", href:"tel:0972395117", blank:false},
+      {t:"聯絡這一節", s:"信箱、電話、行銷中心", href:ch("contact","ct-reach")},
+      {t:"GO 行銷中心", s:"go-marketing-center.pages.dev", href:"https://go-marketing-center.pages.dev/"},
+      {t:"展示書封面", s:"工作、居住、生活", href:ch("cover")}
+    ],
+    cta:{t:"轉傳這張名片", share:true},
+    links:[
+      {t:"來信給匠管", href:"mailto:Service@inforcraft.com.tw", blank:false},
+      {t:"看三個網站", card:"sites"}
+    ]
+  }
+];
+
+const deck = document.getElementById("deck");
+const chips = document.getElementById("chips");
+const dots = document.getElementById("dots");
+const pos = document.getElementById("pos");
+const toast = document.getElementById("toast");
+let index = 0;
+let lock = false;
+
+function el(tag, attrs, kids){
+  const node = document.createElement(tag);
+  if(attrs) Object.entries(attrs).forEach(([k,v])=>{
+    if(k==="text") node.textContent=v;
+    else if(v!=null) node.setAttribute(k,v);
+  });
+  (kids||[]).forEach(k=>k&&node.append(k));
+  return node;
+}
+function bind(node, item){
+  if(item.share){ node.addEventListener("click", shareCard); return; }
+  if(item.card){ node.addEventListener("click", ()=>show(item.card, true)); return; }
+  node.setAttribute("href", item.href);
+  if(item.blank!==false && !item.href.startsWith("mailto:") && !item.href.startsWith("tel:")){
+    node.target="_blank"; node.rel="noopener";
+  }
+}
+function action(item, className, text){
+  const tag = item.href ? "a" : "button";
+  const node = el(tag, {class:className, text, type: tag==="button"?"button":null});
+  bind(node, item);
+  return node;
+}
+function row(item){
+  const tag = item.href ? "a" : "button";
+  const node = el(tag, {class:"row", type: tag==="button"?"button":null});
+  bind(node, item);
+  node.append(el("span", {}, [el("b",{text:item.t}), item.s?el("small",{text:item.s}):null]));
+  node.append(el("i",{text:"›","aria-hidden":"true"}));
+  return node;
+}
+function cardEl(c){
+  const article = el("article", {class:"card "+c.theme, id:"card-"+c.id, "aria-label":c.short});
+  const head = el("div", {class:"head"});
+  if(c.logo) head.append(el("span",{class:"plate"}, [el("img",{src:c.logo, alt:""})]));
+  else head.append(el("span",{class:"monogram","aria-hidden":"true", text:c.mark}));
+  head.append(el("div", {}, [el("h2",{text:c.title}), el("p",{text:c.en})]));
+  const body = el("div",{class:"body"});
+  if(c.who){
+    body.append(el("div",{class:"who"}, [
+      el("span",{class:"av","aria-hidden":"true", text:c.who.mark}),
+      el("span", {}, [el("b",{text:c.who.name}), el("small",{text:c.who.role})])
+    ]));
+  }
+  body.append(el("hr",{class:"rule"}));
+  if(c.shot) body.append(el("img",{class:"shot", src:c.shot.src, alt:c.shot.alt}));
+  if(c.lede) body.append(el("p",{class:"lede", text:c.lede}));
+  if(c.quote) body.append(el("p",{class:"quote"}, [document.createTextNode(c.quote[0]), el("span",{text:c.quote[1]})]));
+  if(c.facts){
+    const ul = el("ul",{class:"facts"});
+    c.facts.forEach(f=>{
+      const a = el("a",{text:f.t});
+      bind(a, f);
+      ul.append(el("li",{},[a]));
+    });
+    body.append(ul);
+  }
+  if(c.brands){
+    c.brands.forEach(b=>{
+      const box = el("div",{class:"brand "+b.theme});
+      box.append(el("img",{src:b.logo, alt:""}));
+      box.append(el("div",{},[el("b",{text:b.name}), el("small",{text:b.sub})]));
+      const site = el("a",{class:"site", text:b.siteLabel, href:b.site, target:"_blank", rel:"noopener"});
+      const line = el("a",{class:"line", text:b.lineLabel, href:b.line, target:"_blank", rel:"noopener"});
+      box.append(el("div",{class:"pair"},[site, line]));
+      box.append(el("a",{class:"more", text:b.moreLabel+" ›", href:b.more, target:"_blank", rel:"noopener"}));
+      body.append(box);
+    });
+  }
+  if(c.rows){
+    const box = el("div",{class:"rows"});
+    c.rows.forEach(r=>box.append(row(r)));
+    body.append(box);
+  }
+  const foot = el("div",{class:"foot"});
+  if(c.cta){
+    const primary = c.cta.href ? el("a",{class:"cta", text:c.cta.t}) : el("button",{class:"cta", type:"button", text:c.cta.t});
+    bind(primary, c.cta);
+    foot.append(primary);
+  }
+  (c.links||[]).forEach(l=>foot.append(action(l,"textlink",l.t)));
+  article.append(head, body, foot);
+  return article;
+}
+
+CARDS.forEach((c,i)=>{
+  deck.append(cardEl(c));
+  const chip = el("button",{class:"chip", type:"button", text:c.short});
+  chip.addEventListener("click", ()=>show(c.id, true));
+  chips.append(chip);
+  const dot = el("button",{type:"button", "aria-label":c.short});
+  dot.addEventListener("click", ()=>show(c.id, true));
+  dots.append(dot);
+});
+
+function pad(n){ return String(n).padStart(2,"0"); }
+function setActive(i, write){
+  index = i;
+  const c = CARDS[i];
+  pos.textContent = pad(i+1)+" / "+pad(CARDS.length)+"　"+c.short;
+  [...chips.children].forEach((b,n)=>n===i?b.setAttribute("aria-current","true"):b.removeAttribute("aria-current"));
+  [...dots.children].forEach((b,n)=>n===i?b.setAttribute("aria-current","true"):b.removeAttribute("aria-current"));
+  document.getElementById("prev").disabled = i===0;
+  document.getElementById("next").disabled = i===CARDS.length-1;
+  if(write!==false){
+    const hash = "#"+c.id;
+    if(location.hash!==hash) history.replaceState(null,"",hash);
+  }
+  const chip = chips.children[i];
+  if(chip) chip.scrollIntoView({inline:"center", block:"nearest", behavior:"smooth"});
+}
+function show(id, smooth){
+  const i = CARDS.findIndex(c=>c.id===id);
+  if(i<0) return;
+  const card = deck.children[i];
+  const origin = deck.children[0].offsetLeft;
+  lock = true;
+  deck.scrollTo({left: card.offsetLeft - origin, behavior: smooth && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto"});
+  setActive(i);
+  setTimeout(()=>{ lock=false; }, 480);
+}
+document.getElementById("prev").onclick = ()=> show(CARDS[Math.max(0,index-1)].id, true);
+document.getElementById("next").onclick = ()=> show(CARDS[Math.min(CARDS.length-1,index+1)].id, true);
+document.addEventListener("keydown", e=>{
+  if(e.target.closest("input,textarea")) return;
+  if(e.key==="ArrowRight") show(CARDS[Math.min(CARDS.length-1,index+1)].id, true);
+  if(e.key==="ArrowLeft") show(CARDS[Math.max(0,index-1)].id, true);
+});
+const io = new IntersectionObserver(entries=>{
+  if(lock) return;
+  entries.forEach(en=>{
+    if(en.isIntersecting && en.intersectionRatio>=0.6){
+      setActive([...deck.children].indexOf(en.target));
+    }
+  });
+},{root:deck, threshold:[0.6]});
+[...deck.children].forEach(c=>io.observe(c));
+
+function say(text){
+  toast.textContent = text;
+  toast.classList.add("show");
+  clearTimeout(say.t);
+  say.t = setTimeout(()=>toast.classList.remove("show"), 1800);
+}
+async function shareCard(){
+  const url = location.origin + "/card/#" + CARDS[index].id;
+  const text = "匠管電子名片｜工作、居住、生活\n左右滑看 TaskGo、Homigo、Washgo，以及服務展示書每一章。\n" + url;
+  const mobile = /Line\/|Mobile|Android|iPhone/i.test(navigator.userAgent);
+  if(mobile){
+    location.href = "https://line.me/R/share?text=" + encodeURIComponent(text);
+    return;
+  }
+  try{
+    await navigator.clipboard.writeText(text);
+    say("已複製，貼到 LINE 即可");
+  }catch(e){
+    location.href = "https://social-plugins.line.me/lineit/share?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent("匠管電子名片｜工作、居住、生活");
+  }
+}
+
+const start = (location.hash||"").replace(/^#/,"");
+if(CARDS.some(c=>c.id===start)) show(start, false);
+else setActive(0);
+</script>
+</body>
+</html>

@@ -246,7 +246,7 @@ a.btn{text-decoration:none;display:inline-block}
 .press figure{margin:0;display:flex;flex-direction:column;gap:6px}
 .press figcaption{font-size:12px;color:var(--muted)}
 .press.stack{grid-template-columns:1fr}
-.jump-target{scroll-margin-top:16px}
+.jump-target{scroll-margin-top:64px}
 html{scroll-behavior:smooth}
 
 /* reactions */
@@ -333,13 +333,17 @@ html,body{margin:0}
       <li><span class="k">03</span><b>你可以做</b><span>再講老闆、現場的人、客人各自做得到什麼。</span></li>
     </ol>
     <div class="quote"><p>「系統到底好不好，不是我們自己說了算，而是現場每天願不願意用。」</p><cite>匠管執行長 陳炳寬｜經濟日報 2026/09/16</cite></div>
+    <div class="share">
+      <div><b>LINE 電子名片</b><span>左右滑看公司、三個官網，以及這一本的每一章。</span></div>
+      <a class="btn" href="/card/">打開電子名片</a>
+    </div>
     <div class="sec"><div class="label">目錄</div><ol class="toc" id="toc"></ol></div>
   </div>
 </template>
 
 <template id="pg-method">
   <div class="opener"><div><span class="eyebrow">方法</span><h2>三個產業，<mark>同一套進入方式</mark></h2><p class="who">不是叫產業改變習慣，是讓工具進到原本就在用的流程。</p></div></div>
-  <section class="sec">
+  <section class="sec jump-target" id="mt-steps">
     <ol class="steps">
       <li><span class="k">STEP 01</span><b>人願意用</b><p>LINE 當入口。打卡、報修、送洗、通知，都在已經會用的地方完成。</p></li>
       <li><span class="k">STEP 02</span><b>事情留得住</b><p>照片、簽名、報價、進度、收付款掛在同一張單上，不會被群組洗掉。</p></li>
@@ -347,7 +351,7 @@ html,body{margin:0}
     </ol>
     <p class="lead">三個產品各自服務自己的產業，合作發生時才串接。不會為了整合成一個品牌，去改業者原本的店名與做法。</p>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="mt-about">
     <div class="label">關於匠管</div>
     <ul class="kv">
       <li><b>公司</b><span>匠管股份有限公司（Inforcraft）</span></li>
@@ -395,7 +399,7 @@ html,body{margin:0}
       <li><span class="k">業主</span><b>看得到、簽得了</b><p>看進度與照片、線上簽報價、驗收簽名。少打一輪「做到哪了」。</p></li>
     </ul>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="tg-adv">
     <div class="label">六個優勢</div>
     <ul class="adv">
       <li><b>LINE 就能做</b><p>打卡、今日任務、拍照回報、電子簽名、請假、請款。老師傅不用另外裝 App。</p></li>
@@ -411,7 +415,7 @@ html,body{margin:0}
     <div class="catalog" data-reels="taskgo"></div>
     <p class="note">每一支都完整顯示，點一下播放。畫面中的案名與數字為示範資料。</p>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="tg-idx">
     <div class="label">從早上排班到月底算錢</div>
     <div class="idx">
       <div><h4>現場</h4><ul><li>LINE 打卡與 GPS</li><li>派工行事曆</li><li>拍照與簽名回報</li><li>一個連結做場勘</li><li>施工前、中、後照片</li></ul></div>
@@ -420,7 +424,7 @@ html,body{margin:0}
       <div><h4>延伸</h4><ul><li>業主查看進度</li><li>點工Go 全台點工地圖</li><li>服務市集報價接單</li><li>結案報告與匠城呈現</li><li>Homigo 報修直接進單</li></ul></div>
     </div>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="tg-press">
     <div class="label">媒體報導</div>
     <div class="press stack">
       <figure>
@@ -467,7 +471,7 @@ html,body{margin:0}
       <li><span class="k">04</span><b>退租常爭議</b><p>押金扣款口說無憑。點交沒留下照片，事後才吵。</p></li>
     </ol>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="hm-then">
     <div class="label">同一件事，以前和現在</div>
     <div class="cols">
       <div><h3 style="font-size:19px;margin-bottom:6px">以前</h3><ul class="kv">
@@ -496,7 +500,7 @@ html,body{margin:0}
     <div class="life"><span>招租</span><i>→</i><span>簽約</span><i>→</i><span>入住點交</span><i>→</i><span>收租</span><i>→</i><span>報修</span><i>→</i><span>退租</span><i>→</i><span>再招租</span></div>
     <p class="lead">每一段都在 Homigo 裡有紀錄，房東不用再翻聊天室找證據。</p>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="hm-adv">
     <div class="label">六個優勢</div>
     <ul class="adv">
       <li><b>免下載 App</b><p>LIFF 登入、選單、推播。打開 LINE 就能管房、報修、查租金。</p></li>
@@ -539,7 +543,7 @@ html,body{margin:0}
       <li><b>修繕廠商</b><span>收到地址、問題與參考照片，場勘到請款沿同一張單，用 LINE 開連結。</span></li>
     </ul>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="hm-rent">
     <div class="label">收租與退租</div>
     <div class="cols">
       <div><h3 style="font-size:19px;margin-bottom:6px">繳租有閉環</h3><ul class="kv">
@@ -552,7 +556,7 @@ html,body{margin:0}
         <li><b>再招租</b><span>結案後這間房回到招租</span></li></ul></div>
     </div>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="hm-press">
     <div class="label">媒體報導</div>
     <div class="press">
       <img src="i/news-homigo.jpg" alt="Homigo 租屋管理系統研討會現場" loading="lazy">
@@ -604,7 +608,7 @@ html,body{margin:0}
       <li><span class="k">品牌</span><b>店還是你的店</b><p>多門市看同一套總覽。價目、會員、加值報表各自獨立，不跟其他品牌合併。</p></li>
     </ul>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="wg-then">
     <div class="label">同一件事，以前和現在</div>
     <div class="cols">
       <div><h3 style="font-size:19px;margin-bottom:6px">以前</h3><ul class="kv">
@@ -635,7 +639,7 @@ html,body{margin:0}
     <div class="reels" data-reels="washgo"></div>
     <p class="note">直式短片，可左右滑動。畫面中的客人姓名與金額為示範資料。</p>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="wg-live">
     <div class="label">已經在現場</div>
     <h3>先在真實門市跑通，再開放品牌加入</h3>
     <figure class="photo"><img src="i/washgo-field.jpg" alt="Washgo 在洗楽門市的收件、品管、司機任務畫面" loading="lazy"><figcaption>經濟日報 2026/09/16 報導配圖（匠管／提供）</figcaption></figure>
@@ -646,11 +650,11 @@ html,body{margin:0}
       <li><b>數位能力由匠管提供</b><p>LINE 入口、多門市、訂單到收送。要合作時再與其他服務串接。</p></li>
     </ul>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="wg-bridge">
     <div class="label">和 TaskGo 怎麼接 · 修繕轉送洗</div>
     <div data-wide="washlink"></div>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="wg-press">
     <div class="label">媒體報導</div>
     <div class="press">
       <div style="grid-column:1/-1"><span class="src">經濟日報 · 2026/09/16</span><h4>傳統洗衣店也拚 AI 數位轉型　Washgo 中部落地、開放品牌加入</h4>
@@ -723,13 +727,13 @@ html,body{margin:0}
 </template>
 
 <template id="pg-eco">
-  <div class="opener"><div><span class="eyebrow">第五章 · 生態</span><h2>三個原本各做各的現場，<mark>收成一個生態</mark></h2><p class="who">工地、租屋、洗衣店本來不相干。匠管先讓每一邊自己跑得起來，需要合作時才用 API 接上，再沿著這條路把服務變多。</p></div></div>
-  <ol class="steps">
+  <div class="opener"><div><span class="eyebrow">第五章 · 生態</span><h2>三個原本各做各的現場，<mark>收成一個生態</mark></h2>  <p class="who">工地、租屋、洗衣店本來不相干。匠管先讓每一邊自己跑得起來，需要合作時才用 API 接上，再沿著這條路把服務變多。</p></div></div>
+  <ol class="steps jump-target" id="ec-steps">
     <li><span class="k">01</span><b>各自做好</b><p>TaskGo 管工作，Homigo 管居住，Washgo 管生活。店名、工班、房東的做法留在自己的系統裡。</p></li>
     <li><span class="k">02</span><b>API 接上</b><p>報修進工單、修繕轉送洗、匠城呈現。上一章是這三條的實際畫面。</p></li>
     <li><span class="k">03</span><b>生態變大</b><p>同一個人的房子、修繕、洗衣可以接在一起。接下來再接更多居住與生活的服務。</p></li>
   </ol>
-  <section class="sec" id="ec-three">
+  <section class="sec jump-target" id="ec-three">
     <div class="label">三個入口，仍然是三個系統</div>
     <ul class="lanes">
       <li style="--c:var(--taskgo);--c-ink:var(--taskgo-ink)"><span class="k">工作</span><b>TaskGo</b><p>工程行、工班把派工、照片、簽名、請款留在同一張單。師傅用 LINE。</p></li>
@@ -738,7 +742,7 @@ html,body{margin:0}
     </ul>
     <p class="note">不為了合成一個品牌，去改業者原本的店名與做法。合作發生時才串接。</p>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="ec-api">
     <div class="label">已經用 API 接上的三條</div>
     <h3>上一章是畫面，這一章是這三條為什麼算同一個生態</h3>
     <ul class="adv">
@@ -751,7 +755,7 @@ html,body{margin:0}
       <button type="button" class="btn" data-go="link">回上一章</button>
     </div>
   </section>
-  <section class="sec">
+  <section class="sec jump-target" id="ec-next">
     <div class="label">匠管要走到的地方</div>
     <h3>入口先站穩，服務再往外接</h3>
     <p class="lead">TaskGo、Homigo、Washgo 是進入工地、租屋、洗衣這三個產業的入口。每一個先解決一個真實問題。接得起來的先接。還沒做完的，標成逐步在做。</p>
@@ -767,12 +771,12 @@ html,body{margin:0}
 
 <template id="pg-contact">
   <div class="opener"><div><span class="eyebrow">封底 · 找誰</span><h2>先對上你現在的現場，<mark>再決定進哪一個入口</mark></h2></div></div>
-  <ul class="who-list">
+  <ul class="who-list jump-target" id="ct-who">
     <li style="--c-ink:var(--taskgo-ink)"><span><span class="k">工程行、工班、統包</span><br><b>TaskGo</b></span><span>派工、現場照片、報價簽名、請款。師傅用 LINE。現在可免費試用 14 天。</span></li>
     <li style="--c-ink:var(--homigo-ink)"><span><span class="k">房東、包租代管</span><br><b>Homigo</b></span><span>招租到退租、收租、報修。與達觀共同推動，免費開始。</span></li>
     <li style="--c-ink:var(--washgo-ink)"><span><span class="k">洗衣、乾洗品牌</span><br><b>Washgo</b></span><span>LINE 送洗、報價簽名、品管、收送、點數。品牌與會員保持獨立。</span></li>
   </ul>
-  <section class="sec">
+  <section class="sec jump-target" id="ct-edm">
     <div class="label">一頁 EDM，可轉傳</div>
     <div class="share-actions">
       <a class="btn" href="edm/taskgo.pdf" download="TaskGo-服務簡介.pdf">TaskGo PDF</a>
@@ -781,10 +785,11 @@ html,body{margin:0}
     </div>
   </section>
   <div class="close"><h2>一個場景先做好，<br>再把下一個接上。</h2></div>
-  <div class="contact">
+  <div class="contact jump-target" id="ct-reach">
     <span class="eyebrow">聯絡匠管</span>
     <div class="row"><span>來信</span><a class="v" id="mail" href="mailto:Service@inforcraft.com.tw" style="color:inherit">Service@inforcraft.com.tw</a><button class="btn ghost" type="button" data-copy="mail">複製</button></div>
     <div class="row"><span>來電</span><a class="v" id="tel" href="tel:0972395117" style="color:inherit">0972-395-117</a><button class="btn ghost" type="button" data-copy="tel">複製</button></div>
+    <div class="row"><a class="btn" href="/card/" style="text-decoration:none">LINE 電子名片</a></div>
     <div class="row"><a class="btn" href="https://go-marketing-center.pages.dev/" target="_blank" rel="noopener" style="text-decoration:none">GO 行銷中心 ↗</a></div>
   </div>
 </template>
@@ -832,7 +837,39 @@ const VIDEOS={
 };
 const NAMES={taskgo:"TaskGo",homigo:"Homigo",washgo:"Washgo"};
 
-const S={i:0,api:null,vid:null,likes:{taskgo:0,homigo:0,washgo:0},mine:{},comments:[],busyLike:false,busyCmt:false};
+const S={i:0,jump:null,api:null,vid:null,likes:{taskgo:0,homigo:0,washgo:0},mine:{},comments:[],busyLike:false,busyCmt:false};
+const JUMP={
+  "mt-steps":"method","mt-about":"method",
+  "tg-solve":"taskgo","tg-do":"taskgo","tg-adv":"taskgo","tg-see":"taskgo","tg-idx":"taskgo","tg-press":"taskgo","tg-edm":"taskgo",
+  "hm-pain":"homigo","hm-then":"homigo","hm-see":"homigo","hm-life":"homigo","hm-adv":"homigo","hm-do":"homigo","hm-link":"homigo","hm-rent":"homigo","hm-press":"homigo","hm-edm":"homigo",
+  "wg-solve":"washgo","wg-do":"washgo","wg-then":"washgo","wg-flow":"washgo","wg-see":"washgo","wg-live":"washgo","wg-bridge":"washgo","wg-press":"washgo","wg-edm":"washgo",
+  "lk-repair":"link","lk-wash":"link","lk-play":"link",
+  "ec-steps":"eco","ec-three":"eco","ec-api":"eco","ec-next":"eco",
+  "ct-who":"contact","ct-edm":"contact","ct-reach":"contact"
+};
+function parseHash(){
+  const raw=(location.hash||"").replace(/^#/,"");
+  if(!raw) return null;
+  const [a,b]=raw.split("/");
+  if(PAGES.some(p=>p.id===a)) return {page:a,jump:b&&JUMP[b]===a?b:null};
+  if(JUMP[a]) return {page:JUMP[a],jump:a};
+  return null;
+}
+function flushJump(){
+  const id=S.jump; if(!id) return; S.jump=null;
+  const node=document.getElementById(id);
+  if(!node) return;
+  const go=()=>node.scrollIntoView({behavior:"auto",block:"start"});
+  go();
+  // 上面的圖片若還沒有高度，載入後會把這一節往下推，對齊一次就夠。
+  const imgs=[...document.querySelectorAll(".page img")].filter(img=>!img.complete);
+  if(imgs.length){
+    let left=imgs.length;
+    const done=()=>{ if(--left<=0) go(); };
+    imgs.forEach(img=>{ img.addEventListener("load",done,{once:true}); img.addEventListener("error",done,{once:true}); });
+  }
+  setTimeout(go, 500);
+}
 const $=(s,r=document)=>r.querySelector(s);
 const el=(t,a={},kids=[])=>{const e=document.createElement(t);for(const k in a){if(k==="text")e.textContent=a[k];else if(k==="html")e.innerHTML=a[k];else if(k.startsWith("on"))e.addEventListener(k.slice(2),a[k]);else e.setAttribute(k,a[k]);}kids.forEach(c=>c&&e.append(c));return e;};
 const cvars=c=>c==="brand"?"--c:var(--brand);--c-ink:var(--brand-ink);--tint:var(--brand-tint)":`--c:var(--${c});--c-ink:var(--${c}-ink);--tint:var(--${c}-tint)`;
@@ -882,13 +919,21 @@ function render(dir){
     try{await navigator.clipboard.writeText(t);b.textContent="已複製";}catch(e){const r=document.createRange();r.selectNodeContents($("#"+b.dataset.copy));const s=getSelection();s.removeAllRanges();s.addRange(r);b.textContent="已選取";}
     setTimeout(()=>b.textContent="複製",1600);}));
   page.querySelectorAll("[data-react]").forEach(box=>buildReact(box,box.dataset.react));
+  flushJump();
 }
 
 function go(i,dir){
-  if(i<0||i>=PAGES.length||i===S.i)return;
-  const d=dir||(i>S.i?"next":"prev"); S.i=i;
-  try{ if(location.hash!=="#"+PAGES[i].id) history.replaceState(null,"","#"+PAGES[i].id); }catch(e){}
-  buildNav(); render(d); window.scrollTo({top:0,behavior:"auto"});
+  if(i<0||i>=PAGES.length) return;
+  const jump=S.jump;
+  if(i===S.i && !jump) return;
+  const d=dir||(i>S.i?"next":"prev");
+  const same=i===S.i;
+  S.i=i;
+  const hash=jump?"#"+PAGES[i].id+"/"+jump:"#"+PAGES[i].id;
+  try{ if(location.hash!==hash) history.replaceState(null,"",hash); }catch(e){}
+  if(same){ flushJump(); return; }
+  buildNav(); render(d);
+  if(!jump) window.scrollTo({top:0,behavior:"auto"});
 }
 $("#prev").onclick=()=>go(S.i-1); $("#next").onclick=()=>go(S.i+1);
 document.addEventListener("keydown",e=>{ if(e.target.closest("textarea,input,video"))return; if(e.key==="ArrowRight")go(S.i+1); if(e.key==="ArrowLeft")go(S.i-1); });
@@ -896,7 +941,11 @@ document.addEventListener("keydown",e=>{ if(e.target.closest("textarea,input,vid
   b.addEventListener("touchstart",e=>{ if(e.target.closest(".reels,.catalog,.flow,video,textarea")){x0=null;return;} x0=e.touches[0].clientX;y0=e.touches[0].clientY;},{passive:true});
   b.addEventListener("touchend",e=>{ if(x0==null)return; const dx=e.changedTouches[0].clientX-x0,dy=e.changedTouches[0].clientY-y0; x0=null;
     if(Math.abs(dx)>70&&Math.abs(dx)>Math.abs(dy)*1.6) go(S.i+(dx<0?1:-1)); },{passive:true});})();
-window.addEventListener("hashchange",()=>{const i=PAGES.findIndex(p=>"#"+p.id===location.hash); if(i>=0)go(i);});
+window.addEventListener("hashchange",()=>{
+  const t=parseHash(); if(!t) return;
+  const i=PAGES.findIndex(p=>p.id===t.page); if(i<0) return;
+  S.jump=t.jump; go(i);
+});
 
 /* ---------- reactions（呼叫 /api/showcase，Cloudflare Pages Functions + D1） ---------- */
 const API="/api/showcase";
@@ -971,7 +1020,13 @@ async function load(){
 }
 
 /* ---------- boot ---------- */
-(function(){const i=PAGES.findIndex(p=>"#"+p.id===location.hash); if(i>=0)S.i=i;})();
+(function(){
+  const t=parseHash(); if(!t) return;
+  const i=PAGES.findIndex(p=>p.id===t.page); if(i<0) return;
+  S.i=i; S.jump=t.jump;
+  const hash=t.jump?"#"+t.page+"/"+t.jump:"#"+t.page;
+  try{ if(location.hash!==hash) history.replaceState(null,"",hash); }catch(e){}
+})();
 buildNav(); render(); load();
 setInterval(()=>{ if(document.visibilityState==="visible"&&S.api) load(); },30000);
 document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible"&&S.api) load(); });

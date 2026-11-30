@@ -1242,6 +1242,23 @@ CREATE TABLE posting_inquiries (
 );
 CREATE INDEX idx_posting_inquiries_created ON posting_inquiries (created_at DESC);
 
+-- 匠管電子名片。內建同事在 public/card/people.json，這裡是登入後新增或改過的人。
+CREATE TABLE card_people (
+  slug           TEXT PRIMARY KEY,
+  name           TEXT NOT NULL,
+  role           TEXT NOT NULL DEFAULT '',
+  employee_no    TEXT NOT NULL DEFAULT '',
+  phone          TEXT NOT NULL DEFAULT '',
+  phone_display  TEXT NOT NULL DEFAULT '',
+  email          TEXT NOT NULL DEFAULT '',
+  website        TEXT NOT NULL DEFAULT '',
+  website_label  TEXT NOT NULL DEFAULT '',
+  lede           TEXT NOT NULL DEFAULT '',
+  quote          TEXT NOT NULL DEFAULT '',
+  quote_by       TEXT NOT NULL DEFAULT '',
+  updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- 公開頁「工班現場」留下的客戶與合作留言。電話只在登入後台後顯示。
 CREATE TABLE crew_leads (
   id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),

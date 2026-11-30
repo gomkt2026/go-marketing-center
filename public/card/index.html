@@ -118,8 +118,16 @@ img{display:block;max-width:100%}
 .dots{display:flex;gap:5px}
 .dots button{width:6px;height:6px;border-radius:50%;border:0;padding:0;background:rgba(255,255,255,.45)}
 .dots button[aria-current="true"]{background:#fff;width:16px;border-radius:99px}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#17213A;color:#fff;border-radius:999px;padding:8px 14px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#17213A;color:#fff;border-radius:999px;padding:8px 14px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .2s;z-index:50}
 .toast.show{opacity:1}
+.gate{position:fixed;inset:0;z-index:40;background:#E8EDF4;display:flex;align-items:center;justify-content:center;padding:28px 20px}
+.gate[hidden]{display:none}
+.gate-card{width:min(420px,100%);text-align:center}
+.gate-card h2{font-size:28px;line-height:1.3;font-weight:900;margin:12px 0}
+.gate-card p{margin:0 0 18px;color:#3C4658}
+.gate-go,.gate-link,.gate-x{display:block;width:100%;border-radius:14px;padding:14px 16px;font-weight:800;text-decoration:none;margin-top:10px;text-align:center}
+.gate-go{background:#17213A;color:#fff}
+.gate-link,.gate-x{background:#fff;color:#17213A;border:0}
 @media(max-width:860px){
   .stage{display:block;padding:0}
   .intro{display:none}
@@ -165,11 +173,37 @@ img{display:block;max-width:100%}
   </div>
 </main>
 <div class="toast" id="toast" role="status"></div>
+<div class="gate" id="gate" hidden>
+  <div class="gate-card">
+    <p class="kicker">匠管 INFORCRAFT</p>
+    <h2>這個分享只能在 LINE 裡使用</h2>
+    <p>按下面的按鈕會用 LINE 開啟。接著選一位朋友或一個群組，聊天室裡就會出現可以左右滑的名片。</p>
+    <a class="gate-go" id="gate-go">用 LINE 開啟並分享</a>
+    <button type="button" class="gate-link" id="gate-link">改用連結分享</button>
+    <button type="button" class="gate-x" id="gate-x">返回名片</button>
+  </div>
+</div>
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
 <script>
 const SHOW = "/showcase/";
 const ch = (page, jump) => SHOW + "#" + page + (jump ? "/" + jump : "");
-const PERSON = (new URLSearchParams(location.search).get("p")==="terence" || location.pathname.includes("/terence")) ? "terence" : "chen";
-const SHARE_BASE = PERSON==="terence" ? "/card/terence/" : "/card/";
+function earlyBlob(){
+  const q = new URLSearchParams(location.search);
+  let state = q.get("liff.state") || "";
+  try{ state = decodeURIComponent(state); }catch(e){}
+  return location.search + " " + location.hash + " " + state;
+}
+const EARLY = earlyBlob();
+function readSlug(blob){
+  const found = blob.match(/[?&]p=([a-z0-9-]{2,32})/i);
+  return found ? found[1].toLowerCase() : "chen";
+}
+let SLUG = readSlug(EARLY);
+let ACTIVE = null;
+const LIFF_ID = "2012871341-rfb0BwyR";
+function sharePath(){
+  return !ACTIVE || ACTIVE.slug === "chen" ? "/card/" : "/card/" + ACTIVE.slug;
+}
 const CARDS = [
   {
     id:"me", theme:"navy", short:"名片", title:"匠管", en:"INFORCRAFT", mark:"匠",
@@ -345,36 +379,51 @@ const CARDS = [
   }
 ];
 
-if(PERSON==="terence"){
+function companyLine(p){
+  if(p.employeeNo) return "匠管股份有限公司 · 員編 " + p.employeeNo;
+  if(p.slug === "chen") return "匠管股份有限公司（Inforcraft）";
+  return "匠管股份有限公司";
+}
+function applyPerson(p){
+  ACTIVE = p;
+  SLUG = p.slug;
   const me = CARDS[0];
-  me.who = {mark:"張", name:"張達誥", role:"Terence Chang"};
-  me.lede = "精準、效率、信任。";
-  me.quote = null;
-  me.facts = [
-    {t:"匠管股份有限公司 · 員編 00007400", href:ch("method","mt-about")},
-    {t:"0928-966-838", href:"tel:0928966838", blank:false},
-    {t:"Terence@inforcraft.com.tw", href:"mailto:Terence@inforcraft.com.tw", blank:false},
-    {t:"dev.taskgo.com.tw", href:"https://dev.taskgo.com.tw"}
-  ];
+  me.who = {mark:(p.name || "匠").slice(0,1), name:p.name, role:p.role || ""};
+  me.lede = p.lede || "匠管股份有限公司。";
+  me.quote = p.quote ? [p.quote, p.quoteBy || p.name] : null;
+  const facts = [{t:companyLine(p), href:ch("method","mt-about")}];
+  if(p.phoneDisplay) facts.push({t:p.phoneDisplay, href:"tel:" + String(p.phone || "").replace(/\D/g,""), blank:false});
+  if(p.email) facts.push({t:p.email, href:"mailto:" + p.email, blank:false});
+  if(p.website) facts.push({t:p.websiteLabel || p.website.replace(/^https?:\/\//,""), href:p.website});
+  me.facts = facts;
   me.links = [
-    {t:"來信給張達誥", href:"mailto:Terence@inforcraft.com.tw", blank:false},
+    ...(p.email ? [{t:"來信給" + p.name, href:"mailto:" + p.email, blank:false}] : []),
     {t:"看服務展示書", href:ch("cover")},
     {t:"轉傳這張名片", share:true}
   ];
   const contact = CARDS.find(c=>c.id==="contact");
   contact.rows = contact.rows.map(r=>{
-    if(r.href && r.href.startsWith("mailto:")) return {t:"來信", s:"Terence@inforcraft.com.tw", href:"mailto:Terence@inforcraft.com.tw", blank:false};
-    if(r.href && r.href.startsWith("tel:")) return {t:"來電", s:"0928-966-838", href:"tel:0928966838", blank:false};
+    if(r.href && r.href.startsWith("mailto:") && p.email) return {t:"來信", s:p.email, href:"mailto:" + p.email, blank:false};
+    if(r.href && r.href.startsWith("tel:") && p.phoneDisplay) return {t:"來電", s:p.phoneDisplay, href:"tel:" + String(p.phone || "").replace(/\D/g,""), blank:false};
     return r;
   });
-  contact.links[0] = {t:"來信給張達誥", href:"mailto:Terence@inforcraft.com.tw", blank:false};
-  document.title = "張達誥｜匠管電子名片";
+  if(p.email) contact.links[0] = {t:"來信給" + p.name, href:"mailto:" + p.email, blank:false};
+  document.title = p.name + "｜匠管電子名片";
   const whoLine = document.getElementById("intro-who");
-  if(whoLine) whoLine.textContent = "匠管股份有限公司、張達誥、信箱、電話";
-  document.querySelector(".bubble").textContent = "這是張達誥的名片。左右滑看公司、三個網站，和服務展示書的每一章。";
-  document.querySelector(".ln b").textContent = "張達誥的名片";
+  if(whoLine) whoLine.textContent = "匠管股份有限公司、" + p.name + "、信箱、電話";
+  document.querySelector(".bubble").textContent = "這是" + p.name + "的名片。左右滑看公司、三個網站，和服務展示書的每一章。";
+  document.querySelector(".ln b").textContent = p.name + "的名片";
   const deckLabel = document.getElementById("deck");
-  if(deckLabel) deckLabel.setAttribute("aria-label","張達誥的匠管電子名片");
+  if(deckLabel) deckLabel.setAttribute("aria-label", p.name + "的匠管電子名片");
+}
+function applyMissing(){
+  const me = CARDS[0];
+  me.who = {mark:"?", name:"找不到這張名片", role:""};
+  me.lede = "這位同事還沒有名片。請向匠管確認網址，或到名冊新增。";
+  me.quote = null;
+  me.facts = [{t:"看同事名冊", href:"/card/staff"}];
+  me.links = [{t:"打開名冊", href:"/card/staff", blank:false}];
+  document.title = "找不到這張名片";
 }
 
 const deck = document.getElementById("deck");
@@ -471,15 +520,24 @@ function cardEl(c){
   return article;
 }
 
-CARDS.forEach((c,i)=>{
-  deck.append(cardEl(c));
-  const chip = el("button",{class:"chip", type:"button", text:c.short});
-  chip.addEventListener("click", ()=>show(c.id, true));
-  chips.append(chip);
-  const dot = el("button",{type:"button", "aria-label":c.short});
-  dot.addEventListener("click", ()=>show(c.id, true));
-  dots.append(dot);
-});
+function paintDeck(){
+  deck.replaceChildren();
+  chips.replaceChildren();
+  dots.replaceChildren();
+  CARDS.forEach(c=>{
+    deck.append(cardEl(c));
+    const chip = el("button",{class:"chip", type:"button", text:c.short});
+    chip.addEventListener("click", ()=>show(c.id, true));
+    chips.append(chip);
+    const dot = el("button",{type:"button", "aria-label":c.short});
+    dot.addEventListener("click", ()=>show(c.id, true));
+    dots.append(dot);
+  });
+  [...deck.children].forEach(c=>io.observe(c));
+  const start = (location.hash||"").replace(/^#/,"").split("&")[0].replace(/^share=1$/,"");
+  if(CARDS.some(c=>c.id===start)) show(start, false);
+  else setActive(0);
+}
 
 function pad(n){ return String(n).padStart(2,"0"); }
 function setActive(i, write){
@@ -522,7 +580,6 @@ const io = new IntersectionObserver(entries=>{
     }
   });
 },{root:deck, threshold:[0.6]});
-[...deck.children].forEach(c=>io.observe(c));
 
 function say(text){
   toast.textContent = text;
@@ -530,27 +587,159 @@ function say(text){
   clearTimeout(say.t);
   say.t = setTimeout(()=>toast.classList.remove("show"), 1800);
 }
-async function shareCard(){
-  const url = location.origin + SHARE_BASE + "#" + CARDS[index].id;
-  const text = (PERSON==="terence"
-    ? "張達誥｜匠管電子名片\n精準、效率、信任。左右滑看 TaskGo、Homigo、Washgo，以及服務展示書每一章。\n"
-    : "匠管電子名片｜工作、居住、生活\n左右滑看 TaskGo、Homigo、Washgo，以及服務展示書每一章。\n") + url;
-  const mobile = /Line\/|Mobile|Android|iPhone/i.test(navigator.userAgent);
-  if(mobile){
-    location.href = "https://line.me/R/share?text=" + encodeURIComponent(text);
+function pageUrl(){
+  return location.origin + sharePath();
+}
+function liffOpenUrl(){
+  const q = new URLSearchParams();
+  q.set("share","1");
+  q.set("p", ACTIVE ? ACTIVE.slug : SLUG);
+  return "https://liff.line.me/" + LIFF_ID + "?" + q.toString();
+}
+function uriBtn(label, uri, color){
+  return {type:"button", style:"primary", color:color || "#17213A", height:"sm", action:{type:"uri", label, uri}};
+}
+function flexBubble(n, total, title, lines, buttons){
+  return {
+    type:"bubble", size:"mega",
+    body:{
+      type:"box", layout:"vertical", backgroundColor:"#17213A", paddingAll:"20px", spacing:"md",
+      contents:[
+        {type:"text", text:title, weight:"bold", size:"xl", color:"#FFFFFF", wrap:true},
+        ...lines.filter(Boolean).map(text => ({type:"text", text, size:"sm", color:"#D5DCE8", wrap:true}))
+      ]
+    },
+    footer:{
+      type:"box", layout:"vertical", spacing:"sm", backgroundColor:"#F4F7FB", paddingAll:"12px",
+      contents:[
+        {type:"text", text:n + " / " + total, size:"xxs", color:"#6B7280", align:"center"},
+        ...buttons
+      ]
+    }
+  };
+}
+function flexMessage(){
+  const p = ACTIVE || {slug:"chen", name:"陳炳寬", role:"執行長", employeeNo:"", phone:"0972395117", phoneDisplay:"0972-395-117", email:"Service@inforcraft.com.tw", lede:"三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。"};
+  const who = {
+    name:p.name,
+    role:p.role || "",
+    co:companyLine(p),
+    line1:p.lede || "",
+    phone:p.phoneDisplay || "",
+    tel:"tel:" + String(p.phone || "").replace(/\D/g,""),
+    mail:p.email || ""
+  };
+  const share = liffOpenUrl();
+  const site = "https://dev.taskgo.com.tw";
+  const taskLine = "https://line.me/R/ti/p/@taskgo";
+  const book = "https://go-marketing-center.pages.dev/showcase/";
+  const dock = [
+    uriBtn("官方網站", site),
+    uriBtn("官方 LINE", taskLine, "#06C755"),
+    uriBtn("分享名片", share, "#1F4E9A")
+  ];
+  const bubbles = [
+    flexBubble(1, 6, who.name, [who.role, who.co, who.line1, who.phone, who.mail], dock),
+    flexBubble(2, 6, "三個入口", ["TaskGo 管修繕與工程。", "Homigo 管租屋與居住。", "Washgo 管洗衣與收送。", "點官網進入，點 LINE 加入官方帳號。"], dock),
+    flexBubble(3, 6, "TaskGo", ["修繕與工程。派工、回報、報價簽名、請款在同一張單。", "免費試用 14 天。"], [
+      uriBtn("免費試用", "https://app.taskgo.com.tw/register"),
+      uriBtn("LINE @taskgo", taskLine, "#06C755"),
+      uriBtn("分享名片", share, "#1F4E9A")
+    ]),
+    flexBubble(4, 6, "Homigo", ["租屋與居住。招租、收租、報修、退租收在同一個地方。"], [
+      uriBtn("前往官網", "https://www.homigo.com.tw"),
+      uriBtn("LINE @933pdush", "https://line.me/R/ti/p/@933pdush", "#06C755"),
+      uriBtn("分享名片", share, "#1F4E9A")
+    ]),
+    flexBubble(5, 6, "Washgo", ["洗衣與收送。客人用 LINE 送洗，店名和會員仍然是店家的。"], [
+      uriBtn("前往官網", "https://washgo.com.tw"),
+      uriBtn("LINE @washgo", "https://line.me/R/ti/p/@washgo", "#06C755"),
+      uriBtn("分享名片", share, "#1F4E9A")
+    ]),
+    flexBubble(6, 6, "聯絡 " + who.name, [who.co, who.phone, who.mail, "展示書裡有每一章的完整說明。"], [
+      uriBtn("打電話", who.tel),
+      uriBtn("看展示書", book, "#1F4E9A"),
+      uriBtn("分享名片", share, "#17213A")
+    ])
+  ];
+  return {type:"flex", altText:who.name + "｜匠管電子名片", contents:{type:"carousel", contents:bubbles}};
+}
+let liffReady = null;
+function initLiff(){
+  if(typeof liff === "undefined") return Promise.reject(new Error("no liff"));
+  if(!liffReady) liffReady = liff.init({liffId:LIFF_ID}).catch(err=>{ liffReady = null; throw err; });
+  return liffReady;
+}
+function showGate(){
+  const go = document.getElementById("gate-go");
+  go.href = liffOpenUrl();
+  go.target = "_top";
+  document.getElementById("gate").hidden = false;
+}
+async function copyLink(){
+  const url = pageUrl();
+  try{
+    await navigator.clipboard.writeText(url);
+    say("已複製名片連結");
+  }catch(e){
+    location.href = "https://social-plugins.line.me/lineit/share?url=" + encodeURIComponent(url);
+  }
+}
+async function sendFlex(){
+  if(!liff.isLoggedIn()){
+    const back = location.origin + "/card/?share=1&p=" + encodeURIComponent(ACTIVE ? ACTIVE.slug : SLUG);
+    liff.login({redirectUri:back});
+    return;
+  }
+  if(typeof liff.shareTargetPicker !== "function"){
+    say("請在 LIFF 打開 Share target picker");
     return;
   }
   try{
-    await navigator.clipboard.writeText(text);
-    say("已複製，貼到 LINE 即可");
+    const res = await liff.shareTargetPicker([flexMessage()]);
+    if(res) say("已送出名片");
   }catch(e){
-    location.href = "https://social-plugins.line.me/lineit/share?url=" + encodeURIComponent(url) + "&text=" + encodeURIComponent("匠管電子名片｜工作、居住、生活");
+    say("沒送出。請確認 LIFF 有勾 chat_message.write");
   }
 }
+async function shareCard(){
+  try{ await initLiff(); }catch(e){}
+  if(window.liff && liff.isInClient && liff.isInClient()){
+    await sendFlex();
+    return;
+  }
+  showGate();
+}
+document.getElementById("gate-link").onclick = copyLink;
+document.getElementById("gate-x").onclick = ()=>{ document.getElementById("gate").hidden = true; };
 
-const start = (location.hash||"").replace(/^#/,"");
-if(CARDS.some(c=>c.id===start)) show(start, false);
-else setActive(0);
+async function loadPeople(){
+  try{
+    const res = await fetch("/api/public/cards");
+    if(res.ok){
+      const data = await res.json();
+      if(data.people && data.people.length) return data.people;
+    }
+  }catch(e){}
+  const res = await fetch("/card/people.json");
+  if(!res.ok) return [];
+  return res.json();
+}
+async function boot(){
+  let people = [];
+  try{ people = await loadPeople(); }catch(e){}
+  const person = (people || []).find(p=>p.slug===SLUG);
+  if(person) applyPerson(person);
+  else if(SLUG!=="chen") applyMissing();
+  paintDeck();
+  if(EARLY.includes("share=1")){
+    initLiff().then(()=>{
+      if(liff.isInClient()) return sendFlex();
+      showGate();
+    }).catch(()=>showGate());
+  }
+}
+boot();
 </script>
 </body>
 </html>

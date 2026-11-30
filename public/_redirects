@@ -8,6 +8,7 @@
 /showcase /showcase/index.html 200
 /card /card/index.html 200
 /card/ /card/index.html 200
-/card/terence /card/terence/index.html 200
-/card/terence/ /card/terence/index.html 200
+/card/staff /card/staff/index.html 200
+/card/staff/ /card/staff/index.html 200
+/card/:slug/ /card/:slug 301
 /*    /index.html   200

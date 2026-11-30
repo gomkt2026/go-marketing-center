@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>匠管電子名片名冊</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--ink:#17213A;--muted:#5C677A;--line:#E4E8EF}
+*{box-sizing:border-box}
+body{margin:0;background:#E6E0D6;color:var(--ink);font-family:"PingFang TC","Noto Sans TC","Microsoft JhengHei",sans-serif;line-height:1.5}
+main{max-width:760px;margin:0 auto;padding:32px 18px 64px}
+h1{font-size:32px;line-height:1.2;margin:8px 0 8px}
+p{margin:0 0 12px}
+.muted{color:var(--muted)}
+.card{background:#fff;border-radius:16px;padding:16px 16px 8px;margin:14px 0}
+.person{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+.person:first-child{border-top:0}
+.person b{display:block}
+.person small{color:var(--muted)}
+a.btn,button{font:inherit;border:0;border-radius:10px;background:var(--ink);color:#fff;font-weight:800;padding:8px 12px;text-decoration:none;cursor:pointer}
+button.ghost{background:#F4F7FB;color:var(--ink)}
+form{display:grid;gap:10px}
+label{display:grid;gap:4px;font-size:13px;font-weight:700}
+input,textarea{font:inherit;border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.note{font-size:14px}
+#msg{min-height:1.4em;font-weight:700}
+@media(max-width:640px){.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+  <p class="muted">匠管 INFORCRAFT</p>
+  <h1>電子名片名冊</h1>
+  <p>每一位同事一張名片。左右滑的三個網站和服務展示書是同一套，封面換成這個人的姓名、電話和信箱。分享出去之後，在 LINE 聊天室裡是可以左右滑的卡片。</p>
+  <div class="card" id="list"><p class="muted">正在讀名冊…</p></div>
+  <div class="card">
+    <h2>新增同事</h2>
+    <p class="note" id="login-note">請先登入行銷中心，再回來填這張表。</p>
+    <form id="form" hidden>
+      <div class="row">
+        <label>姓名<input name="name" required maxlength="40" autocomplete="name"></label>
+        <label>名片網址<input name="slug" required pattern="[A-Za-z0-9][A-Za-z0-9-]{1,31}" placeholder="wang" autocapitalize="off"></label>
+      </div>
+      <div class="row">
+        <label>職稱或英文名，沒有就留白<input name="role" maxlength="40"></label>
+        <label>員編，沒有就留白<input name="employeeNo" maxlength="20" inputmode="numeric"></label>
+      </div>
+      <div class="row">
+        <label>電話<input name="phone" required maxlength="20" inputmode="tel"></label>
+        <label>信箱<input name="email" type="email" required maxlength="80"></label>
+      </div>
+      <label>個人網站，沒有就留白<input name="website" type="url" placeholder="https://" maxlength="200"></label>
+      <label>封面上的一句話<input name="lede" maxlength="160" placeholder="精準、效率、信任。"></label>
+      <button type="submit">建立名片</button>
+      <p id="msg"></p>
+    </form>
+  </div>
+</main>
+<script>
+const list = document.getElementById("list");
+const form = document.getElementById("form");
+const note = document.getElementById("login-note");
+const msg = document.getElementById("msg");
+let builtin = new Set();
+
+function pathOf(person){
+  return person.slug === "chen" ? "/card/" : "/card/" + person.slug;
+}
+function render(people){
+  list.replaceChildren();
+  if(!people.length){
+    list.append(Object.assign(document.createElement("p"), {className:"muted", textContent:"名冊是空的。"}));
+    return;
+  }
+  people.forEach(person=>{
+    const row = document.createElement("div");
+    row.className = "person";
+    const text = document.createElement("div");
+    const title = document.createElement("b");
+    title.textContent = person.name + (person.role ? "　" + person.role : "");
+    const sub = document.createElement("small");
+    sub.textContent = location.origin + pathOf(person);
+    text.append(title, sub);
+    const open = document.createElement("a");
+    open.className = "btn";
+    open.href = pathOf(person);
+    open.textContent = "打開";
+    row.append(text, open);
+    if(!builtin.has(person.slug)){
+      const del = document.createElement("button");
+      del.className = "ghost";
+      del.type = "button";
+      del.textContent = "刪除";
+      del.onclick = () => remove(person.slug);
+      row.append(del);
+    }
+    list.append(row);
+  });
+}
+async function load(){
+  let data = {people:[], builtin:[]};
+  try{
+    const res = await fetch("/api/public/cards");
+    if(res.ok) data = await res.json();
+  }catch(e){}
+  if(!data.people || !data.people.length){
+    const res = await fetch("/card/people.json");
+    const people = await res.json();
+    data = {people, builtin:people.map(p=>p.slug)};
+  }
+  builtin = new Set(data.builtin || []);
+  render(data.people || []);
+}
+async function session(){
+  try{
+    const res = await fetch("/api/auth/me", {credentials:"include"});
+    const data = await res.json();
+    if(data.user){
+      note.hidden = true;
+      form.hidden = false;
+      return;
+    }
+  }catch(e){}
+  note.innerHTML = "請先<a href=\"/login\">登入行銷中心</a>，再回到這頁新增同事。";
+}
+async function remove(slug){
+  const res = await fetch("/api/cards/" + slug, {method:"DELETE", credentials:"include"});
+  if(!res.ok){
+    const data = await res.json().catch(()=>({}));
+    msg.textContent = data.error || "沒有刪掉";
+    return;
+  }
+  await load();
+}
+form.addEventListener("submit", async (event)=>{
+  event.preventDefault();
+  msg.textContent = "建立中…";
+  const body = Object.fromEntries(new FormData(form).entries());
+  const res = await fetch("/api/cards", {
+    method:"POST",
+    credentials:"include",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(body)
+  });
+  const data = await res.json().catch(()=>({}));
+  if(!res.ok){
+    msg.textContent = data.error || "沒有存進去";
+    return;
+  }
+  form.reset();
+  msg.textContent = "已建立 " + data.url;
+  await load();
+});
+load().catch(()=>{ list.textContent = "名冊讀不到。"; });
+session();
+</script>
+</body>
+</html>

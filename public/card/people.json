@@ -1,0 +1,30 @@
+[
+  {
+    "slug": "chen",
+    "name": "陳炳寬",
+    "role": "執行長",
+    "employeeNo": "",
+    "phone": "0972395117",
+    "phoneDisplay": "0972-395-117",
+    "email": "Service@inforcraft.com.tw",
+    "website": "",
+    "websiteLabel": "",
+    "lede": "三套系統都從 LINE 開始。TaskGo 管工作，Homigo 管居住，Washgo 管生活。",
+    "quote": "「系統到底好不好，不是我們自己說了算，而是現場每天願不願意用。」",
+    "quoteBy": "陳炳寬 · 經濟日報"
+  },
+  {
+    "slug": "terence",
+    "name": "張達誥",
+    "role": "Terence Chang",
+    "employeeNo": "00007400",
+    "phone": "0928966838",
+    "phoneDisplay": "0928-966-838",
+    "email": "Terence@inforcraft.com.tw",
+    "website": "https://dev.taskgo.com.tw",
+    "websiteLabel": "dev.taskgo.com.tw",
+    "lede": "精準、效率、信任。",
+    "quote": "",
+    "quoteBy": ""
+  }
+]

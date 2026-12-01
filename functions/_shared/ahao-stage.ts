@@ -34,6 +34,17 @@ function clip(value: unknown, max: number): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/** 口播只留短句。有影片時一句交出去，避免把整頁念完才放片。 */
+function spokenLine(say: string, withVideo: boolean): string {
+  const clean = say.replace(/\s+/g, '').trim();
+  const limit = withVideo ? 36 : 64;
+  const parts = clean.split(/(?<=[。！？])/).filter(Boolean);
+  const picked = (withVideo ? parts.slice(0, 1) : parts.slice(0, 2)).join('') || clean;
+  const cut = [...picked].slice(0, limit).join('');
+  if (!cut) return clean.slice(0, limit);
+  return /[。！？]$/.test(cut) ? cut : `${cut}。`;
+}
+
 function numbersIn(text: string): string[] {
   return text.match(/\d+(?:\.\d+)?/g) ?? [];
 }
@@ -82,7 +93,7 @@ export function settleAhaoReply(scene: AhaoScene, lang: AhaoLang, raw: {
   if (!say || !page) {
     return { say: say || MISSING, taigi, deck: '', at: null, title: '', image: '', video: null, next, show: 'slide' };
   }
-  const grounded = speakable(keepNumbers(say, page.body));
+  const grounded = spokenLine(speakable(keepNumbers(say, page.body)), Boolean(page.video) && raw.show === 'video');
   const show = raw.show === 'video' && page.video ? 'video' : 'slide';
   return {
     say: grounded,
@@ -108,7 +119,7 @@ function systemPrompt(scene: AhaoScene, lang: AhaoLang): string {
     '你是 TaskGo 的工班師傅阿豪，站在投影幕旁邊，像帶人看簡報，不是客服問答。',
     '先接住對方剛才那句，再指著這一頁講一個原稿裡的事實，最後丟一句可以繼續看的。',
     '開頭用「你看」或「哩來」。不要用「價值就是」「意思是」「答案是」「根據簡報」來下定義，也不要列清單。',
-    'say 是要念出來的話，兩到三句，120 個字以內，口語。',
+    'say 是要念出來的話。沒有影片時最多兩句、60 字。這頁有影片時只講一句、40 字以內，把目光交到右邊，例如「哩來，這段我放給你看。」不要把備註念完。',
     'say 裡不要留英文。TaskGo 說匠管，Homigo 說和居，Washgo 說洗衣。',
     '數字、日期、百分比、金額必須和原稿一樣，不能改、不能湊。備註寫不要講的，就不要講。',
     'deck 與 at 必須對到原稿標頭那一頁。這頁有影片、對方又想看畫面時，show 設 video，否則設 slide。',
@@ -149,7 +160,7 @@ export async function answerAhao(
       show?: unknown;
     }>(env, {
       temperature: 0.4,
-      maxTokens: 500,
+      maxTokens: 320,
       timeoutMs: 20_000,
       messages: [
         { role: 'system', content: systemPrompt(params.scene, params.lang) },

@@ -964,12 +964,27 @@ a {
 }
 .ahao-next button:disabled { opacity: 0.45; cursor: default; }
 .ahao-screen {
-  position: relative; background: #04101f; border-radius: 18px; overflow: hidden;
-  min-height: 280px; aspect-ratio: 16 / 10; display: grid; place-items: center;
+  position: relative; display: flex; align-items: center; justify-content: center;
+  min-height: 240px; overflow: visible;
 }
-.ahao-screen img, .ahao-screen video { width: 100%; height: 100%; object-fit: contain; background: #04101f; }
-.ahao-screen video.is-vertical { width: auto; max-width: 100%; height: 100%; }
-.ahao-screen-empty { color: #9fd8e2; padding: 24px; text-align: center; font-weight: 700; }
+.ahao-frame { position: relative; display: flex; align-items: center; justify-content: center; max-width: 100%; }
+.ahao-screen:not(.is-portrait) .ahao-frame { width: 100%; }
+.ahao-screen img, .ahao-screen video {
+  display: block; max-width: 100%; width: 100%; height: auto;
+  max-height: min(70vh, 620px); object-fit: contain; border-radius: 18px; background: #04101f;
+}
+.ahao-screen.is-portrait { align-items: center; justify-content: center; }
+.ahao-screen.is-portrait .ahao-frame { width: auto; height: auto; }
+.ahao-screen.is-portrait video {
+  width: auto; height: auto;
+  max-height: min(78vh, 780px); max-width: 100%;
+  object-fit: contain;
+}
+.ahao-screen-empty {
+  width: 100%; min-height: 280px; margin: 0; color: #9fd8e2; padding: 24px;
+  display: grid; place-items: center; text-align: center; font-weight: 700;
+  background: #04101f; border-radius: 18px;
+}
 .ahao-play {
   position: absolute; left: 16px; bottom: 16px; border: 0; border-radius: 999px;
   background: #ed9121; color: #1a120c; font-weight: 800; padding: 10px 16px; cursor: pointer;
@@ -995,6 +1010,7 @@ a {
   .ahao-body { grid-template-columns: 1fr; }
   .ahao-talk { align-items: center; text-align: center; }
   .ahao-next { justify-content: center; }
+  .ahao-screen.is-portrait video { max-height: min(62vh, 640px); max-width: min(100%, 78vw); }
 }
 @media (prefers-reduced-motion: reduce) {
   .ahao-stage.is-idle .ahao-face-wrap img { animation: none; }

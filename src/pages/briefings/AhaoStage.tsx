@@ -79,40 +79,134 @@ async function askAhao(
   }
 }
 
-function playBuffer(
-  bytes: ArrayBuffer,
+function copyBytes(source: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(source.byteLength);
+  out.set(source);
+  return out;
+}
+
+function concatBytes(left: Uint8Array<ArrayBufferLike>, right: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBuffer> {
+  const out = new Uint8Array(left.length + right.length);
+  out.set(left, 0);
+  out.set(right, left.length);
+  return out;
+}
+
+/** 24kHz 16-bit PCM 串流。第一段到了就排進去播，不用等整段聲音。 */
+function playPcmStream(
+  body: ReadableStream<Uint8Array>,
   audioCtx: AudioContext,
+  sampleRate: number,
   onLevel: (level: number) => void,
-  onSource: (source: AudioBufferSourceNode) => void,
+  onStart: () => void,
+  onStop: (stop: () => void) => void,
 ): Promise<void> {
-  return audioCtx.decodeAudioData(bytes.slice(0)).then((buffer) => new Promise((resolve) => {
+  const reader = body.getReader();
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 256;
+  analyser.connect(audioCtx.destination);
+  const sources: AudioBufferSourceNode[] = [];
+  const meter = new Uint8Array(analyser.frequencyBinCount);
+  let pending = new Uint8Array(0);
+  let nextAt = 0;
+  let started = false;
+  let stopped = false;
+  let frame = 0;
+  let finish = () => {};
+  const done = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+
+  const tick = () => {
+    analyser.getByteTimeDomainData(meter);
+    let sum = 0;
+    for (let i = 0; i < meter.length; i += 1) {
+      const n = (meter[i] - 128) / 128;
+      sum += n * n;
+    }
+    onLevel(Math.min(1, Math.sqrt(sum / meter.length) * 4));
+    frame = requestAnimationFrame(tick);
+  };
+
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    cancelAnimationFrame(frame);
+    onLevel(0);
+    void reader.cancel().catch(() => {});
+    for (const source of sources) {
+      try { source.stop(); } catch { /* 這段已經播完 */ }
+    }
+    finish();
+  };
+  onStop(stop);
+
+  const schedule = (pcm: Uint8Array) => {
+    const count = pcm.byteLength / 2;
+    if (count < 1) return;
+    const buffer = audioCtx.createBuffer(1, count, sampleRate);
+    const channel = buffer.getChannelData(0);
+    const bytes = copyBytes(pcm);
+    const view = new DataView(bytes.buffer);
+    for (let i = 0; i < count; i += 1) channel[i] = view.getInt16(i * 2, true) / 32768;
     const source = audioCtx.createBufferSource();
-    const analyser = audioCtx.createAnalyser();
-    analyser.fftSize = 256;
     source.buffer = buffer;
     source.connect(analyser);
-    analyser.connect(audioCtx.destination);
-    onSource(source);
-    const samples = new Uint8Array(analyser.frequencyBinCount);
-    let frame = 0;
-    const tick = () => {
-      analyser.getByteTimeDomainData(samples);
-      let sum = 0;
-      for (let i = 0; i < samples.length; i += 1) {
-        const n = (samples[i] - 128) / 128;
-        sum += n * n;
-      }
-      onLevel(Math.min(1, Math.sqrt(sum / samples.length) * 4));
+    const startAt = Math.max(audioCtx.currentTime + 0.02, nextAt || audioCtx.currentTime + 0.02);
+    source.start(startAt);
+    nextAt = startAt + buffer.duration;
+    sources.push(source);
+    if (!started) {
+      started = true;
       frame = requestAnimationFrame(tick);
-    };
-    source.onended = () => {
-      cancelAnimationFrame(frame);
-      onLevel(0);
-      resolve();
-    };
-    frame = requestAnimationFrame(tick);
-    source.start();
-  }));
+      onStart();
+    }
+  };
+
+  const take = (extra: Uint8Array<ArrayBufferLike>, flush: boolean): Uint8Array<ArrayBuffer> | null => {
+    const merged = pending.length ? concatBytes(pending, extra) : extra;
+    const even = merged.byteLength - (merged.byteLength % 2);
+    const minBytes = started ? 2 : 7200;
+    if (!flush && even < minBytes) {
+      pending = copyBytes(merged);
+      return null;
+    }
+    if (even < 2) {
+      pending = copyBytes(merged);
+      return null;
+    }
+    pending = copyBytes(merged.subarray(even));
+    return copyBytes(merged.subarray(0, even));
+  };
+
+  void (async () => {
+    try {
+      while (!stopped) {
+        const { done: end, value } = await reader.read();
+        if (end) break;
+        if (value) {
+          const ready = take(value, false);
+          if (ready) schedule(ready);
+        }
+      }
+      if (!stopped) {
+        const tail = take(new Uint8Array(0), true);
+        if (tail) schedule(tail);
+        const wait = Math.max(0, (nextAt - audioCtx.currentTime) * 1000);
+        await new Promise((resolve) => window.setTimeout(resolve, wait + 40));
+      }
+    } catch {
+      /* 中途停下或連線中斷，下面收掉 */
+    } finally {
+      if (!stopped) {
+        cancelAnimationFrame(frame);
+        onLevel(0);
+      }
+      finish();
+    }
+  })();
+
+  return done;
 }
 
 export function AhaoStage() {
@@ -132,7 +226,8 @@ export function AhaoStage() {
   const [canRecord, setCanRecord] = useState(true);
   const faceRef = useRef<HTMLImageElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
+  const stopAudioRef = useRef<(() => void) | null>(null);
+  const speakGen = useRef(0);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -154,7 +249,7 @@ export function AhaoStage() {
   useEffect(() => () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
-    sourceRef.current?.stop();
+    stopAudioRef.current?.();
     void audioCtxRef.current?.close();
   }, []);
 
@@ -167,12 +262,9 @@ export function AhaoStage() {
   }
 
   function stopVoice() {
-    try {
-      sourceRef.current?.stop();
-    } catch {
-      /* 已經播完 */
-    }
-    sourceRef.current = null;
+    speakGen.current += 1;
+    stopAudioRef.current?.();
+    stopAudioRef.current = null;
     setTalk(0);
     videoRef.current?.pause();
   }
@@ -201,6 +293,7 @@ export function AhaoStage() {
   }
 
   async function speak(reply: Reply) {
+    const gen = ++speakGen.current;
     setHeard(reply.heard);
     setSay(reply.say);
     setTaigi(reply.taigi);
@@ -217,9 +310,9 @@ export function AhaoStage() {
     turnsRef.current = remembered.slice(-6);
     if (!reply.say) {
       setPhase('idle');
+      if (reply.show === 'video' && reply.video) setShowVideo(true);
       return;
     }
-    setPhase('speaking');
     try {
       const ctx = await ensureAudio();
       const res = await fetch('/api/public/ahao-speech', {
@@ -227,14 +320,17 @@ export function AhaoStage() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: reply.say }),
       });
-      if (!res.ok) throw new Error('聲音這次沒出來');
-      const bytes = await res.arrayBuffer();
-      await playBuffer(bytes, ctx, setTalk, (source) => {
-        sourceRef.current = source;
+      const type = res.headers.get('content-type') || '';
+      if (!res.ok || type.includes('json') || !res.body) throw new Error('聲音這次沒出來');
+      const rate = Number(res.headers.get('X-Audio-Sample-Rate')) || 24000;
+      await playPcmStream(res.body, ctx, rate, setTalk, () => setPhase('speaking'), (stop) => {
+        stopAudioRef.current = stop;
       });
     } catch {
       setError('聲音沒播出來，字跟畫面在。');
     } finally {
+      if (gen !== speakGen.current) return;
+      stopAudioRef.current = null;
       setTalk(0);
       setPhase('idle');
       if (reply.show === 'video' && reply.video) setShowVideo(true);
@@ -362,26 +458,27 @@ export function AhaoStage() {
           </div>
         </div>
 
-        <aside className="ahao-screen">
-          {showVideo && video ? (
-            <video
-              ref={videoRef}
-              key={video.src}
-              src={video.src}
-              poster={video.poster}
-              controls
-              autoPlay
-              playsInline
-              className={video.vertical ? 'is-vertical' : ''}
-            />
-          ) : image ? (
-            <img src={image} alt={cite || '這一頁簡報'} />
-          ) : (
-            <p className="ahao-screen-empty">翻到有畫面的那一頁，投影片會出現在這裡。</p>
-          )}
-          {video && !showVideo && (
-            <button type="button" className="ahao-play" onClick={() => setShowVideo(true)}>放這段影片</button>
-          )}
+        <aside className={`ahao-screen${showVideo && video?.vertical ? ' is-portrait' : ''}`}>
+          <div className="ahao-frame">
+            {showVideo && video ? (
+              <video
+                ref={videoRef}
+                key={video.src}
+                src={video.src}
+                poster={video.poster}
+                controls
+                autoPlay
+                playsInline
+              />
+            ) : image ? (
+              <img src={image} alt={cite || '這一頁簡報'} />
+            ) : (
+              <p className="ahao-screen-empty">翻到有畫面的那一頁，投影片會出現在這裡。</p>
+            )}
+            {video && !showVideo && (
+              <button type="button" className="ahao-play" onClick={() => setShowVideo(true)}>放這段影片</button>
+            )}
+          </div>
         </aside>
       </section>
 

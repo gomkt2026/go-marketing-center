@@ -133,6 +133,47 @@ export async function synthesizeSpeech(
   return new Uint8Array(await res.arrayBuffer());
 }
 
+/** 現場口播。Flash 串流 PCM，瀏覽器收到第一段就能排進去播。 */
+export async function openSpeechStream(
+  env: Env,
+  params: {
+    text: string;
+    voiceId: string;
+    speed?: number;
+    stability?: number;
+    similarityBoost?: number;
+  },
+): Promise<Response> {
+  const apiKey = requireApiKey(env);
+  const upstream = await fetch(
+    `${ELEVENLABS_BASE}/text-to-speech/${params.voiceId}/stream?output_format=pcm_24000&optimize_streaming_latency=3`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'xi-api-key': apiKey },
+      body: JSON.stringify({
+        text: params.text,
+        model_id: 'eleven_flash_v2_5',
+        voice_settings: {
+          stability: params.stability ?? 0.5,
+          similarity_boost: params.similarityBoost ?? 0.8,
+          ...(params.speed ? { speed: params.speed } : {}),
+        },
+      }),
+    },
+  );
+  if (!upstream.ok || !upstream.body) {
+    const text = await upstream.text().catch(() => '');
+    throw new ElevenLabsError(upstream.status, `ElevenLabs stream 失敗 (${upstream.status}): ${text.slice(0, 300)}`);
+  }
+  return new Response(upstream.body, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'X-Audio-Sample-Rate': '24000',
+      'Cache-Control': 'no-store',
+    },
+  });
+}
+
 // ============================================================================
 // Instant Voice Cloning(訪談來賓用)
 // 文件:https://elevenlabs.io/docs/api-reference/voices/ivc/create

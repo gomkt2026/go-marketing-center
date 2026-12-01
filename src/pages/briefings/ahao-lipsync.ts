@@ -1,0 +1,296 @@
+import type { Mouth, MouthUnit } from './ahao-mouth';
+
+export interface EnvelopeFrame {
+  /** 這個 10ms 視窗的起點，秒，跟 AudioContext 同一條時間。 */
+  t: number;
+  rms: number;
+}
+
+export interface PlacedMouth {
+  shape: Mouth;
+  start: number;
+  end: number;
+  pause: boolean;
+}
+
+export interface MouthHold {
+  shape: Mouth;
+  until: number;
+}
+
+const FRAME = 0.01;
+const VOICE = 0.04;
+const MIN_ISLAND = 0.08;
+const MIN_GAP = 0.14;
+const LEAD = 0.04;
+const HOLD = 0.07;
+const OPEN = 0.045;
+const CLOSE = 0.028;
+
+interface Island {
+  start: number;
+  end: number;
+  frames: EnvelopeFrame[];
+}
+
+export function envelopeFromSamples(samples: Float32Array, sampleRate: number, start: number): EnvelopeFrame[] {
+  const size = Math.max(1, Math.round(sampleRate * FRAME));
+  const frames: EnvelopeFrame[] = [];
+  for (let i = 0; i + size <= samples.length; i += size) {
+    let sum = 0;
+    for (let j = 0; j < size; j += 1) {
+      const sample = samples[i + j];
+      sum += sample * sample;
+    }
+    frames.push({ t: start + i / sampleRate, rms: Math.sqrt(sum / size) });
+  }
+  return frames;
+}
+
+function islandsOf(frames: EnvelopeFrame[]): Island[] {
+  const runs: Island[] = [];
+  let index = 0;
+  while (index < frames.length) {
+    if (frames[index].rms < VOICE) {
+      index += 1;
+      continue;
+    }
+    const start = index;
+    while (index < frames.length && frames[index].rms >= VOICE) index += 1;
+    const last = frames[index - 1];
+    runs.push({ start: frames[start].t, end: last.t + FRAME, frames: frames.slice(start, index) });
+  }
+  const merged: Island[] = [];
+  for (const run of runs) {
+    const prev = merged[merged.length - 1];
+    if (prev && run.start - prev.end < MIN_GAP) {
+      prev.end = run.end;
+      prev.frames = frames.filter((frame) => frame.t >= prev.start && frame.t < prev.end);
+    } else {
+      merged.push({ ...run, frames: [...run.frames] });
+    }
+  }
+  return merged.filter((island) => island.end - island.start >= MIN_ISLAND);
+}
+
+function findPeaks(island: Island): number[] {
+  const frames = island.frames;
+  const peaks: { t: number; rms: number }[] = [];
+  for (let i = 1; i < frames.length - 1; i += 1) {
+    const frame = frames[i];
+    if (frame.rms < VOICE) continue;
+    if (frame.rms >= frames[i - 1].rms && frame.rms > frames[i + 1].rms) {
+      peaks.push({ t: frame.t + FRAME / 2, rms: frame.rms });
+    }
+  }
+  const kept: { t: number; rms: number }[] = [];
+  for (const peak of peaks) {
+    const prev = kept[kept.length - 1];
+    if (prev && peak.t - prev.t < 0.08) {
+      if (peak.rms > prev.rms) kept[kept.length - 1] = peak;
+    } else {
+      kept.push(peak);
+    }
+  }
+  return kept.map((peak) => peak.t);
+}
+
+function tunePeaks(peaks: number[], count: number): number[] | null {
+  if (peaks.length === count) return peaks;
+  if (peaks.length !== count + 1 || count < 1) return null;
+  let drop = 0;
+  let closest = Infinity;
+  for (let i = 0; i < peaks.length; i += 1) {
+    const neighbors = [peaks[i - 1], peaks[i + 1]].filter((t): t is number => t !== undefined);
+    const gap = Math.min(...neighbors.map((t) => Math.abs(peaks[i] - t)));
+    if (gap < closest) {
+      closest = gap;
+      drop = i;
+    }
+  }
+  return peaks.filter((_, i) => i !== drop);
+}
+
+function windowsByWeight(island: Island, group: MouthUnit[]): Array<[number, number]> {
+  const total = group.reduce((sum, unit) => sum + unit.weight, 0) || 1;
+  const duration = island.end - island.start;
+  let cursor = island.start;
+  return group.map((unit) => {
+    const width = duration * (unit.weight / total);
+    const window: [number, number] = [cursor, cursor + width];
+    cursor += width;
+    return window;
+  });
+}
+
+function windowsFromPeaks(island: Island, peaks: number[]): Array<[number, number]> {
+  const bounds = [island.start];
+  for (let i = 0; i < peaks.length - 1; i += 1) bounds.push((peaks[i] + peaks[i + 1]) / 2);
+  bounds.push(island.end);
+  const windows: Array<[number, number]> = [];
+  for (let i = 0; i < bounds.length - 1; i += 1) windows.push([bounds[i], bounds[i + 1]]);
+  return windows;
+}
+
+function placePieces(unit: MouthUnit, start: number, end: number, pause: boolean): PlacedMouth[] {
+  const duration = end - start;
+  if (duration <= 0.005) return [];
+  const total = unit.pieces.reduce((sum, piece) => sum + piece.weight, 0) || 1;
+  let cursor = start;
+  return unit.pieces.map((piece) => {
+    const width = duration * (piece.weight / total);
+    const placed = { shape: piece.shape, start: cursor, end: cursor + width, pause };
+    cursor += width;
+    return placed;
+  });
+}
+
+function placeGroup(group: MouthUnit[], island: Island): PlacedMouth[] {
+  const peaks = tunePeaks(findPeaks(island), group.length);
+  const windows = peaks ? windowsFromPeaks(island, peaks) : windowsByWeight(island, group);
+  return group.flatMap((unit, index) => {
+    const window = windows[index];
+    if (!window) return [];
+    return placePieces(unit, window[0], window[1], false);
+  });
+}
+
+function placeOpen(group: MouthUnit[], island: Island): PlacedMouth[] {
+  const natural = group.reduce((sum, unit) => sum + unit.weight, 0) / 1000;
+  const duration = island.end - island.start;
+  if (duration >= natural * 0.9) return placeGroup(group, island);
+  let cursor = island.start;
+  const placed: PlacedMouth[] = [];
+  for (const unit of group) {
+    for (const piece of unit.pieces) {
+      if (cursor >= island.end - 0.005) return placed;
+      const end = Math.min(island.end, cursor + piece.weight / 1000);
+      placed.push({ shape: piece.shape, start: cursor, end, pause: false });
+      cursor = end;
+    }
+  }
+  return placed;
+}
+
+function speechGroups(units: MouthUnit[]): MouthUnit[][] {
+  const groups: MouthUnit[][] = [];
+  let current: MouthUnit[] = [];
+  for (const unit of units) {
+    if (unit.kind === 'pause') {
+      if (current.length) {
+        groups.push(current);
+        current = [];
+      }
+      continue;
+    }
+    current.push(unit);
+  }
+  if (current.length) groups.push(current);
+  return groups;
+}
+
+function pausesBetween(islands: Island[]): PlacedMouth[] {
+  const pauses: PlacedMouth[] = [];
+  for (let i = 0; i < islands.length - 1; i += 1) {
+    const start = islands[i].end;
+    const end = islands[i + 1].start;
+    if (end - start > 0.02) pauses.push({ shape: 'rest', start, end, pause: true });
+  }
+  return pauses;
+}
+
+function fitFresh(units: MouthUnit[], frames: EnvelopeFrame[], streamEnded: boolean): PlacedMouth[] {
+  const groups = speechGroups(units);
+  const islands = islandsOf(frames);
+  if (!groups.length || !islands.length) return [];
+  const last = islands[islands.length - 1];
+  const trailing = frames[frames.length - 1].t + FRAME - last.end;
+  const open = !streamEnded && trailing < MIN_GAP ? last : null;
+  const done = open ? islands.slice(0, -1) : islands;
+  let usedGroups = groups;
+  let usedIslands = done;
+  if (!open && done.length > groups.length) usedIslands = done.slice(0, groups.length);
+  if (!open && done.length > 0 && done.length < groups.length) {
+    const head = groups.slice(0, done.length - 1);
+    const tail = groups.slice(done.length - 1).flat();
+    usedGroups = tail.length ? [...head, tail] : head;
+    usedIslands = done.slice(0, usedGroups.length);
+  }
+  const pair = Math.min(usedGroups.length, usedIslands.length);
+  const placed = usedIslands.slice(0, pair).flatMap((island, index) => placeGroup(usedGroups[index], island));
+  placed.push(...pausesBetween(usedIslands.slice(0, pair)));
+  if (open) {
+    const prev = usedIslands[pair - 1];
+    if (prev && open.start - prev.end > 0.02) {
+      placed.push({ shape: 'rest', start: prev.end, end: open.start, pause: true });
+    }
+    const next = groups[pair];
+    if (next) placed.push(...placeOpen(next, open));
+  }
+  placed.sort((a, b) => a.start - b.start);
+  return compact(placed);
+}
+
+function compact(cues: PlacedMouth[]): PlacedMouth[] {
+  const out: PlacedMouth[] = [];
+  for (const cue of cues) {
+    const prev = out[out.length - 1];
+    if (prev && prev.shape === cue.shape && prev.pause === cue.pause && cue.start - prev.end < 0.02) {
+      prev.end = Math.max(prev.end, cue.end);
+    } else {
+      out.push({ ...cue });
+    }
+  }
+  return out;
+}
+
+/** 已播過的嘴型留著，只重排還沒到的。 */
+export function placeMouths(
+  units: MouthUnit[],
+  frames: EnvelopeFrame[],
+  opts: { streamEnded: boolean; lockedUntil: number; previous: PlacedMouth[] },
+): PlacedMouth[] {
+  const fresh = fitFresh(units, frames, opts.streamEnded);
+  const kept = opts.previous.filter((cue) => cue.start <= opts.lockedUntil);
+  if (!kept.length) return fresh;
+  const seam = kept[kept.length - 1].end;
+  const future = fresh.flatMap((cue) => {
+    if (cue.end <= seam + 0.005) return [];
+    if (cue.start < seam) return [{ ...cue, start: seam }];
+    return [cue];
+  });
+  return compact([...kept, ...future]);
+}
+
+function rmsAt(frames: EnvelopeFrame[], time: number): number {
+  if (!frames.length) return 0;
+  if (time <= frames[0].t) return frames[0].rms;
+  const last = frames[frames.length - 1];
+  if (time >= last.t) return last.rms;
+  let lo = 0;
+  let hi = frames.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (frames[mid].t < time) lo = mid + 1;
+    else hi = mid;
+  }
+  const prev = frames[Math.max(0, lo - 1)];
+  const next = frames[lo];
+  return Math.abs(prev.t - time) <= Math.abs(next.t - time) ? prev.rms : next.rms;
+}
+
+/** 嘴型比聲音早一點。沒聲音立刻閉嘴；停頓處如果還很響，就張中等嘴。 */
+export function nextMouth(placed: PlacedMouth[], frames: EnvelopeFrame[], time: number, hold: MouthHold): MouthHold {
+  const look = time + LEAD;
+  const rms = rmsAt(frames, look);
+  const loud = hold.shape === 'rest' ? rms >= OPEN : rms >= CLOSE;
+  const cue = placed.find((item) => look >= item.start && look < item.end);
+  let shape: Mouth = 'rest';
+  if (loud) {
+    if (!cue || cue.pause) shape = 'ah';
+    else shape = cue.shape;
+  }
+  if (shape === 'rest') return { shape: 'rest', until: time };
+  if (time < hold.until && hold.shape !== 'rest') return hold;
+  return { shape, until: time + HOLD };
+}

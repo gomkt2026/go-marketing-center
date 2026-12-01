@@ -1,9 +1,8 @@
-import { ALLIANCE_AI_SLIDES, type AllianceAiSlide } from '../../src/data/alliance-ai-deck';
 import { zh } from '../../src/data/briefing-copy/zh';
 
 export type AhaoScene = 'alliance' | 'taskgo';
 export type AhaoLang = 'zh' | 'taigi';
-export type AhaoDeck = 'alliance-1012' | 'alliance-ai';
+export type AhaoDeck = 'fixercowork' | 'alliance-1012';
 
 export interface AhaoVideo {
   src: string;
@@ -44,15 +43,15 @@ const ALLIANCE_VIDEO_BY_TITLE: Record<string, { src: string; vertical?: boolean 
   施工照片與結案畫面: { src: '/briefings/alliance-1012/jiangcheng.mp4', vertical: true },
 };
 
-function allianceImage(at: number): string {
-  return `/briefings/alliance-1012/slides/s-${String(at).padStart(2, '0')}.jpg`;
+function slideImage(slug: string, at: number): string {
+  return `/briefings/${slug}/slides/s-${String(at).padStart(2, '0')}.jpg`;
 }
 
 function alliancePages(): AhaoPage[] {
   return zh.alliance.slides.map((slide, index) => {
     const at = index + 1;
     const clip = ALLIANCE_VIDEO_BY_TITLE[slide.title];
-    const image = allianceImage(at);
+    const image = slideImage('alliance-1012', at);
     return {
       deck: 'alliance-1012' as const,
       at,
@@ -72,79 +71,27 @@ function taskgoPages(alliance: AhaoPage[]): AhaoPage[] {
   });
 }
 
-function aiBody(slide: AllianceAiSlide): string {
-  const lines = [slide.notes];
-  switch (slide.kind) {
-    case 'cover':
-      lines.push(slide.headline, slide.lead, slide.chips.join('、'));
-      break;
-    case 'points':
-      lines.push(...slide.items.map((item) => `${item.title}：${item.body}`));
-      break;
-    case 'quote':
-      lines.push(slide.quote, ...slide.aside);
-      break;
-    case 'brands':
-      lines.push(slide.lead, slide.foot);
-      for (const brand of slide.brands) {
-        lines.push(`${brand.name}（${brand.role}）：${brand.items.join('、')}`);
-      }
-      break;
-    case 'flow':
-      lines.push(slide.foot, ...slide.steps.map((step) => `${step.title}：${step.body}`));
-      break;
-    case 'film':
-      lines.push(slide.lead, ...slide.points);
-      break;
-    case 'shots':
-      lines.push(slide.lead, ...slide.shots.map((shot) => shot.caption));
-      break;
-    case 'split':
-      for (const column of slide.columns) {
-        lines.push(column.title, ...column.items);
-      }
-      break;
-    case 'editors':
-      lines.push(slide.lead, ...slide.editors.map((editor) => `${editor.name}：${editor.line}`));
-      break;
-    case 'close':
-      lines.push(slide.headline, ...slide.lines, ...slide.contact.map((item) => `${item.label} ${item.value}`));
-      break;
-    default:
-      break;
-  }
-  return lines.filter(Boolean).join('\n');
-}
-
-function aiMedia(slide: AllianceAiSlide): { image: string; video: AhaoVideo | null } {
-  if (slide.kind === 'film') {
+function fixerPages(): AhaoPage[] {
+  return zh.fixer.slides.map((slide, index) => {
+    const at = index + 1;
     return {
-      image: slide.poster,
-      video: { src: slide.src, poster: slide.poster, vertical: true },
+      deck: 'fixercowork' as const,
+      at,
+      title: slide.title,
+      body: slide.notes,
+      image: slideImage('fixercowork', at),
+      video: null,
     };
-  }
-  if (slide.kind === 'shots') return { image: slide.shots[0]?.src ?? '', video: null };
-  if (slide.kind === 'editors') return { image: slide.editors[0]?.portrait ?? '', video: null };
-  return { image: '', video: null };
-}
-
-function aiPages(): AhaoPage[] {
-  return ALLIANCE_AI_SLIDES.map((slide, index) => ({
-    deck: 'alliance-ai' as const,
-    at: index + 1,
-    title: slide.title,
-    body: aiBody(slide),
-    ...aiMedia(slide),
-  }));
+  });
 }
 
 const ALLIANCE_DECK = alliancePages();
 const TASKGO_DECK = taskgoPages(ALLIANCE_DECK);
-const AI_DECK = aiPages();
+const FIXER_DECK = fixerPages();
 
 export function ahaoPages(scene: AhaoScene): AhaoPage[] {
   if (scene === 'taskgo') return TASKGO_DECK;
-  return [...ALLIANCE_DECK, ...AI_DECK];
+  return FIXER_DECK;
 }
 
 export function ahaoManuscript(scene: AhaoScene): string {

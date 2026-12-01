@@ -1,5 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { LocalLink } from '@/pages/public/locale';
+import { AHAO_FACES, mouthUnits, type Mouth, type MouthUnit } from './ahao-mouth';
+import {
+  envelopeFromSamples,
+  nextMouth,
+  placeMouths,
+  type EnvelopeFrame,
+  type MouthHold,
+  type PlacedMouth,
+} from './ahao-lipsync';
 
 type Scene = 'alliance' | 'taskgo';
 type Lang = 'zh' | 'taigi';
@@ -15,7 +24,7 @@ interface Reply {
   heard: string;
   say: string;
   taigi: string;
-  deck: 'alliance-1012' | 'alliance-ai' | '';
+  deck: 'fixercowork' | 'alliance-1012' | '';
   at: number | null;
   title: string;
   image: string;
@@ -30,14 +39,14 @@ interface Turn {
 }
 
 const DECK_LABEL = {
-  'alliance-1012': '聯盟簡報',
-  'alliance-ai': 'AI 簡報',
+  fixercowork: '作業平台',
+  'alliance-1012': '匠管簡報',
 } as const;
 
 const OPENING: Record<Scene, { say: string; next: string[] }> = {
   alliance: {
-    say: '哩來。我站在簡報旁邊，你點下面，或直接跟我講。我會把那一頁翻出來，有影片的我也放。',
-    next: ['工程聯盟的價值是什麼', '案子怎麼走到請款', '有影片的那頁放給我看'],
+    say: '哩來。我站在作業平台簡報旁邊，你點下面，或直接跟我講。我會把那一頁翻出來。',
+    next: ['一張單怎麼分', '商會跟平台怎麼配合', '馬桶更換那頁翻給我看'],
   },
   taskgo: {
     say: '今天講匠管。派工、回報、照片、請款，你點一句，我把那一頁翻給你看。',
@@ -92,21 +101,23 @@ function concatBytes(left: Uint8Array<ArrayBufferLike>, right: Uint8Array<ArrayB
   return out;
 }
 
+interface PcmHooks {
+  onChunk: (chunk: { start: number; samples: Float32Array }) => void;
+  onFlushed: () => void;
+  onPlayhead: (time: number) => void;
+  onStart: () => void;
+  onStop: (stop: () => void) => void;
+}
+
 /** 24kHz 16-bit PCM 串流。第一段到了就排進去播，不用等整段聲音。 */
 function playPcmStream(
   body: ReadableStream<Uint8Array>,
   audioCtx: AudioContext,
   sampleRate: number,
-  onLevel: (level: number) => void,
-  onStart: () => void,
-  onStop: (stop: () => void) => void,
+  hooks: PcmHooks,
 ): Promise<void> {
   const reader = body.getReader();
-  const analyser = audioCtx.createAnalyser();
-  analyser.fftSize = 256;
-  analyser.connect(audioCtx.destination);
   const sources: AudioBufferSourceNode[] = [];
-  const meter = new Uint8Array(analyser.frequencyBinCount);
   let pending = new Uint8Array(0);
   let nextAt = 0;
   let started = false;
@@ -118,13 +129,7 @@ function playPcmStream(
   });
 
   const tick = () => {
-    analyser.getByteTimeDomainData(meter);
-    let sum = 0;
-    for (let i = 0; i < meter.length; i += 1) {
-      const n = (meter[i] - 128) / 128;
-      sum += n * n;
-    }
-    onLevel(Math.min(1, Math.sqrt(sum / meter.length) * 4));
+    hooks.onPlayhead(audioCtx.currentTime);
     frame = requestAnimationFrame(tick);
   };
 
@@ -132,14 +137,13 @@ function playPcmStream(
     if (stopped) return;
     stopped = true;
     cancelAnimationFrame(frame);
-    onLevel(0);
     void reader.cancel().catch(() => {});
     for (const source of sources) {
       try { source.stop(); } catch { /* 這段已經播完 */ }
     }
     finish();
   };
-  onStop(stop);
+  hooks.onStop(stop);
 
   const schedule = (pcm: Uint8Array) => {
     const count = pcm.byteLength / 2;
@@ -151,15 +155,16 @@ function playPcmStream(
     for (let i = 0; i < count; i += 1) channel[i] = view.getInt16(i * 2, true) / 32768;
     const source = audioCtx.createBufferSource();
     source.buffer = buffer;
-    source.connect(analyser);
+    source.connect(audioCtx.destination);
     const startAt = Math.max(audioCtx.currentTime + 0.02, nextAt || audioCtx.currentTime + 0.02);
     source.start(startAt);
     nextAt = startAt + buffer.duration;
     sources.push(source);
+    hooks.onChunk({ start: startAt, samples: channel });
     if (!started) {
       started = true;
       frame = requestAnimationFrame(tick);
-      onStart();
+      hooks.onStart();
     }
   };
 
@@ -192,16 +197,14 @@ function playPcmStream(
       if (!stopped) {
         const tail = take(new Uint8Array(0), true);
         if (tail) schedule(tail);
+        hooks.onFlushed();
         const wait = Math.max(0, (nextAt - audioCtx.currentTime) * 1000);
         await new Promise((resolve) => window.setTimeout(resolve, wait + 40));
       }
     } catch {
       /* 中途停下或連線中斷，下面收掉 */
     } finally {
-      if (!stopped) {
-        cancelAnimationFrame(frame);
-        onLevel(0);
-      }
+      if (!stopped) cancelAnimationFrame(frame);
       finish();
     }
   })();
@@ -224,7 +227,7 @@ export function AhaoStage() {
   const [error, setError] = useState('');
   const [draft, setDraft] = useState('');
   const [canRecord, setCanRecord] = useState(true);
-  const faceRef = useRef<HTMLImageElement>(null);
+  const [mouth, setMouth] = useState<Mouth>('rest');
   const audioCtxRef = useRef<AudioContext | null>(null);
   const stopAudioRef = useRef<(() => void) | null>(null);
   const speakGen = useRef(0);
@@ -237,12 +240,25 @@ export function AhaoStage() {
   const holdGen = useRef(0);
   const turnsRef = useRef<Turn[]>([]);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const unitsRef = useRef<MouthUnit[]>([]);
+  const framesRef = useRef<EnvelopeFrame[]>([]);
+  const placedRef = useRef<PlacedMouth[]>([]);
+  const holdRef = useRef<MouthHold>({ shape: 'rest', until: 0 });
+  const mouthRef = useRef<Mouth>('rest');
+  const reducedMotion = useRef(false);
 
   useEffect(() => {
     const previous = document.title;
     document.title = '阿豪現場對談';
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotion.current = motion.matches;
+    const onMotion = () => {
+      reducedMotion.current = motion.matches;
+    };
+    motion.addEventListener('change', onMotion);
     return () => {
       document.title = previous;
+      motion.removeEventListener('change', onMotion);
     };
   }, []);
 
@@ -253,19 +269,24 @@ export function AhaoStage() {
     void audioCtxRef.current?.close();
   }, []);
 
-  function setTalk(level: number) {
-    const face = faceRef.current;
-    if (!face) return;
-    face.style.transform = level > 0.04
-      ? `translateY(${level * 8}px) scale(${1 + level * 0.035})`
-      : '';
+  function showMouth(next: Mouth) {
+    mouthRef.current = next;
+    setMouth(next);
+  }
+
+  function resetLips() {
+    unitsRef.current = [];
+    framesRef.current = [];
+    placedRef.current = [];
+    holdRef.current = { shape: 'rest', until: 0 };
+    showMouth('rest');
   }
 
   function stopVoice() {
     speakGen.current += 1;
     stopAudioRef.current?.();
     stopAudioRef.current = null;
-    setTalk(0);
+    resetLips();
     videoRef.current?.pause();
   }
 
@@ -313,9 +334,13 @@ export function AhaoStage() {
       if (reply.show === 'video' && reply.video) setShowVideo(true);
       return;
     }
+    const spoken = lang === 'taigi' && reply.taigi.trim() ? reply.taigi : reply.say;
+    unitsRef.current = mouthUnits(spoken);
+    framesRef.current = [];
+    placedRef.current = [];
+    holdRef.current = { shape: 'rest', until: 0 };
     try {
       const ctx = await ensureAudio();
-      const spoken = lang === 'taigi' && reply.taigi.trim() ? reply.taigi : reply.say;
       const res = await fetch('/api/public/ahao-speech', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -327,15 +352,38 @@ export function AhaoStage() {
         throw new Error(data.error || '聲音這次沒出來');
       }
       const rate = Number(res.headers.get('X-Audio-Sample-Rate')) || 24000;
-      await playPcmStream(res.body, ctx, rate, setTalk, () => setPhase('speaking'), (stop) => {
-        stopAudioRef.current = stop;
+      const refit = (streamEnded: boolean) => {
+        if (gen !== speakGen.current) return;
+        placedRef.current = placeMouths(unitsRef.current, framesRef.current, {
+          streamEnded,
+          lockedUntil: ctx.currentTime - 0.08,
+          previous: placedRef.current,
+        });
+      };
+      await playPcmStream(res.body, ctx, rate, {
+        onChunk: (chunk) => {
+          if (gen !== speakGen.current) return;
+          framesRef.current = framesRef.current.concat(envelopeFromSamples(chunk.samples, rate, chunk.start));
+          refit(false);
+        },
+        onFlushed: () => refit(true),
+        onPlayhead: (time) => {
+          if (gen !== speakGen.current || reducedMotion.current) return;
+          const next = nextMouth(placedRef.current, framesRef.current, time, holdRef.current);
+          holdRef.current = next;
+          if (next.shape !== mouthRef.current) showMouth(next.shape);
+        },
+        onStart: () => setPhase('speaking'),
+        onStop: (stop) => {
+          stopAudioRef.current = stop;
+        },
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : '聲音沒播出來，字跟畫面在。');
     } finally {
       if (gen !== speakGen.current) return;
       stopAudioRef.current = null;
-      setTalk(0);
+      showMouth('rest');
       setPhase('idle');
       if (reply.show === 'video' && reply.video) setShowVideo(true);
     }
@@ -348,7 +396,7 @@ export function AhaoStage() {
     setShowVideo(false);
     setError('');
     setPhase('thinking');
-    setTalk(0);
+    showMouth('rest');
     try {
       const reply = await askAhao(scene, lang, turnsRef.current, payload);
       await speak(reply);
@@ -444,8 +492,10 @@ export function AhaoStage() {
 
       <section className="ahao-body">
         <div className="ahao-talk">
-          <div className="ahao-face-wrap">
-            <img ref={faceRef} src="/brands/taskgo-ahao.png" alt="阿豪" />
+          <div className="ahao-face-wrap" role="img" aria-label="阿豪">
+            {AHAO_FACES.map((face) => (
+              <img key={face.id} src={face.src} alt="" className={mouth === face.id ? 'is-on' : ''} />
+            ))}
           </div>
           <p className="ahao-phase">{phaseLabel}</p>
           {heard && <p className="ahao-heard">{heard}</p>}

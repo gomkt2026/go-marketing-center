@@ -938,15 +938,22 @@ a {
 }
 .ahao-talk { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .ahao-face-wrap {
+  position: relative;
   width: min(26vh, 200px); aspect-ratio: 1; border-radius: 50%; overflow: hidden;
   border: 6px solid #1aa6b8; box-shadow: 0 0 0 10px rgba(26, 166, 184, 0.18);
+  background: #fff;
 }
 .ahao-stage.is-listening .ahao-face-wrap { border-color: #3dd6c6; }
 .ahao-stage.is-thinking .ahao-face-wrap { border-color: #e2a23a; }
 .ahao-stage.is-speaking .ahao-face-wrap { border-color: #ed9121; }
-.ahao-face-wrap img { width: 100%; height: 100%; object-fit: cover; object-position: center 18%; display: block; }
-.ahao-stage.is-idle .ahao-face-wrap img { animation: ahao-idle 3.2s ease-in-out infinite; }
-.ahao-stage.is-speaking .ahao-face-wrap img { animation: none; }
+.ahao-face-wrap img {
+  position: absolute; top: 0; height: 100%; width: 116%; left: -8%;
+  object-fit: cover; object-position: center center; opacity: 0;
+  transition: opacity 40ms linear;
+}
+.ahao-face-wrap img.is-on { opacity: 1; z-index: 1; }
+.ahao-stage.is-idle .ahao-face-wrap { animation: ahao-idle 3.2s ease-in-out infinite; }
+.ahao-stage.is-speaking .ahao-face-wrap { animation: none; }
 @keyframes ahao-idle {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(6px); }
@@ -1013,5 +1020,6 @@ a {
   .ahao-screen.is-portrait video { max-height: min(62vh, 640px); max-width: min(100%, 78vw); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ahao-stage.is-idle .ahao-face-wrap img { animation: none; }
+  .ahao-stage.is-idle .ahao-face-wrap { animation: none; }
+  .ahao-face-wrap img { transition: none; }
 }

@@ -41,13 +41,15 @@ export async function transcribeWithScribe(
     fileName: string;
     mimeType: string;
     languageCode?: string;
+    /** 現場對談只要逐字稿，不要時間碼和說話人，比較快。 */
+    fast?: boolean;
   },
 ): Promise<ScribeTranscript> {
   const apiKey = requireApiKey(env);
   const form = new FormData();
   form.append('model_id', 'scribe_v2');
-  form.append('timestamps_granularity', 'word');
-  form.append('diarize', 'true');
+  form.append('timestamps_granularity', params.fast ? 'none' : 'word');
+  form.append('diarize', params.fast ? 'false' : 'true');
   if (params.languageCode) form.append('language_code', params.languageCode);
   form.append(
     'file',

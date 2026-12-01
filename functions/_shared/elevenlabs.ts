@@ -104,6 +104,10 @@ export async function synthesizeSpeech(
     text: string;
     voiceId?: string;
     languageCode?: string;
+    /** 0.7–1.2，只影響這次。不傳就維持原本語速。 */
+    speed?: number;
+    stability?: number;
+    similarityBoost?: number;
   },
 ): Promise<Uint8Array> {
   const apiKey = requireApiKey(env);
@@ -115,7 +119,11 @@ export async function synthesizeSpeech(
       text: params.text,
       model_id: 'eleven_multilingual_v2',
       ...(params.languageCode ? { language_code: params.languageCode } : {}),
-      voice_settings: { stability: 0.5, similarity_boost: 0.75 },
+      voice_settings: {
+        stability: params.stability ?? 0.5,
+        similarity_boost: params.similarityBoost ?? 0.75,
+        ...(params.speed ? { speed: params.speed } : {}),
+      },
     }),
   });
   if (!res.ok) {

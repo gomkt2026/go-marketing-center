@@ -5,30 +5,54 @@ type Scene = 'alliance' | 'taskgo';
 type Lang = 'zh' | 'taigi';
 type Phase = 'idle' | 'listening' | 'thinking' | 'speaking';
 
-interface PageRef {
-  deck: 'alliance-1012' | 'alliance-ai';
-  at: number;
-  title: string;
+interface VideoClip {
+  src: string;
+  poster: string;
+  vertical: boolean;
 }
 
 interface Reply {
   heard: string;
   say: string;
   taigi: string;
-  deck: PageRef['deck'] | '';
+  deck: 'alliance-1012' | 'alliance-ai' | '';
   at: number | null;
   title: string;
-  audioBase64: string | null;
+  image: string;
+  video: VideoClip | null;
+  next: string[];
+  show: 'slide' | 'video';
 }
 
-const DECK_LABEL: Record<PageRef['deck'], string> = {
+interface Turn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+const DECK_LABEL = {
   'alliance-1012': '聯盟簡報',
   'alliance-ai': 'AI 簡報',
+} as const;
+
+const OPENING: Record<Scene, { say: string; next: string[] }> = {
+  alliance: {
+    say: '哩來。我站在簡報旁邊，你點下面，或直接跟我講。我會把那一頁翻出來，有影片的我也放。',
+    next: ['工程聯盟的價值是什麼', '案子怎麼走到請款', '有影片的那頁放給我看'],
+  },
+  taskgo: {
+    say: '今天講匠管。派工、回報、照片、請款，你點一句，我把那一頁翻給你看。',
+    next: ['派工跟回報怎麼留在同一張單', '施工照片為什麼要留', '匠城那段放給我看'],
+  },
 };
 
-async function askAhao(scene: Scene, lang: Lang, payload: { text?: string; audio?: Blob }): Promise<Reply> {
+async function askAhao(
+  scene: Scene,
+  lang: Lang,
+  turns: Turn[],
+  payload: { text?: string; audio?: Blob },
+): Promise<Reply> {
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), 70_000);
+  const timer = window.setTimeout(() => ctrl.abort(), 45_000);
   try {
     let body: BodyInit;
     let headers: HeadersInit | undefined;
@@ -36,39 +60,39 @@ async function askAhao(scene: Scene, lang: Lang, payload: { text?: string; audio
       const form = new FormData();
       form.set('scene', scene);
       form.set('lang', lang);
+      form.set('turns', JSON.stringify(turns));
       form.set('audio', payload.audio, 'question.webm');
       body = form;
     } else {
       headers = { 'Content-Type': 'application/json' };
-      body = JSON.stringify({ scene, lang, text: payload.text ?? '' });
+      body = JSON.stringify({ scene, lang, text: payload.text ?? '', turns });
     }
     const res = await fetch('/api/public/ahao-stage', { method: 'POST', body, headers, signal: ctrl.signal });
     const data = await res.json().catch(() => ({})) as Reply & { error?: string };
-    if (!res.ok) throw new Error(data.error || '阿豪這次沒答出來，再問一次');
+    if (!res.ok) throw new Error(data.error || '阿豪這次沒接上，再講一次');
     return data;
   } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') throw new Error('等太久了，再問一次');
+    if (err instanceof DOMException && err.name === 'AbortError') throw new Error('等太久了，再講一次');
     throw err;
   } finally {
     window.clearTimeout(timer);
   }
 }
 
-function playMp3(
-  base64: string,
+function playBuffer(
+  bytes: ArrayBuffer,
   audioCtx: AudioContext,
   onLevel: (level: number) => void,
+  onSource: (source: AudioBufferSourceNode) => void,
 ): Promise<void> {
-  const binary = atob(base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-  return audioCtx.decodeAudioData(bytes.buffer.slice(0)).then((buffer) => new Promise((resolve) => {
+  return audioCtx.decodeAudioData(bytes.slice(0)).then((buffer) => new Promise((resolve) => {
     const source = audioCtx.createBufferSource();
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 256;
     source.buffer = buffer;
     source.connect(analyser);
     analyser.connect(audioCtx.destination);
+    onSource(source);
     const samples = new Uint8Array(analyser.frequencyBinCount);
     let frame = 0;
     const tick = () => {
@@ -95,16 +119,20 @@ export function AhaoStage() {
   const [scene, setScene] = useState<Scene>('alliance');
   const [lang, setLang] = useState<Lang>('zh');
   const [phase, setPhase] = useState<Phase>('idle');
-  const [pages, setPages] = useState<PageRef[]>([]);
-  const [draft, setDraft] = useState('');
   const [heard, setHeard] = useState('');
-  const [say, setSay] = useState('按住下面的按鈕，問簡報裡的事。');
+  const [say, setSay] = useState(OPENING.alliance.say);
   const [taigi, setTaigi] = useState('');
   const [cite, setCite] = useState('');
+  const [image, setImage] = useState('');
+  const [video, setVideo] = useState<VideoClip | null>(null);
+  const [showVideo, setShowVideo] = useState(false);
+  const [next, setNext] = useState(OPENING.alliance.next);
   const [error, setError] = useState('');
+  const [draft, setDraft] = useState('');
   const [canRecord, setCanRecord] = useState(true);
   const faceRef = useRef<HTMLImageElement>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const sourceRef = useRef<AudioBufferSourceNode | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const chunksRef = useRef<Blob[]>([]);
@@ -112,6 +140,8 @@ export function AhaoStage() {
   const busyRef = useRef(false);
   const listeningRef = useRef(false);
   const holdGen = useRef(0);
+  const turnsRef = useRef<Turn[]>([]);
+  const videoRef = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const previous = document.title;
@@ -121,24 +151,10 @@ export function AhaoStage() {
     };
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch(`/api/public/ahao-stage?scene=${scene}`)
-      .then((res) => res.json())
-      .then((data: { pages?: PageRef[] }) => {
-        if (!cancelled) setPages(data.pages ?? []);
-      })
-      .catch(() => {
-        if (!cancelled) setPages([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [scene]);
-
   useEffect(() => () => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
+    sourceRef.current?.stop();
     void audioCtxRef.current?.close();
   }, []);
 
@@ -148,6 +164,34 @@ export function AhaoStage() {
     face.style.transform = level > 0.04
       ? `translateY(${level * 8}px) scale(${1 + level * 0.035})`
       : '';
+  }
+
+  function stopVoice() {
+    try {
+      sourceRef.current?.stop();
+    } catch {
+      /* 已經播完 */
+    }
+    sourceRef.current = null;
+    setTalk(0);
+    videoRef.current?.pause();
+  }
+
+  function pickScene(nextScene: Scene) {
+    if (busyRef.current) return;
+    stopVoice();
+    setScene(nextScene);
+    setHeard('');
+    setSay(OPENING[nextScene].say);
+    setTaigi('');
+    setCite('');
+    setImage('');
+    setVideo(null);
+    setShowVideo(false);
+    setNext(OPENING[nextScene].next);
+    setError('');
+    setPhase('idle');
+    turnsRef.current = [];
   }
 
   async function ensureAudio(): Promise<AudioContext> {
@@ -160,35 +204,57 @@ export function AhaoStage() {
     setHeard(reply.heard);
     setSay(reply.say);
     setTaigi(reply.taigi);
-    setCite(reply.at && reply.deck ? `出自${DECK_LABEL[reply.deck]}第 ${reply.at} 頁〈${reply.title}〉` : '');
-    if (!reply.audioBase64) {
+    setCite(reply.at && reply.deck ? `${DECK_LABEL[reply.deck]}第 ${reply.at} 頁　${reply.title}` : '');
+    setImage(reply.image || reply.video?.poster || '');
+    setVideo(reply.video);
+    setShowVideo(false);
+    setNext(reply.next.length ? reply.next : OPENING[scene].next);
+    const remembered: Turn[] = [
+      ...turnsRef.current,
+      { role: 'user', text: reply.heard },
+      { role: 'assistant', text: reply.say },
+    ];
+    turnsRef.current = remembered.slice(-6);
+    if (!reply.say) {
       setPhase('idle');
       return;
     }
     setPhase('speaking');
     try {
       const ctx = await ensureAudio();
-      await playMp3(reply.audioBase64, ctx, setTalk);
+      const res = await fetch('/api/public/ahao-speech', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: reply.say }),
+      });
+      if (!res.ok) throw new Error('聲音這次沒出來');
+      const bytes = await res.arrayBuffer();
+      await playBuffer(bytes, ctx, setTalk, (source) => {
+        sourceRef.current = source;
+      });
     } catch {
-      setError('聲音沒播出來，字幕在上面。');
+      setError('聲音沒播出來，字跟畫面在。');
     } finally {
       setTalk(0);
       setPhase('idle');
+      if (reply.show === 'video' && reply.video) setShowVideo(true);
     }
   }
 
   async function submit(payload: { text?: string; audio?: Blob }) {
     if (busyRef.current) return;
     busyRef.current = true;
+    stopVoice();
+    setShowVideo(false);
     setError('');
     setPhase('thinking');
     setTalk(0);
     try {
-      const reply = await askAhao(scene, lang, payload);
+      const reply = await askAhao(scene, lang, turnsRef.current, payload);
       await speak(reply);
     } catch (err) {
       setPhase('idle');
-      setError(err instanceof Error ? err.message : '阿豪這次沒答出來，再問一次');
+      setError(err instanceof Error ? err.message : '阿豪這次沒接上，再講一次');
     } finally {
       busyRef.current = false;
     }
@@ -203,6 +269,7 @@ export function AhaoStage() {
     const gen = holdGen.current;
     listeningRef.current = true;
     setError('');
+    stopVoice();
     try {
       await ensureAudio();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -235,7 +302,7 @@ export function AhaoStage() {
       if (gen === holdGen.current) listeningRef.current = false;
       setCanRecord(false);
       setPhase('idle');
-      setError('麥克風沒開，改在下面打字。');
+      setError('麥克風沒開，改在下面打字，或直接點一句。');
     }
   }
 
@@ -258,15 +325,16 @@ export function AhaoStage() {
     void submit({ text });
   }
 
-  const phaseLabel = phase === 'listening' ? '在聽' : phase === 'thinking' ? '在想' : phase === 'speaking' ? '在講' : '待命';
+  const phaseLabel = phase === 'listening' ? '在聽' : phase === 'thinking' ? '在翻這一頁' : phase === 'speaking' ? '在講' : '你先點，或直接說';
+  const busy = phase === 'thinking' || phase === 'speaking';
 
   return (
     <main className={`ahao-stage is-${phase}`}>
       <header className="ahao-bar">
         <LocalLink to="/briefings">回簡報</LocalLink>
         <div className="ahao-switch" role="group" aria-label="場面">
-          <button type="button" className={scene === 'alliance' ? 'is-on' : ''} onClick={() => setScene('alliance')}>聯盟</button>
-          <button type="button" className={scene === 'taskgo' ? 'is-on' : ''} onClick={() => setScene('taskgo')}>匠管</button>
+          <button type="button" className={scene === 'alliance' ? 'is-on' : ''} onClick={() => pickScene('alliance')}>聯盟</button>
+          <button type="button" className={scene === 'taskgo' ? 'is-on' : ''} onClick={() => pickScene('taskgo')}>匠管</button>
         </div>
         <div className="ahao-switch" role="group" aria-label="語言">
           <button type="button" className={lang === 'zh' ? 'is-on' : ''} onClick={() => setLang('zh')}>國語</button>
@@ -275,15 +343,46 @@ export function AhaoStage() {
       </header>
 
       <section className="ahao-body">
-        <div className="ahao-face-wrap">
-          <img ref={faceRef} src="/brands/taskgo-ahao.png" alt="阿豪" />
+        <div className="ahao-talk">
+          <div className="ahao-face-wrap">
+            <img ref={faceRef} src="/brands/taskgo-ahao.png" alt="阿豪" />
+          </div>
+          <p className="ahao-phase">{phaseLabel}</p>
+          {heard && <p className="ahao-heard">{heard}</p>}
+          <p className="ahao-say">{say}</p>
+          {taigi && <p className="ahao-taigi">{taigi}</p>}
+          {cite && <p className="ahao-cite">{cite}</p>}
+          {error && <p className="ahao-error">{error}</p>}
+          <div className="ahao-next">
+            {next.map((prompt) => (
+              <button key={prompt} type="button" disabled={busy} onClick={() => { void submit({ text: prompt }); }}>
+                {prompt}
+              </button>
+            ))}
+          </div>
         </div>
-        <p className="ahao-phase">{phaseLabel}</p>
-        {heard && <p className="ahao-heard">你問：{heard}</p>}
-        <p className="ahao-say">{say}</p>
-        {taigi && <p className="ahao-taigi">台語字幕　{taigi}</p>}
-        {cite && <p className="ahao-cite">{cite}</p>}
-        {error && <p className="ahao-error">{error}</p>}
+
+        <aside className="ahao-screen">
+          {showVideo && video ? (
+            <video
+              ref={videoRef}
+              key={video.src}
+              src={video.src}
+              poster={video.poster}
+              controls
+              autoPlay
+              playsInline
+              className={video.vertical ? 'is-vertical' : ''}
+            />
+          ) : image ? (
+            <img src={image} alt={cite || '這一頁簡報'} />
+          ) : (
+            <p className="ahao-screen-empty">翻到有畫面的那一頁，投影片會出現在這裡。</p>
+          )}
+          {video && !showVideo && (
+            <button type="button" className="ahao-play" onClick={() => setShowVideo(true)}>放這段影片</button>
+          )}
+        </aside>
       </section>
 
       <footer className="ahao-dock">
@@ -291,7 +390,7 @@ export function AhaoStage() {
           <button
             type="button"
             className="ahao-hold"
-            disabled={phase === 'thinking' || phase === 'speaking'}
+            disabled={busy}
             onPointerDown={(event) => {
               event.preventDefault();
               event.currentTarget.setPointerCapture(event.pointerId);
@@ -300,27 +399,19 @@ export function AhaoStage() {
             onPointerUp={stopHold}
             onPointerCancel={stopHold}
           >
-            {phase === 'listening' ? '放開，我來答' : '按住說話'}
+            {phase === 'listening' ? '放開，我來接' : '按住跟我說'}
           </button>
         )}
         <form onSubmit={onType}>
           <input
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
-            placeholder="或打字問，例如：工程聯盟的價值是什麼"
+            placeholder="或打一句，例如：把有影片的那頁放給我看"
             maxLength={300}
-            aria-label="打字問阿豪"
+            aria-label="跟阿豪說"
           />
-          <button type="submit" disabled={phase === 'thinking' || phase === 'speaking'}>送出</button>
+          <button type="submit" disabled={busy}>送出</button>
         </form>
-        <details>
-          <summary>今天這包有 {pages.length} 頁</summary>
-          <ol>
-            {pages.map((page) => (
-              <li key={`${page.deck}-${page.at}`}>{DECK_LABEL[page.deck]} {page.at}. {page.title}</li>
-            ))}
-          </ol>
-        </details>
       </footer>
     </main>
   );

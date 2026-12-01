@@ -1,8 +1,7 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../_shared/env';
 import { error } from '../../_shared/response';
-import { openSpeechStream } from '../../_shared/elevenlabs';
-import { AHAO_VOICE_ID } from '../../_shared/ahao-stage';
+import { GeminiTtsError, openGeminiSpeech } from '../../_shared/gemini-tts';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   let text = '';
@@ -14,15 +13,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
   if (!text) return error('沒有可以念的句子', 400);
   try {
-    return await openSpeechStream(context.env, {
-      text,
-      voiceId: AHAO_VOICE_ID,
-      speed: 1.05,
-      stability: 0.5,
-      similarityBoost: 0.82,
-    });
+    return await openGeminiSpeech(context.env, text);
   } catch (err) {
-    console.error('[ahao-speech]', err);
+    console.error('[ahao-speech]', err instanceof Error ? err.message : err);
+    if (err instanceof GeminiTtsError) return error(err.message, err.status);
     return error('聲音這次沒出來', 502);
   }
 };

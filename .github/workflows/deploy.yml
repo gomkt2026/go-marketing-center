@@ -30,6 +30,17 @@ jobs:
       - name: 建置(含型別檢查)
         run: npm run build
 
+      - name: 同步 Gemini 金鑰
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "尚未設定 GEMINI_API_KEY，略過"
+            exit 0
+          fi
+          printf '%s' "$GEMINI_API_KEY" | npx wrangler pages secret put GEMINI_API_KEY --project-name=go-marketing-center
+
       # 不用 wrangler-action@v3:GitHub 已停用該 action 的 Node 20 runtime。
       # Pages Function 發布偶發 Unknown internal error,失敗就重試。
       - name: 部署到 Cloudflare Pages

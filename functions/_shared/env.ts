@@ -36,6 +36,8 @@ export interface Env {
   USD_TWD_RATE?: string;
   /** ElevenLabs API key(Podcast 語音合成、Conversational AI) */
   ELEVENLABS_API_KEY?: string;
+  /** Gemini API key。阿豪現場口播用 gemini-3.8-flash-tts */
+  GEMINI_API_KEY?: string;
   /** Washgo 阿樂 Conversational Agent id */
   ELEVENLABS_WASHGO_AGENT_ID?: string;
   /** Homigo 小咪 Conversational Agent id(工作台品牌化後使用) */

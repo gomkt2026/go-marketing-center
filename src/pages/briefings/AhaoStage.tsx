@@ -315,19 +315,23 @@ export function AhaoStage() {
     }
     try {
       const ctx = await ensureAudio();
+      const spoken = lang === 'taigi' && reply.taigi.trim() ? reply.taigi : reply.say;
       const res = await fetch('/api/public/ahao-speech', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: reply.say }),
+        body: JSON.stringify({ text: spoken, lang }),
       });
       const type = res.headers.get('content-type') || '';
-      if (!res.ok || type.includes('json') || !res.body) throw new Error('聲音這次沒出來');
+      if (!res.ok || type.includes('json') || !res.body) {
+        const data = type.includes('json') ? await res.json().catch(() => ({})) as { error?: string } : {};
+        throw new Error(data.error || '聲音這次沒出來');
+      }
       const rate = Number(res.headers.get('X-Audio-Sample-Rate')) || 24000;
       await playPcmStream(res.body, ctx, rate, setTalk, () => setPhase('speaking'), (stop) => {
         stopAudioRef.current = stop;
       });
-    } catch {
-      setError('聲音沒播出來，字跟畫面在。');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '聲音沒播出來，字跟畫面在。');
     } finally {
       if (gen !== speakGen.current) return;
       stopAudioRef.current = null;

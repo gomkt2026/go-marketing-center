@@ -9,7 +9,7 @@ export const zh: BriefingCopy = {
   ui: {
     pageTitle: '修繕聯盟與 Fixercowork',
     eyebrow: '給工程夥伴',
-    lead: '不用登入。想了解案源怎麼進來、平台怎麼派工，直接看下面兩份說明。',
+    lead: '不用登入。想了解 GO 行銷中心怎麼用 AI 產出內容，或案源怎麼進來、平台怎麼派工，直接看下面的說明。',
     artNote: '',
     pages: (count) => `${count} 頁`,
     audiencePrefix: '對象：',

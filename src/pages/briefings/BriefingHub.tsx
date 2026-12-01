@@ -7,6 +7,8 @@ import {
   slideImage,
   type BriefingBrand,
 } from '@/data/briefings';
+import { GO_MARKETING_PATH, GO_SECTIONS, GO_SLIDES, goMarketingHub } from '@/data/go-marketing-deck';
+import { ALLIANCE_AI_PATH, ALLIANCE_AI_SECTIONS, ALLIANCE_AI_SLIDES, allianceAiHub } from '@/data/alliance-ai-deck';
 import { ALLIANCE_CREWS } from '@/data/alliance-crews';
 import { SYSTEM_SHORT_BRANDS } from '@/data/system-shorts';
 
@@ -24,6 +26,8 @@ export function BriefingHub() {
   const { locale } = useLocale();
   const crews = useCopy().crews;
   const { ui, decks, films, shorts } = briefingCatalog(locale);
+  const goHub = goMarketingHub(locale);
+  const aiHub = allianceAiHub(locale);
   const shortGroups = SYSTEM_SHORT_BRANDS
     .map((brand) => ({ brand, items: shorts.filter((item) => item.brands.includes(brand)) }))
     .filter((group) => group.items.length);
@@ -36,6 +40,37 @@ export function BriefingHub() {
       <h1>{ui.pageTitle}</h1>
       <p className="lp-lead">{ui.lead}</p>
       {ui.artNote && <p className="lp-muted">{ui.artNote}</p>}
+      <div className="briefing-actions">
+        <LocalLink className="briefing-start" to="/briefings/ahao">叫阿豪</LocalLink>
+      </div>
+
+      <section className="briefing-deck-card">
+        <div className="gm-thumb">
+          <span>GO</span>
+          <strong>{goHub.title}</strong>
+          <em>起草歸 AI，發布歸人</em>
+        </div>
+        <div className="briefing-deck-copy">
+          <div className="briefing-kicker">{goHub.kicker}</div>
+          <h2>{goHub.title}</h2>
+          <p>{goHub.summary}</p>
+          <div className="briefing-meta">
+            <span>{ui.pages(GO_SLIDES.length)}</span>
+            <span>{ui.audiencePrefix}{goHub.audience}</span>
+            <span>{goHub.note}</span>
+          </div>
+          <div className="briefing-actions">
+            <LocalLink className="briefing-start" to={GO_MARKETING_PATH}>{ui.open}</LocalLink>
+          </div>
+          <div className="briefing-sections">
+            {GO_SECTIONS.map((section) => (
+              <LocalLink key={section.at} to={`${GO_MARKETING_PATH}?at=${section.at}`}>
+                {section.label}
+              </LocalLink>
+            ))}
+          </div>
+        </div>
+      </section>
 
       {shortGroups.length > 0 && (
         <section className="briefing-films" id="shorts">
@@ -77,6 +112,35 @@ export function BriefingHub() {
         </div>
         <div className="briefing-actions">
           <LocalLink className="briefing-start" to="/crews">{crews.directoryCta}</LocalLink>
+        </div>
+      </section>
+
+      <section className="briefing-deck-card">
+        <div className="gm-thumb">
+          <span>AI</span>
+          <strong>{aiHub.title}</strong>
+          <em>案子還是人做，草稿交給 AI</em>
+        </div>
+        <div className="briefing-deck-copy">
+          <div className="briefing-kicker">{aiHub.kicker}</div>
+          <h2>{aiHub.title}</h2>
+          <p>{aiHub.summary}</p>
+          <BrandChips brands={['taskgo', 'homigo', 'washgo']} />
+          <div className="briefing-meta">
+            <span>{ui.pages(ALLIANCE_AI_SLIDES.length)}</span>
+            <span>{ui.audiencePrefix}{aiHub.audience}</span>
+            <span>{aiHub.note}</span>
+          </div>
+          <div className="briefing-actions">
+            <LocalLink className="briefing-start" to={ALLIANCE_AI_PATH}>{ui.open}</LocalLink>
+          </div>
+          <div className="briefing-sections">
+            {ALLIANCE_AI_SECTIONS.map((section) => (
+              <LocalLink key={section.at} to={`${ALLIANCE_AI_PATH}?at=${section.at}`}>
+                {section.label}
+              </LocalLink>
+            ))}
+          </div>
         </div>
       </section>
 

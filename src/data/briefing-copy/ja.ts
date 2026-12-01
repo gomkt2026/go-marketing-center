@@ -9,7 +9,7 @@ export const ja: BriefingCopy = {
   ui: {
     pageTitle: '修繕連盟と Fixercowork',
     eyebrow: '工事パートナー向け',
-    lead: 'ログインは不要です。案件がどこから入るか、プラットフォームがどう手配するかを、下の 2 本で読めます。',
+    lead: 'ログインは不要です。GO 行銷中心が内容をどう作るか、案件がどこから入ってどう手配されるかを、下の資料で読めます。',
     artNote: 'スライド画像は繁体字中国語の原稿のままです。このページの見出し、目次、説明は選んだ言語に切り替わります。',
     pages: (count) => `${count} ページ`,
     audiencePrefix: '対象：',

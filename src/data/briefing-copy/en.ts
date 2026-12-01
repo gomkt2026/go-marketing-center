@@ -9,7 +9,7 @@ export const en: BriefingCopy = {
   ui: {
     pageTitle: 'Repair alliance and Fixercowork',
     eyebrow: 'For repair partners',
-    lead: 'No login. Two briefings: how jobs come in, and how the platform dispatches them.',
+    lead: 'No login. Start with how GO Marketing Center produces content, or open the two briefings on where jobs come from and how they are dispatched.',
     artNote: 'The slide pictures are the original Traditional Chinese deck. Titles, the outline, and the notes on this page follow the language you selected.',
     pages: (count) => `${count} pages`,
     audiencePrefix: 'For: ',

@@ -358,6 +358,7 @@ export function AhaoStage() {
           streamEnded,
           lockedUntil: ctx.currentTime - 0.08,
           previous: placedRef.current,
+          fromAudio: lang === 'taigi',
         });
       };
       await playPcmStream(res.body, ctx, rate, {

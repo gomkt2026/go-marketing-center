@@ -35,6 +35,47 @@ function clip(value: unknown, max: number): string {
   return String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+const TAIGI_PHRASES: Array<[RegExp, string]> = [
+  [/這一頁講的是/g, '這頁是'],
+  [/這一頁/g, '這頁'],
+  [/講的是/g, '是'],
+  [/的分帳方式/g, '按怎分'],
+  [/的方式/g, '的款'],
+  [/作業方以/g, '作業的人用'],
+  [/作業方/g, '作業的人'],
+  [/指派方/g, '指派的人'],
+  [/含發票的底價計算/g, '有發票的底價來算'],
+  [/平台抽/g, '平台拿'],
+  [/計算/g, '來算'],
+  [/再加/g, '閣加'],
+  [/還有/g, '嘛有'],
+  [/猶有/g, '嘛有'],
+  [/與/g, '佮'],
+  [/以及/g, '閣有'],
+  [/達到/g, '若到'],
+  [/達著/g, '若到'],
+];
+
+function sharedRun(a: string, b: string): number {
+  const left = a.replace(/[，。！？、\s]/g, '');
+  const right = b.replace(/[，。！？、\s]/g, '');
+  let best = 0;
+  for (let i = 0; i < left.length; i += 1) {
+    for (let j = 0; j < right.length; j += 1) {
+      let n = 0;
+      while (left[i + n] && left[i + n] === right[j + n]) n += 1;
+      if (n > best) best = n;
+    }
+  }
+  return best;
+}
+
+/** 模型若還是把國語原句換幾個字，就改成阿豪會講的台語句型。 */
+function asSpokenTaigi(say: string, taigi: string): string {
+  if (sharedRun(say, taigi) < 8) return taigi;
+  return TAIGI_PHRASES.reduce((text, [from, to]) => text.replace(from, to), taigi);
+}
+
 /** 口播把這一頁講清楚。有影片時只留一句，把目光交出去。 */
 function spokenLine(say: string, withVideo: boolean): string {
   const clean = say.replace(/\s+/g, '').trim();
@@ -107,7 +148,7 @@ export function settleAhaoReply(scene: AhaoScene, lang: AhaoLang, raw: {
   const index = pages.findIndex((item) => item.deck === page.deck && item.at === page.at);
   const facts = pages.slice(Math.max(0, index - 1), index + 2).map((item) => item.body).join('\n');
   const grounded = spokenLine(speakable(keepNumbers(say, facts)), withVideo);
-  const taigiLine = taigi ? spokenLine(speakable(taigi), withVideo) : '';
+  const taigiLine = taigi ? spokenLine(speakable(asSpokenTaigi(grounded, taigi)), withVideo) : '';
   const show = raw.show === 'video' && page.video ? 'video' : 'slide';
   return {
     say: grounded,
@@ -128,7 +169,14 @@ function systemPrompt(scene: AhaoScene, lang: AhaoLang): string {
     : '今天是修繕平台上場，講的是 Fixercowork 作業平台這一份簡報。只講轉介紹、派工、施工、驗收、一張單怎麼分、現場實作。這份沒有影片，show 一律設 slide。原稿沒寫的成數不要編。問到匠管系統怎麼操作、和居怎麼招租、洗衣怎麼經營，就說這頁今天沒帶來。';
   const deckLine = scene === 'taskgo' ? 'alliance-1012' : 'fixercowork';
   const langLine = lang === 'taigi'
-    ? '語言是台語。say 仍用聽得懂的國語，最多夾一兩個台語詞，例如哩來。taigi 寫同一段意思的台語漢字，長度跟 say 差不多，不要把國語原句照抄，也不要白話字。例如「進行場勘」寫「去勘現場」，「回到平台上」寫「轉去平台」。'
+    ? [
+      '語言是台語。say 仍用聽得懂的國語，最多夾一兩個台語詞，例如哩來。',
+      'taigi 是阿豪要念出來的台語，用台語漢字，長度跟 say 差不多，不要白話字。這句就是他本人在講，不是把國語逐字換掉。',
+      '不要留「這一頁講的是」「以……計算」「以及」「的方式」這種國語書面句。整句改成工班的講法。',
+      '國語：哩來，這一頁講的是一張單的分帳方式。作業方以含發票的底價計算，平台抽10%，指派方是3%再加差額。',
+      '台語要寫成：哩來，這頁是一張單按怎分。作業的人用有發票的底價來算，平台拿一成，指派的人拿百分之三，閣加差額。',
+      '數字、成數跟原稿一樣，不能改。',
+    ].join('\n')
     : '語言是國語。taigi 留空字串。';
   return [
     '你是 TaskGo 的工班師傅阿豪，站在投影幕旁邊，像帶人看簡報，不是客服問答。',

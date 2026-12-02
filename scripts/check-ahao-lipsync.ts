@@ -67,4 +67,21 @@ assert.equal(locked[0].shape, 'uw');
 assert.equal(locked[0].end, 0.15);
 assert.ok(locked[1].start >= 0.149);
 
+function toneAt(seconds: number, freq: number, amp = 0.3): Float32Array {
+  const n = Math.floor(seconds * 24000);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i += 1) out[i] = Math.sin((2 * Math.PI * freq * i) / 24000) * amp;
+  return out;
+}
+
+const heard = concat([toneAt(0.4, 220), silence(0.25), toneAt(0.4, 2800)]);
+const heardFrames = envelopeFromSamples(heard, 24000, 0);
+const audioMouths = placeMouths([], heardFrames, { streamEnded: true, lockedUntil: -1, previous: [], fromAudio: true });
+const lowShape = audioMouths.find((cue) => !cue.pause && cue.start < 0.3)?.shape;
+const highShape = audioMouths.find((cue) => !cue.pause && cue.start > 0.6)?.shape;
+assert.ok(lowShape && lowShape !== 'rest', `低音要張嘴，實際是 ${lowShape}`);
+assert.equal(highShape, 'ee', `高音要扁嘴，實際是 ${highShape}`);
+assert.notEqual(lowShape, highShape);
+assert.ok(audioMouths.some((cue) => cue.pause && cue.start < 0.6 && cue.end > 0.45), '中間靜音要閉嘴');
+
 console.log('ahao lipsync ok');

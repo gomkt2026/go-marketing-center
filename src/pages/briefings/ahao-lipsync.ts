@@ -4,6 +4,10 @@ export interface EnvelopeFrame {
   /** 這個 10ms 視窗的起點，秒，跟 AudioContext 同一條時間。 */
   t: number;
   rms: number;
+  /** 低、中、高三個頻段的能量，用來分辨台語母音。 */
+  low: number;
+  mid: number;
+  high: number;
 }
 
 export interface PlacedMouth {
@@ -37,14 +41,38 @@ interface Island {
 
 export function envelopeFromSamples(samples: Float32Array, sampleRate: number, start: number): EnvelopeFrame[] {
   const size = Math.max(1, Math.round(sampleRate * FRAME));
+  const lowC = Math.exp((-2 * Math.PI * 900) / sampleRate);
+  const midC = Math.exp((-2 * Math.PI * 1800) / sampleRate);
+  let lowY = 0;
+  let midY = 0;
+  let prev = 0;
   const frames: EnvelopeFrame[] = [];
   for (let i = 0; i + size <= samples.length; i += size) {
     let sum = 0;
+    let lowE = 0;
+    let midE = 0;
+    let highE = 0;
     for (let j = 0; j < size; j += 1) {
       const sample = samples[i + j];
+      const bright = sample - 0.95 * prev;
+      prev = sample;
+      lowY += (1 - lowC) * (bright - lowY);
+      midY += (1 - midC) * (bright - midY);
+      const low = lowY;
+      const mid = midY - lowY;
+      const high = bright - midY;
       sum += sample * sample;
+      lowE += low * low;
+      midE += mid * mid;
+      highE += high * high;
     }
-    frames.push({ t: start + i / sampleRate, rms: Math.sqrt(sum / size) });
+    frames.push({
+      t: start + i / sampleRate,
+      rms: Math.sqrt(sum / size),
+      low: lowE,
+      mid: midE,
+      high: highE,
+    });
   }
   return frames;
 }
@@ -284,13 +312,72 @@ function compact(cues: PlacedMouth[]): PlacedMouth[] {
   return out;
 }
 
-/** 已播過的嘴型留著，只重排還沒到的。 */
+/** 台語的韻母跟國語拼音不一樣，改聽聲音本身的高低來選嘴。 */
+function shapeFromSound(frames: EnvelopeFrame[]): Mouth {
+  const loud = [...frames].sort((a, b) => b.rms - a.rms).slice(0, Math.max(1, Math.ceil(frames.length * 0.45)));
+  let low = 0;
+  let mid = 0;
+  let high = 0;
+  for (const frame of loud) {
+    low += frame.low;
+    mid += frame.mid;
+    high += frame.high;
+  }
+  const total = low + mid + high || 1;
+  const l = low / total;
+  const h = high / total;
+  if (l >= 0.7 && h <= 0.22) return 'uw';
+  if (l >= 0.55 && h <= 0.34) return 'oh';
+  if (h >= 0.55 && h > l + 0.08) return 'ee';
+  if (l >= 0.4 && h >= 0.28 && h <= 0.52) return 'aa';
+  if (h >= 0.48) return 'ah';
+  return 'oh-wide';
+}
+
+function vowelsOn(island: Island): PlacedMouth[] {
+  const peaks = findPeaks(island);
+  const nuclei = peaks.length ? peaks : [(island.start + island.end) / 2];
+  const bounds = [island.start];
+  for (let i = 0; i < nuclei.length - 1; i += 1) bounds.push((nuclei[i] + nuclei[i + 1]) / 2);
+  bounds.push(island.end);
+  const placed: PlacedMouth[] = [];
+  for (let i = 0; i < bounds.length - 1; i += 1) {
+    const start = bounds[i];
+    const end = bounds[i + 1];
+    const frames = island.frames.filter((frame) => frame.t >= start && frame.t < end);
+    if (!frames.length || end - start <= 0.02) continue;
+    placed.push({ shape: shapeFromSound(frames), start, end, pause: false });
+  }
+  return placed;
+}
+
+function fitFromAudio(frames: EnvelopeFrame[], streamEnded: boolean): PlacedMouth[] {
+  const islands = islandsOf(frames);
+  if (!islands.length) return [];
+  const last = islands[islands.length - 1];
+  const trailing = frames[frames.length - 1].t + FRAME - last.end;
+  const open = !streamEnded && trailing < MIN_GAP ? last : null;
+  const done = open ? islands.slice(0, -1) : islands;
+  const placed = done.flatMap((island) => vowelsOn(island));
+  placed.push(...pausesBetween(done));
+  if (open) {
+    const prev = done[done.length - 1];
+    if (prev && open.start - prev.end > 0.02) {
+      placed.push({ shape: 'rest', start: prev.end, end: open.start, pause: true });
+    }
+    placed.push(...vowelsOn(open));
+  }
+  placed.sort((a, b) => a.start - b.start);
+  return compact(placed);
+}
+
+/** 已播過的嘴型留著，只重排還沒到的。台語改聽聲音選嘴。 */
 export function placeMouths(
   units: MouthUnit[],
   frames: EnvelopeFrame[],
-  opts: { streamEnded: boolean; lockedUntil: number; previous: PlacedMouth[] },
+  opts: { streamEnded: boolean; lockedUntil: number; previous: PlacedMouth[]; fromAudio?: boolean },
 ): PlacedMouth[] {
-  const fresh = fitFresh(units, frames, opts.streamEnded);
+  const fresh = opts.fromAudio ? fitFromAudio(frames, opts.streamEnded) : fitFresh(units, frames, opts.streamEnded);
   const kept = opts.previous.filter((cue) => cue.start <= opts.lockedUntil);
   if (!kept.length) return fresh;
   const seam = kept[kept.length - 1].end;

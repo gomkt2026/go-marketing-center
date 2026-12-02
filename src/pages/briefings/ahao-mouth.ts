@@ -26,7 +26,7 @@ export interface MouthUnit {
   weight: number;
 }
 
-const ATTACK = 50;
+const ATTACK = 32;
 const VOWEL = 150;
 const SHORT_PAUSE = 160;
 const LONG_PAUSE = 280;

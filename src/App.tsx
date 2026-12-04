@@ -48,6 +48,7 @@ const EventDesk = lazyPage(() => import('@/pages/public/EventDesk'), 'EventDesk'
 const CheckinEntry = lazyPage(() => import('@/pages/public/CheckinEntry'), 'CheckinEntry');
 const CheckinScan = lazyPage(() => import('@/pages/public/CheckinScan'), 'CheckinScan');
 const PrivacyPolicy = lazyPage(() => import('@/pages/public/PrivacyPolicy'), 'PrivacyPolicy');
+const MetaConnect = lazyPage(() => import('@/pages/public/MetaConnect'), 'MetaConnect');
 const BrandCsKnowledge = lazyPage(() => import('@/pages/help/BrandCsKnowledge'), 'BrandCsKnowledge');
 const BrandNetwork = lazyPage(() => import('@/pages/network/BrandNetwork'), 'BrandNetwork');
 const BrandGeo = lazyPage(() => import('@/pages/geo/BrandGeo'), 'BrandGeo');
@@ -260,6 +261,14 @@ export default function App() {
             element={(
               <Suspense fallback={<PublicFallback />}>
                 <OfficeLive />
+              </Suspense>
+            )}
+          />
+          <Route
+            path="/connect/:token"
+            element={(
+              <Suspense fallback={<PublicFallback />}>
+                <MetaConnect />
               </Suspense>
             )}
           />

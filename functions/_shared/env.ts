@@ -62,6 +62,11 @@ export interface Env {
   THREADS_APP_SECRET?: string;
   /** 選填:OAuth callback 完整網址,預設 `${PUBLIC_BASE_URL 或請求來源}/api/threads-oauth/callback`;必須登記在 Meta App 的重新導向 URI */
   THREADS_OAUTH_REDIRECT?: string;
+  /** Facebook／Instagram 選粉專用的一支 Meta App。跟 Threads 的 App 分開。 */
+  META_APP_ID?: string;
+  META_APP_SECRET?: string;
+  /** 選填:預設 `${PUBLIC_BASE_URL 或請求來源}/api/meta-oauth/callback` */
+  META_OAUTH_REDIRECT?: string;
   /** R2 bucket:AI 生成圖片等媒體檔案 */
   MEDIA?: R2Bucket;
   /** 選填:站台公開網址(組媒體絕對 URL 給 Meta API 抓圖用),預設 Pages 網域 */

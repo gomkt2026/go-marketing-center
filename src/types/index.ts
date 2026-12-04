@@ -644,6 +644,21 @@ export interface ThreadsScopeInfo {
   caveat?: string;
 }
 
+export interface MetaPageChoice {
+  id: string;
+  connectionId: string;
+  connectionStatus: 'connected' | 'error';
+  facebookUserName: string | null;
+  pageId: string;
+  pageName: string | null;
+  igUserId: string | null;
+  igUsername: string | null;
+  pageStatus: 'connected' | 'missing';
+  assignedBrandId: string | null;
+  assignedBrandSlug: string | null;
+  assignedBrandName: string | null;
+}
+
 export interface SocialSafetyPolicy {
   orgPaused: boolean;
   dailyActionBudget: number;

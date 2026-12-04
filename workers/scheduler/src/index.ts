@@ -23,7 +23,7 @@ import { listAllPostingSlots, isHourlyFamily, isOfftopicFamily, isThreadsSlotKin
 import { getThreadsAccount, publishThreadsPost, isThreadsAccessBlocked, THREADS_ACCESS_BLOCKED_NOTE, THREADS_API, refreshThreadsAccountScopes } from '../../../functions/_shared/threads';
 import { isThreadsSafetyBlocked } from '../../../functions/_shared/social-safety';
 import { threadsFetch } from '../../../functions/_shared/threads-api-log';
-import { getMetaAccount, publishFacebookPost, publishFacebookVideo, publishInstagramPost, publishInstagramReel, composePostMessage, isMetaTokenInvalid, metaTokenInvalidNoteFromMessage, reelCoverSource } from '../../../functions/_shared/meta';
+import { getMetaAccount, publishFacebookPost, publishFacebookVideo, publishInstagramPost, publishInstagramReel, composePostMessage, isMetaTokenInvalid, metaTokenInvalidNoteFromMessage, markMetaAuthFailed, reelCoverSource } from '../../../functions/_shared/meta';
 import { getXAccount, publishTweet, publishTweetThread, refreshXToken } from '../../../functions/_shared/x';
 import { resolvePublishableMedia, toPublicMediaUrl } from '../../../functions/_shared/media';
 import { processBrandReplyRound } from '../../../functions/_shared/threads-reply-round';
@@ -1616,11 +1616,7 @@ async function publishDueJobs(env: Env): Promise<void> {
       }
       if ((row.platform === 'facebook' || row.platform === 'instagram') && row.brand_id && isMetaTokenInvalid(msg)) {
         const note = metaTokenInvalidNoteFromMessage(msg);
-        await sql`
-          UPDATE brand_social_accounts
-          SET status = 'error', notes = ${note}, updated_at = now()
-          WHERE brand_id = ${row.brand_id}::uuid AND platform IN ('facebook', 'instagram')
-        `;
+        await markMetaAuthFailed(env, row.brand_id, note);
         console.error(`[publish] ${label} FB/IG 權杖失效,已暫停自動發文`);
         await notePublisherBlocked(env, `${label} ${row.platform} 權杖失效，先停發`);
       }

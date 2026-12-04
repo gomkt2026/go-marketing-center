@@ -9,6 +9,7 @@ import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { SocialAccount, SocialAccountStatus } from '@/types';
 import { ThreadsAccountsPanel } from './ThreadsAccountsPanel';
+import { MetaPagesCard } from './MetaPagesCard';
 
 const PLATFORMS: { id: 'facebook' | 'instagram'; label: string; hint: string }[] = [
   { id: 'facebook', label: 'Facebook 粉絲專頁', hint: '必須存粉絲專頁權杖(Page Access Token),不要存個人 User Token。新版粉專體驗用 User Token 回收成效會出現 OAuth 190 / 2069032。自動發文需粉專發文權限;成效回收另需 pages_read_engagement、pages_read_user_content' },
@@ -59,109 +60,43 @@ interface FormState {
   replyHourlyCap: number;
 }
 
-function brandMetaApp(slug: string): { app: string; page: string } {
-  if (slug === 'homigo') return { app: 'Homigo_POST', page: 'Homigo 粉專（Homigo-好米租屋管理）' };
-  if (slug === 'washgo') return { app: 'WashgoMarketing', page: 'Washgo 粉專' };
-  return { app: 'Taskgo_marketing_post', page: 'TaskGo 粉專' };
-}
-
-function TokenHowTo({ brandName, brandSlug }: { brandName: string; brandSlug: string }) {
-  const [open, setOpen] = useState<'fb' | 'threads' | null>(null);
+function TokenHowTo() {
+  const [open, setOpen] = useState(false);
   const linkStyle: CSSProperties = { color: 'var(--color-primary)', wordBreak: 'break-all' };
   const listStyle: CSSProperties = { fontSize: 13, lineHeight: 1.85, paddingLeft: 18, margin: '8px 0 0' };
-  const { app, page } = brandMetaApp(brandSlug);
 
   return (
-    <Card style={{ marginTop: 14, borderLeft: '4px solid var(--color-primary)' }}>
-      <strong style={{ fontSize: 14 }}>手動 Token 教學：FB／IG 粉專權杖，以及 Threads 授權視窗不能用時的備援</strong>
+    <Card style={{ marginTop: 14 }}>
+      <strong style={{ fontSize: 14 }}>進階：手動貼上權杖</strong>
       <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 6 }}>
-        Meta「主控板」沒有產生按鈕。請看該頁<strong>最上方</strong>選單的「工具」，不要找左側欄。
-        {brandName} 的 Facebook / Instagram 用同一把粉專權杖；Threads 是另一把。
+        一般用上方「用 Facebook 連線」。只有授權視窗不能用時，才到 Graph API 探索工具產生粉專權杖，Facebook 與 Instagram 貼同一把。
       </p>
-      <p style={{ fontSize: 12.5, color: 'var(--color-danger, #b42318)', marginTop: 8, lineHeight: 1.7 }}>
-        「延伸存取權杖」會產生<strong>新的一串字</strong>。一定要複製延伸後的那一把貼回本頁並按儲存。
-        只在 Graph API 探索工具測通、沒重新貼，後台仍是舊的短效權杖，晚上發文就會 190。
-      </p>
-
       <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-        <Button variant={open === 'fb' ? 'primary' : 'secondary'} onClick={() => setOpen(open === 'fb' ? null : 'fb')}>
-          FB / IG 粉專權杖
-        </Button>
-        <Button variant={open === 'threads' ? 'primary' : 'secondary'} onClick={() => setOpen(open === 'threads' ? null : 'threads')}>
-          Threads 權杖
+        <Button variant={open ? 'primary' : 'secondary'} onClick={() => setOpen((v) => !v)}>
+          手動步驟
         </Button>
         <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noreferrer">
           <Button variant="ghost">開啟 Graph API 探索工具</Button>
         </a>
       </div>
-
-      {open === 'fb' && (
+      {open && (
         <ol style={listStyle}>
           <li>
-            直接開{' '}
+            打開{' '}
             <a href="https://developers.facebook.com/tools/explorer/" target="_blank" rel="noreferrer" style={linkStyle}>
               developers.facebook.com/tools/explorer
             </a>
-            ，右上角應用程式選 <code>{app}</code>（不要混用其他品牌的 App）。
+            ，右上角選 GO 行銷中心這支 Meta App，不要選舊的品牌專用 App。
           </li>
           <li>
-            「用戶或粉絲專頁」選<strong>取得粉絲專頁存取權杖</strong>，勾 {page}。權限至少：
+            「用戶或粉絲專頁」選取得粉絲專頁存取權杖，勾這一個品牌的粉專。權限至少：
             <code> pages_show_list</code>、<code>pages_manage_posts</code>、<code>instagram_basic</code>、
             <code>instagram_content_publish</code>。要回收成效再加 <code>pages_read_engagement</code>、
             <code>instagram_manage_insights</code>。
           </li>
-          <li>按「產生存取權杖」，授權後複製那一長串。這才是 Page Token。</li>
-          <li>
-            要變長效：開{' '}
-            <a href="https://developers.facebook.com/tools/debug/accesstoken/" target="_blank" rel="noreferrer" style={linkStyle}>
-              存取權杖偵錯工具
-            </a>
-            ，貼上剛複製的權杖 → 偵錯 → 底部「延伸存取權杖」。再複製延伸後的那一把。
-          </li>
-          <li>
-            回到本頁，Facebook 與 Instagram 都按「編輯」，貼<strong>同一把 Page Token</strong>，儲存後按「測試連線」。兩邊都要變成「API 已連線」，並勾「排程自動發布」。
-          </li>
-          <li>
-            {brandName} 必須勾 <strong>{page}</strong>，不要沿用其他品牌的權杖。行程表若出現 <code>Error validating access token</code>，就是後台這把粉專權杖過期或被撤銷；Threads 能發不代表 FB／IG 還能發。Explorer 裡延伸過，也一定要把新字串貼回來。
-          </li>
-        </ol>
-      )}
-
-      {open === 'threads' && (
-        <ol style={listStyle}>
-          <li>
-            一般情況請直接用上方「連線 Threads 帳號」，授權視窗會自動換長效 Token。以下步驟只在授權視窗不能用時使用。
-          </li>
-          <li>Threads 不能用上面的 Graph API 探索工具。回到 Meta App，左側「使用案例」→ 新增或打開 <strong>Threads API</strong>。</li>
-          <li>
-            基本資料裡會有 <strong>Threads 應用程式密鑰</strong>（跟 Facebook App Secret 不同）。
-            短效 token 換成 60 天長效才貼到本頁，系統之後會自動續期。
-          </li>
-          <li>
-            最快測試路徑：使用案例裡的授權／測試流程，或開{' '}
-            <a href="https://developers.facebook.com/docs/threads/get-started/" target="_blank" rel="noreferrer" style={linkStyle}>
-              Threads 開始使用
-            </a>
-            的授權視窗。發文至少勾 <code>threads_basic</code>、<code>threads_content_publish</code>；
-            自動回覆還要勾 <code>threads_keyword_search</code>、<code>threads_manage_replies</code>。
-          </li>
-          <li>
-            自動回覆搜的是「別人的」熱門公開文。Meta 規定 <code>threads_keyword_search</code> <strong>未過 App Review 前只會搜到自己的貼文</strong>，
-            系統會略過自己的文，所以「Threads 工作台」回覆區會一直是空的。送審畫面、可貼文案與錄影在{' '}
-            <Link to="/settings/meta-threads">Threads 申請手冊</Link>。
-          </li>
-          <li>
-            若行程表出現 <code>API access blocked</code>：先開{' '}
-            <a href="https://developers.facebook.com/" target="_blank" rel="noreferrer" style={linkStyle}>
-              developers.facebook.com
-            </a>
-            ，完成「開發者帳號驗證」（畫面會寫 Access to Meta for Developers has been restored）。
-            開發模式下，Washgo 的 Threads 帳號必須加進 App 的測試人員並在手機 Threads 同意邀請。
-          </li>
-          <li>
-            重新走授權視窗，權限一定要勾 <code>threads_basic</code>、<code>threads_content_publish</code>、<code>threads_keyword_search</code>、<code>threads_manage_replies</code>，換成 60 天長效 token。
-          </li>
-          <li>回到本頁 Threads 區塊的「備援：手動新增帳號」或該帳號的「設定」貼上新 token。系統會試建一篇（不發布）、偵測授權範圍，並探測關鍵字搜尋能不能看到別人的文。</li>
+          <li>按「產生存取權杖」，複製 Page Token。要長效就到存取權杖偵錯工具按「延伸存取權杖」，再複製延伸後的那一把。</li>
+          <li>回到本頁進階區，Facebook 與 Instagram 都按編輯，貼同一把，儲存後按測試連線。</li>
+          <li>Threads 請用上方「連線 Threads 帳號」，不要把粉專權杖貼進 Threads。</li>
         </ol>
       )}
     </Card>
@@ -185,14 +120,17 @@ export function SocialAccounts() {
   );
 
   useEffect(() => {
-    const result = searchParams.get('threads_oauth');
-    if (!result) return;
-    if (result === 'ok') {
+    const threads = searchParams.get('threads_oauth');
+    const meta = searchParams.get('meta_oauth');
+    if (!threads && !meta) return;
+    if (threads === 'ok') {
       const missing = searchParams.get('missing');
       setMessage(`已連線 Threads 帳號 @${searchParams.get('account') ?? ''}。${missing ? `注意:授權缺少 ${missing.split(',').join('、')},相關功能暫時不能用。` : '7 項授權都已具備。'}`);
-    } else {
+    } else if (threads) {
       setMessage(`Threads 連線失敗:${searchParams.get('message') ?? '未知錯誤'}`);
     }
+    if (meta === 'pick') setMessage('Facebook 已授權。請在下方選擇要連到這個品牌的粉專。');
+    else if (meta) setMessage(`Facebook 連線失敗:${searchParams.get('message') ?? '未知錯誤'}`);
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams]);
 
@@ -269,7 +207,7 @@ export function SocialAccounts() {
     <div>
       <PageHeader
         title={`${brand.name} 社群帳號串接`}
-        subtitle="Threads 用授權視窗一鍵連線;FB／IG 粉專權杖在 Meta 產生、在這一頁貼上。"
+        subtitle="Threads 用授權視窗連線。Facebook 與 Instagram 用同一張粉專，按一下選擇即可。"
       />
 
       <Card style={{ marginBottom: 14, borderLeft: '4px solid var(--color-primary)' }}>
@@ -302,7 +240,18 @@ export function SocialAccounts() {
       />
 
       <h3 style={{ fontSize: 15, margin: '22px 0 10px' }}>Facebook／Instagram</h3>
-      <div style={{ display: 'grid', gap: 14 }}>
+      <MetaPagesCard
+        slug={brand.slug}
+        brandName={brand.name}
+        facebook={accountByPlatform.get('facebook')}
+        instagram={accountByPlatform.get('instagram')}
+        notify={setMessage}
+        onChanged={reload}
+      />
+
+      <details style={{ marginTop: 14 }}>
+        <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--color-text-muted)' }}>進階：分開編輯 Facebook／Instagram 或手動貼權杖</summary>
+        <div style={{ display: 'grid', gap: 14, marginTop: 12 }}>
         {PLATFORMS.map((p) => {
           const acc = accountByPlatform.get(p.id);
           const status = acc?.status ?? 'disconnected';
@@ -391,9 +340,9 @@ export function SocialAccounts() {
             </Card>
           );
         })}
-      </div>
-
-      <TokenHowTo brandName={brand.name} brandSlug={brand.slug} />
+        </div>
+      <TokenHowTo />
+      </details>
 
       <Card style={{ marginTop: 16, background: 'var(--color-bg-soft)' }}>
         <strong style={{ fontSize: 13 }}>手動發布流程(Meta App 審核通過前)</strong>

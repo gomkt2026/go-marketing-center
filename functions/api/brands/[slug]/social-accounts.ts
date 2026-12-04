@@ -100,7 +100,7 @@ type ExistingRow = {
   external_id: string | null; account_name: string | null;
   auto_publish: boolean; auto_reply: boolean; reply_daily_cap: number; reply_hourly_cap: number;
   paused?: boolean; daily_action_budget?: number | null; is_primary?: boolean; connected_via?: string;
-  connected_at?: string | null;
+  connected_at?: string | null; status?: string;
 };
 
 // upsert 帳號設定。FB / IG 每品牌一個;Threads 帶 accountId 編輯指定帳號、createNew 手動新增帳號,都沒帶則編輯主帳號
@@ -172,6 +172,11 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   // 有 token 即進入手動發布模式(connected 需通過連線測試);FB/IG 貼新權杖時立刻檢查效期,擋短效 Explorer token
   let status = tokenEnc ? 'manual' : (accountName?.trim() ? 'manual' : 'disconnected');
   let connectedAt: string | null = tokenEnc ? new Date().toISOString() : null;
+  const replacingToken = !!newToken || !!body.clearToken;
+  if (!replacingToken && existing?.connected_via === 'oauth' && existing.status === 'connected') {
+    status = 'connected';
+    connectedAt = existing.connected_at ?? connectedAt;
+  }
   if (newToken && !isThreads) {
     const probe = await probeMetaPublishAccess(newToken, body.platform as 'facebook' | 'instagram', externalId);
     tokenExpiresAt = probe.expiresAt;
@@ -262,7 +267,9 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
         auto_reply = EXCLUDED.auto_reply,
         reply_daily_cap = EXCLUDED.reply_daily_cap,
         reply_hourly_cap = EXCLUDED.reply_hourly_cap,
-        connected_at = EXCLUDED.connected_at
+        connected_at = EXCLUDED.connected_at,
+        meta_page_id = CASE WHEN ${replacingToken} THEN NULL ELSE brand_social_accounts.meta_page_id END,
+        connected_via = CASE WHEN ${replacingToken} THEN 'manual' ELSE brand_social_accounts.connected_via END
       RETURNING *
     `;
     saved = rows[0] as Record<string, unknown>;
@@ -315,6 +322,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
     await sql`
       UPDATE brand_social_accounts SET
         access_token_enc = NULL, refresh_token_enc = NULL, token_expires_at = NULL,
+        meta_page_id = NULL,
         status = 'disconnected', auto_publish = false, auto_reply = false,
         granted_scopes = NULL, scopes_source = NULL, scopes_checked_at = NULL,
         notes = ${`已於 ${new Date().toISOString().slice(0, 16).replace('T', ' ')} 撤銷連線`}

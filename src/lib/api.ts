@@ -943,6 +943,44 @@ export const api = {
 
   threadsOAuthStartUrl: (slug: string) => `/api/brands/${slug}/threads-oauth/start`,
 
+  metaOAuthStartUrl: (slug: string, connectionId?: string | null) => {
+    const base = `/api/brands/${slug}/meta-oauth/start`;
+    return connectionId ? `${base}?connection=${encodeURIComponent(connectionId)}` : base;
+  },
+
+  metaPages: (slug: string, connectionId?: string | null) =>
+    request<{
+      oauthAvailable: boolean;
+      pages: import('@/types').MetaPageChoice[];
+    }>(`/api/brands/${slug}/meta-pages${connectionId ? `?connection=${encodeURIComponent(connectionId)}` : ''}`),
+
+  assignMetaPage: (slug: string, pageId: string) =>
+    request<{ ok: boolean; pageName: string | null; igUsername: string | null }>(
+      `/api/brands/${slug}/meta-pages`,
+      { method: 'POST', body: JSON.stringify({ pageId }) },
+    ),
+
+  createMetaInvite: (slug: string) =>
+    request<{ url: string; expiresAt: string }>(`/api/brands/${slug}/meta-invites`, { method: 'POST' }),
+
+  metaInviteInfo: (token: string, connectionId?: string | null) =>
+    request<{
+      brandName: string;
+      brandSlug: string;
+      expiresAt: string;
+      used: boolean;
+      expired: boolean;
+      blockReason: string | null;
+      oauthAvailable: boolean;
+      pages: import('@/types').MetaPageChoice[] | null;
+    }>(`/api/meta-connect/${encodeURIComponent(token)}/info${connectionId ? `?connection=${encodeURIComponent(connectionId)}` : ''}`),
+
+  assignMetaInvite: (token: string, pageId: string, connectionId: string) =>
+    request<{ ok: boolean; pageName: string | null; igUsername: string | null }>(
+      `/api/meta-connect/${encodeURIComponent(token)}/assign`,
+      { method: 'POST', body: JSON.stringify({ pageId, connectionId }) },
+    ),
+
   socialSafetyPolicy: () =>
     request<{ policy: import('@/types').SocialSafetyPolicy; canEdit: boolean }>('/api/settings/social-safety'),
 

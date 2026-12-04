@@ -27,9 +27,17 @@ export async function getMetaAccount(
 ): Promise<MetaAccount | null> {
   const sql = getSql(env);
   const rows = await sql`
-    SELECT id, external_id, access_token_enc, auto_publish, status
-    FROM brand_social_accounts
-    WHERE brand_id = ${brandId}::uuid AND platform = ${platform}
+    SELECT a.id, a.external_id,
+           COALESCE(p.page_token_enc, a.access_token_enc) AS access_token_enc,
+           a.auto_publish,
+           CASE
+             WHEN c.status = 'error' OR p.status = 'missing' THEN 'error'
+             ELSE a.status
+           END AS status
+    FROM brand_social_accounts a
+    LEFT JOIN meta_pages p ON p.id = a.meta_page_id
+    LEFT JOIN meta_connections c ON c.id = p.connection_id
+    WHERE a.brand_id = ${brandId}::uuid AND a.platform = ${platform}
     LIMIT 1
   `;
   if (!rows.length) return null;
@@ -74,9 +82,44 @@ export function parseMetaSessionExpiry(message: string): Date | null {
 
 export function metaTokenInvalidNote(expiredAt?: Date | null): string {
   const when = expiredAt
-    ? `資料庫這把權杖已於 ${formatTaipei(expiredAt)}（台北）到期。`
-    : '資料庫這把 Facebook／Instagram 權杖已失效。';
-  return `${when}Graph API 探索工具裡剛延伸過的是「另一把」字串，後台不會自動替換。請把延伸後的粉絲專頁存取權杖重新貼到 Facebook 與 Instagram、儲存後再測連線。Threads 權杖是另一把，不受影響。`;
+    ? `這次 Facebook 連線已於 ${formatTaipei(expiredAt)}（台北）失效。`
+    : '這次 Facebook 連線已失效。';
+  return `${when}請到社群帳號按「重新連線」，再選原本的粉專。不用回 Graph API 探索工具貼權杖。同一個人管的其他品牌會一起恢復。Threads 是另一把權杖，不受影響。`;
+}
+
+/** 190：這次登入底下的每個品牌一起標成要重新連線。還沒改成選粉專的舊權杖，只停該品牌。 */
+export async function markMetaAuthFailed(env: Env, brandId: string, note: string): Promise<void> {
+  const sql = getSql(env);
+  const links = await sql`
+    SELECT DISTINCT p.connection_id
+    FROM brand_social_accounts a
+    JOIN meta_pages p ON p.id = a.meta_page_id
+    WHERE a.brand_id = ${brandId}::uuid
+      AND a.platform IN ('facebook', 'instagram')
+      AND a.meta_page_id IS NOT NULL
+  ` as { connection_id: string }[];
+
+  if (!links.length) {
+    await sql`
+      UPDATE brand_social_accounts
+      SET status = 'error', notes = ${note}, updated_at = now()
+      WHERE brand_id = ${brandId}::uuid AND platform IN ('facebook', 'instagram')
+    `;
+    return;
+  }
+
+  const ids = links.map((row) => row.connection_id);
+  await sql`
+    UPDATE meta_connections SET status = 'error', updated_at = now()
+    WHERE id = ANY(${ids}::uuid[])
+  `;
+  await sql`
+    UPDATE brand_social_accounts
+    SET status = 'error', notes = ${note}, updated_at = now()
+    WHERE meta_page_id IN (
+      SELECT id FROM meta_pages WHERE connection_id = ANY(${ids}::uuid[])
+    )
+  `;
 }
 
 export const META_TOKEN_INVALID_NOTE = metaTokenInvalidNote(null);

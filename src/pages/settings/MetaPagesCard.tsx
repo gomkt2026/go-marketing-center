@@ -11,39 +11,61 @@ interface Props {
   brandName: string;
   facebook?: SocialAccount;
   instagram?: SocialAccount;
+  askToChoose?: boolean;
   onChanged: () => void;
   notify: (message: string) => void;
 }
 
-function channelStatus(facebook?: SocialAccount, instagram?: SocialAccount): { label: string; tone: 'primary' | 'danger' | 'default' | 'accent' } {
-  const accounts = [facebook, instagram].filter(Boolean) as SocialAccount[];
-  if (accounts.some((a) => a.status === 'error')) return { label: '需要重新連線', tone: 'danger' };
-  if (facebook?.status === 'connected' || instagram?.status === 'connected') return { label: '已連線', tone: 'primary' };
-  if (accounts.some((a) => a.hasToken)) return { label: '手動權杖', tone: 'accent' };
-  return { label: '未連線', tone: 'default' };
+function plainError(raw: string): string {
+  if (/META_APP|THREADS_APP|token|Token|權杖|Graph|OAuth/i.test(raw)) {
+    return '這次沒有連上。請再按一次；若還是不行，請聯絡負責系統的人。';
+  }
+  return raw;
 }
 
-export function MetaPagesCard({ slug, brandName, facebook, instagram, onChanged, notify }: Props) {
+function pageTitle(page: MetaPageChoice): string {
+  return page.pageName || '未命名粉專';
+}
+
+export function MetaPagesCard({ slug, brandName, facebook, instagram, askToChoose, onChanged, notify }: Props) {
   const [busy, setBusy] = useState(false);
+  const [showChoices, setShowChoices] = useState(false);
   const [invite, setInvite] = useState<{ url: string; expiresAt: string } | null>(null);
+  const [copied, setCopied] = useState(false);
   const { data, error, reload } = useAsyncData(() => api.metaPages(slug), [slug]);
 
-  const status = channelStatus(facebook, instagram);
-  const reconnectId = data?.pages.find((page) => page.connectionStatus === 'error')?.connectionId
-    ?? (facebook?.status === 'error' || instagram?.status === 'error'
-      ? data?.pages.find((page) => page.assignedBrandSlug === slug)?.connectionId
-      : null);
+  const broken = facebook?.status === 'error' || instagram?.status === 'error';
+  const connected = !broken && [facebook, instagram].some((account) => account?.hasToken && account.status !== 'disconnected');
+  const igLive = !!instagram?.hasToken && instagram.status !== 'error' && instagram.status !== 'disconnected';
+  const igName = igLive
+    ? (instagram?.accountName ? `@${instagram.accountName.replace(/^@/, '')}` : '已一併接上')
+    : null;
+  const reconnectId = data?.pages.find((page) => page.assignedBrandSlug === slug && page.connectionStatus === 'error')?.connectionId
+    ?? data?.pages.find((page) => page.connectionStatus === 'error')?.connectionId
+    ?? null;
+  const pages = data?.pages ?? [];
+  const mine = pages.filter((page) => page.assignedBrandSlug === slug);
+  const choices = pages.filter((page) => page.assignedBrandSlug !== slug && page.connectionStatus === 'connected' && page.pageStatus === 'connected' && !page.assignedBrandSlug);
+  const taken = pages.filter((page) => page.assignedBrandSlug && page.assignedBrandSlug !== slug);
+  const choosing = askToChoose || showChoices || (!connected && choices.length > 0);
+  const autoOn = !!(facebook?.autoPublish || instagram?.autoPublish);
+  const locked = data?.oauthAvailable === false;
+
+  function login(connectionId?: string | null) {
+    window.location.href = api.metaOAuthStartUrl(slug, connectionId);
+  }
 
   async function assign(page: MetaPageChoice) {
     setBusy(true);
     try {
       const saved = await api.assignMetaPage(slug, page.id);
-      const ig = saved.igUsername ? `，Instagram @${saved.igUsername}` : '。這張粉專沒有綁定 Instagram';
-      notify(`已連到${saved.pageName ? `「${saved.pageName}」` : '粉專'}${ig}`);
+      const ig = saved.igUsername ? `，IG 也一起接上了（@${saved.igUsername}）` : '。這個粉專沒有 IG，IG 不會自動發';
+      notify(`已改用「${saved.pageName || pageTitle(page)}」發文${ig}`);
+      setShowChoices(false);
       onChanged();
       reload();
     } catch (e) {
-      notify(e instanceof Error ? e.message : '指派失敗');
+      notify(plainError(e instanceof Error ? e.message : '沒有選成功，請再試一次'));
     } finally {
       setBusy(false);
     }
@@ -52,15 +74,14 @@ export function MetaPagesCard({ slug, brandName, facebook, instagram, onChanged,
   async function toggleAutoPublish(next: boolean) {
     setBusy(true);
     try {
-      const targets = [facebook, instagram].filter((acc) => acc?.hasToken && acc.platform);
-      for (const acc of targets) {
-        if (!acc) continue;
+      for (const acc of [facebook, instagram]) {
+        if (!acc?.hasToken) continue;
         await api.saveSocialAccount(slug, { platform: acc.platform, autoPublish: next });
       }
-      notify(next ? '已開啟排程自動發布' : '已關閉排程自動發布');
+      notify(next ? '到了排程時間會直接發出' : '已改成先不要自動發出');
       onChanged();
     } catch (e) {
-      notify(e instanceof Error ? e.message : '儲存失敗');
+      notify(plainError(e instanceof Error ? e.message : '沒有儲存成功'));
     } finally {
       setBusy(false);
     }
@@ -71,110 +92,140 @@ export function MetaPagesCard({ slug, brandName, facebook, instagram, onChanged,
     try {
       const created = await api.createMetaInvite(slug);
       setInvite(created);
-      await navigator.clipboard.writeText(created.url).catch(() => undefined);
-      notify('已產生 24 小時客戶連結，並複製到剪貼簿');
+      const ok = await navigator.clipboard.writeText(created.url).then(() => true).catch(() => false);
+      setCopied(ok);
+      notify(ok ? '連結已複製，傳給客戶即可' : '連結已產生，請按「複製連結」');
     } catch (e) {
-      notify(e instanceof Error ? e.message : '無法產生連結');
+      notify(plainError(e instanceof Error ? e.message : '連結沒有產生，請再試一次'));
     } finally {
       setBusy(false);
     }
   }
 
-  const pages = data?.pages ?? [];
-  const autoOn = !!(facebook?.autoPublish || instagram?.autoPublish);
+  async function copyInvite() {
+    if (!invite) return;
+    await navigator.clipboard.writeText(invite.url).then(() => setCopied(true)).catch(() => notify('複製失敗，請自己選取連結'));
+  }
+
+  const statusLabel = broken ? '需要再登入' : connected ? '已接上' : '還沒接上';
+  const statusTone = broken ? 'danger' : connected ? 'primary' : 'default';
+  const until = invite
+    ? new Date(invite.expiresAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: 'numeric', minute: '2-digit', hour12: false })
+    : '';
 
   return (
     <Card>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 6 }}>
-            <strong style={{ fontSize: 15 }}>Facebook／Instagram</strong>
-            <Badge tone={status.tone}>{status.label}</Badge>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 8 }}>
+            <strong style={{ fontSize: 16 }}>臉書與 IG</strong>
+            <Badge tone={statusTone}>{statusLabel}</Badge>
           </div>
-          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', lineHeight: 1.7 }}>
-            用 Facebook 登入一次，勾選粉專。Instagram 商業帳號會跟著這張粉專一起連上，不用各貼一串權杖。
-          </p>
-          <div style={{ fontSize: 13, marginTop: 10, display: 'grid', gap: 4 }}>
-            <div>粉專：{facebook?.accountName || facebook?.externalId || '尚未選擇'}</div>
-            <div>Instagram：{instagram?.status === 'connected' ? (instagram.accountName ? `@${instagram.accountName}` : instagram.externalId) : '尚未綁定'}</div>
-            {(facebook?.notes || instagram?.notes) && (
-              <div style={{ color: status.tone === 'danger' ? 'var(--color-danger, #b42318)' : 'var(--color-text-muted)', fontSize: 12 }}>
-                {facebook?.notes || instagram?.notes}
-              </div>
-            )}
-          </div>
-        </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          {status.tone === 'danger' ? (
-            <Button
-              variant="primary"
-              disabled={busy || data?.oauthAvailable === false}
-              onClick={() => { window.location.href = api.metaOAuthStartUrl(slug, reconnectId); }}
-            >
-              重新連線
-            </Button>
-          ) : (
-            <Button variant="primary" disabled={busy || data?.oauthAvailable === false} onClick={() => { window.location.href = api.metaOAuthStartUrl(slug); }}>
-              用 Facebook 連線
-            </Button>
+          {connected && (
+            <div style={{ fontSize: 14, lineHeight: 1.7 }}>
+              <div>臉書粉專：{facebook?.accountName || '已接上'}</div>
+              <div>IG：{igName || '這個粉專沒有 IG'}</div>
+            </div>
           )}
-          <Button variant="secondary" disabled={busy} onClick={() => void createInvite()}>請客戶連線</Button>
+          {!connected && !broken && (
+            <p style={{ fontSize: 14, lineHeight: 1.7, margin: 0 }}>
+              登入臉書後，選這個品牌要發文的粉專。有綁 IG 的話會一起接上。
+            </p>
+          )}
+          {broken && (
+            <p style={{ fontSize: 14, lineHeight: 1.7, margin: 0, color: 'var(--color-danger, #b42318)' }}>
+              登入過期了，發文已先停下來。請再登入一次，原本的粉專會恢復。
+            </p>
+          )}
         </div>
+        {!locked && !choosing && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {broken ? (
+              <Button variant="primary" disabled={busy} onClick={() => login(reconnectId)}>再登入一次</Button>
+            ) : connected ? (
+              <Button variant="secondary" disabled={busy} onClick={() => setShowChoices(true)}>換成別的粉專</Button>
+            ) : (
+              <Button variant="primary" disabled={busy} onClick={() => login()}>登入臉書</Button>
+            )}
+            <Button variant="ghost" disabled={busy} onClick={() => void createInvite()}>請客戶自己登入</Button>
+          </div>
+        )}
       </div>
 
-      {error && (
-        <p style={{ fontSize: 12.5, color: 'var(--color-danger, #b42318)', marginTop: 10 }}>{error}</p>
-      )}
-      {data?.oauthAvailable === false && (
-        <p style={{ fontSize: 12.5, color: 'var(--color-danger, #b42318)', marginTop: 10 }}>
-          尚未設定 META_APP_ID / META_APP_SECRET，授權視窗暫時不能用。
+      {locked && (
+        <p style={{ fontSize: 13, color: 'var(--color-danger, #b42318)', marginTop: 12 }}>
+          連線功能還沒開通，請聯絡負責系統的人。
         </p>
       )}
+      {error && <p style={{ fontSize: 13, color: 'var(--color-danger, #b42318)', marginTop: 12 }}>{plainError(error)}</p>}
 
-      {(facebook?.hasToken || instagram?.hasToken) && (
-        <label style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 8, marginTop: 12, cursor: 'pointer' }}>
+      {connected && (facebook?.hasToken || instagram?.hasToken) && !broken && (
+        <label style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 8, marginTop: 14, cursor: 'pointer' }}>
           <input type="checkbox" checked={autoOn} disabled={busy} onChange={(e) => void toggleAutoPublish(e.target.checked)} />
-          排程自動發布（Facebook 與 Instagram 一起套用）
+          到了排程時間就直接發出
         </label>
       )}
 
-      {pages.length > 0 && (
-        <div style={{ marginTop: 14, display: 'grid', gap: 8 }}>
-          <div style={{ fontSize: 12.5, color: 'var(--color-text-muted)' }}>
-            已授權的粉專，選一張連到{brandName}
-          </div>
-          {pages.map((page) => {
-            const mine = page.assignedBrandSlug === slug;
-            const taken = !!page.assignedBrandSlug && !mine;
-            const broken = page.connectionStatus === 'error' || page.pageStatus === 'missing';
-            return (
-              <div key={page.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center', padding: '8px 0', borderTop: '1px solid var(--color-border)' }}>
-                <div style={{ fontSize: 13 }}>
-                  <div>{page.pageName || page.pageId}{page.facebookUserName ? ` · ${page.facebookUserName}` : ''}</div>
-                  <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-                    {page.igUsername ? `Instagram @${page.igUsername}` : '沒有綁定 Instagram'}
-                    {mine ? ' · 已連到這個品牌' : ''}
-                    {taken ? ` · 已連到${page.assignedBrandName}` : ''}
-                    {broken ? ' · 需要重新連線' : ''}
-                  </div>
+      {choosing && (
+        <div style={{ marginTop: 16, display: 'grid', gap: 8 }}>
+          <div style={{ fontSize: 14 }}>選一個粉專給{brandName}</div>
+          {choices.length === 0 && mine.length === 0 && (
+            <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>
+              還沒有可以選的粉專。請先登入臉書，在跳出的視窗勾選粉專。
+            </p>
+          )}
+          {choices.map((page) => (
+            <div key={page.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', padding: '10px 0', borderTop: '1px solid var(--color-border)' }}>
+              <div>
+                <div style={{ fontSize: 15, fontWeight: 650 }}>{pageTitle(page)}</div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
+                  {page.igUsername ? `含 IG @${page.igUsername}` : '沒有 IG，只發臉書'}
                 </div>
-                {mine ? (
-                  <Badge tone="primary">使用中</Badge>
-                ) : (
-                  <Button variant="secondary" disabled={busy || taken || broken} onClick={() => void assign(page)}>
-                    {taken ? '已被使用' : '連到這個品牌'}
-                  </Button>
-                )}
               </div>
-            );
-          })}
+              <Button variant="primary" disabled={busy} onClick={() => void assign(page)}>
+                {choices.length === 1 ? '就用這個' : '用這個'}
+              </Button>
+            </div>
+          ))}
+          {mine.map((page) => (
+            <div key={page.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, alignItems: 'center', padding: '10px 0', borderTop: '1px solid var(--color-border)' }}>
+              <div>
+                <div style={{ fontSize: 15 }}>{pageTitle(page)}</div>
+                <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>現在就是用這個</div>
+              </div>
+              <Badge tone="primary">使用中</Badge>
+            </div>
+          ))}
+          {!locked && (
+            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+              <Button variant="secondary" disabled={busy} onClick={() => login(broken ? reconnectId : null)}>
+                {pages.length ? '登入另一個臉書帳號' : '登入臉書'}
+              </Button>
+              {connected && <Button variant="ghost" disabled={busy} onClick={() => setShowChoices(false)}>先不用換</Button>}
+            </div>
+          )}
+          {taken.length > 0 && (
+            <details>
+              <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--color-text-muted)' }}>其他品牌已經在用的粉專</summary>
+              <div style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 6, display: 'grid', gap: 4 }}>
+                {taken.map((page) => (
+                  <div key={page.id}>{pageTitle(page)} · {page.assignedBrandName}</div>
+                ))}
+              </div>
+            </details>
+          )}
         </div>
       )}
 
       {invite && (
-        <div style={{ marginTop: 12, fontSize: 12.5, lineHeight: 1.7 }}>
-          <div>客戶連結（{new Date(invite.expiresAt).toLocaleString('zh-TW', { hour12: false })} 前有效，用過即失效）</div>
-          <div style={{ wordBreak: 'break-all' }}>{invite.url}</div>
+        <div style={{ marginTop: 14, padding: 12, borderRadius: 10, background: 'var(--color-bg-soft)' }}>
+          <div style={{ fontSize: 14, lineHeight: 1.7 }}>
+            把連結傳給客戶。他登入自己的臉書、勾選粉專就好。{until} 前有效，用過就失效。
+          </div>
+          <div style={{ display: 'flex', gap: 8, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <Button variant="secondary" onClick={() => void copyInvite()}>{copied ? '已複製' : '複製連結'}</Button>
+            <span style={{ fontSize: 12, color: 'var(--color-text-muted)', wordBreak: 'break-all' }}>{invite.url}</span>
+          </div>
         </div>
       )}
     </Card>

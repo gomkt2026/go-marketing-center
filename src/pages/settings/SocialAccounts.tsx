@@ -60,6 +60,50 @@ interface FormState {
   replyHourlyCap: number;
 }
 
+function ThreadsSimpleCard({ slug, accounts, oauthAvailable }: {
+  slug: string;
+  accounts: SocialAccount[];
+  oauthAvailable?: boolean;
+}) {
+  const usable = accounts.filter((account) => account.hasToken);
+  const primary = usable.find((account) => account.isPrimary) ?? usable[0];
+  const broken = primary?.status === 'error';
+  const name = primary?.accountName?.replace(/^@/, '');
+  const locked = oauthAvailable === false;
+  const label = broken ? '需要再登入' : name ? '已接上' : '還沒接上';
+  const tone: BadgeTone = broken ? 'danger' : name ? 'primary' : 'default';
+
+  return (
+    <Card style={{ marginBottom: 14 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
+        <div>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center', marginBottom: 8 }}>
+            <strong style={{ fontSize: 16 }}>Threads</strong>
+            <Badge tone={tone}>{label}</Badge>
+          </div>
+          {name && !broken && <p style={{ fontSize: 14, margin: 0 }}>目前用 @{name} 發文。</p>}
+          {!name && !broken && <p style={{ fontSize: 14, margin: 0 }}>用這個品牌的 Threads 帳號登入一次即可。</p>}
+          {broken && (
+            <p style={{ fontSize: 14, margin: 0, color: 'var(--color-danger, #b42318)' }}>
+              登入過期了，發文已先停下來。請再登入一次。
+            </p>
+          )}
+          {locked && (
+            <p style={{ fontSize: 13, color: 'var(--color-danger, #b42318)', marginTop: 8 }}>
+              連線功能還沒開通，請聯絡負責系統的人。
+            </p>
+          )}
+        </div>
+        {!locked && (
+          <Button variant={broken || !name ? 'primary' : 'secondary'} onClick={() => { window.location.href = api.threadsOAuthStartUrl(slug); }}>
+            {broken ? '再登入一次' : name ? '換成別的帳號' : '用 Threads 登入'}
+          </Button>
+        )}
+      </div>
+    </Card>
+  );
+}
+
 function TokenHowTo() {
   const [open, setOpen] = useState(false);
   const linkStyle: CSSProperties = { color: 'var(--color-primary)', wordBreak: 'break-all' };
@@ -111,6 +155,7 @@ export function SocialAccounts() {
   const [form, setForm] = useState<FormState>({ accountName: '', externalId: '', accessToken: '', autoPublish: false, autoReply: false, replyDailyCap: 12, replyHourlyCap: 5 });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  const [askToChoose, setAskToChoose] = useState(false);
 
   const [searchParams, setSearchParams] = useSearchParams();
 
@@ -124,13 +169,17 @@ export function SocialAccounts() {
     const meta = searchParams.get('meta_oauth');
     if (!threads && !meta) return;
     if (threads === 'ok') {
-      const missing = searchParams.get('missing');
-      setMessage(`已連線 Threads 帳號 @${searchParams.get('account') ?? ''}。${missing ? `注意:授權缺少 ${missing.split(',').join('、')},相關功能暫時不能用。` : '7 項授權都已具備。'}`);
+      const account = searchParams.get('account');
+      setMessage(account ? `已接上 Threads（@${account}）。` : '已接上 Threads。');
     } else if (threads) {
-      setMessage(`Threads 連線失敗:${searchParams.get('message') ?? '未知錯誤'}`);
+      setMessage('這次沒有接上 Threads，請再登入一次。');
     }
-    if (meta === 'pick') setMessage('Facebook 已授權。請在下方選擇要連到這個品牌的粉專。');
-    else if (meta) setMessage(`Facebook 連線失敗:${searchParams.get('message') ?? '未知錯誤'}`);
+    if (meta === 'pick') {
+      setAskToChoose(true);
+      setMessage('臉書已登入。請在下面選一個粉專。');
+    } else if (meta) {
+      setMessage('這次沒有連上臉書，請再登入一次。');
+    }
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams]);
 
@@ -206,51 +255,53 @@ export function SocialAccounts() {
   return (
     <div>
       <PageHeader
-        title={`${brand.name} 社群帳號串接`}
-        subtitle="Threads 用授權視窗連線。Facebook 與 Instagram 用同一張粉專，按一下選擇即可。"
+        title={`${brand.name} 的發文帳號`}
+        subtitle="接上之後，排程到了時間就會發出去。每張卡只做一件事。"
       />
-
-      <Card style={{ marginBottom: 14, borderLeft: '4px solid var(--color-primary)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div>
-            <strong style={{ fontSize: 14 }}>接 Threads 之前先看申請手冊</strong>
-            <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 6, lineHeight: 1.7 }}>
-              三品牌共用 WashgoMarketing（App ID <code>1050575724086471</code>）。
-              keyword search／manage replies 的送審畫面、可貼文案、資料處理與錄影都記在手冊裡，不要另開一支 App。
-            </p>
-          </div>
-          <Link to="/settings/meta-threads">
-            <Button variant="secondary">打開 Threads 申請手冊</Button>
-          </Link>
-        </div>
-      </Card>
 
       {message && (
         <Card style={{ marginBottom: 12, borderLeft: '4px solid var(--color-primary)' }}>
-          <p style={{ fontSize: 13 }}>{message}</p>
+          <p style={{ fontSize: 14 }}>{message}</p>
         </Card>
       )}
 
-      <ThreadsAccountsPanel
+      <ThreadsSimpleCard
         slug={brand.slug}
         accounts={threadsAccounts}
-        meta={data.threads}
-        notify={setMessage}
-        reload={reload}
+        oauthAvailable={data.threads?.oauthAvailable}
       />
 
-      <h3 style={{ fontSize: 15, margin: '22px 0 10px' }}>Facebook／Instagram</h3>
       <MetaPagesCard
         slug={brand.slug}
         brandName={brand.name}
         facebook={accountByPlatform.get('facebook')}
         instagram={accountByPlatform.get('instagram')}
+        askToChoose={askToChoose}
         notify={setMessage}
         onChanged={reload}
       />
 
-      <details style={{ marginTop: 14 }}>
-        <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--color-text-muted)' }}>進階：分開編輯 Facebook／Instagram 或手動貼權杖</summary>
+      <details style={{ marginTop: 18 }}>
+        <summary style={{ cursor: 'pointer', fontSize: 13, color: 'var(--color-text-muted)' }}>進階設定（一般不用開）</summary>
+        <Card style={{ marginTop: 12 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'center' }}>
+            <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>
+              這裡是給負責系統的人看的：帳號細節、權限與手動貼上。
+            </p>
+            <Link to="/settings/meta-threads">
+              <Button variant="ghost">Threads 申請手冊</Button>
+            </Link>
+          </div>
+        </Card>
+        <div style={{ marginTop: 12 }}>
+          <ThreadsAccountsPanel
+            slug={brand.slug}
+            accounts={threadsAccounts}
+            meta={data.threads}
+            notify={setMessage}
+            reload={reload}
+          />
+        </div>
         <div style={{ display: 'grid', gap: 14, marginTop: 12 }}>
         {PLATFORMS.map((p) => {
           const acc = accountByPlatform.get(p.id);
@@ -345,11 +396,11 @@ export function SocialAccounts() {
       </details>
 
       <Card style={{ marginTop: 16, background: 'var(--color-bg-soft)' }}>
-        <strong style={{ fontSize: 13 }}>手動發布流程(Meta App 審核通過前)</strong>
-        <ol style={{ fontSize: 12.5, color: 'var(--color-text-muted)', lineHeight: 1.9, paddingLeft: 18, marginTop: 6 }}>
-          <li>在「內容中心」批准 AI 生成的貼文</li>
-          <li>點「複製文案」並下載配圖,貼到 FB / IG / Threads 發布</li>
-          <li>回到內容中心點「標記已發布」,系統會記錄發布時間與發布人</li>
+        <strong style={{ fontSize: 14 }}>還沒接上時，可以先自己貼</strong>
+        <ol style={{ fontSize: 13, color: 'var(--color-text-muted)', lineHeight: 1.9, paddingLeft: 18, marginTop: 6 }}>
+          <li>在「內容中心」把貼文標成可以發</li>
+          <li>複製文案、下載圖片，貼到臉書、IG 或 Threads</li>
+          <li>回到內容中心按「標記已發布」</li>
         </ol>
       </Card>
     </div>

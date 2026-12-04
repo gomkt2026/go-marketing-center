@@ -40,14 +40,19 @@ export function MetaConnect() {
     <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24, background: 'var(--color-bg-soft, #f6f7f4)' }}>
       <Card style={{ width: 'min(560px, 100%)' }}>
         <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>GO 行銷中心</div>
-        <h1 style={{ fontSize: 22, margin: '6px 0 8px' }}>連接 Facebook 粉專</h1>
+        <h1 style={{ fontSize: 22, margin: '6px 0 8px' }}>把粉專交給我們發文</h1>
         {loading && <LoadingState />}
         {!loading && error && <ErrorState message={error} onRetry={reload} />}
         {data && (
           <>
             <p style={{ fontSize: 14, lineHeight: 1.7 }}>
-              把粉專交給 <strong>{data.brandName}</strong> 發文。你會在 Facebook 勾選要交出的粉專，這裡看不到權杖。
+              請用你的臉書登入，勾選要交給 <strong>{data.brandName}</strong> 的粉專。登入後只要再按一次確認。
             </p>
+            {!data.oauthAvailable && !data.blockReason && (
+              <p style={{ fontSize: 13, color: 'var(--color-danger, #b42318)' }}>
+                目前還沒開放，請把這個畫面轉給邀請你的人。
+              </p>
+            )}
             {data.blockReason && !done && (
               <p style={{ fontSize: 13, color: 'var(--color-danger, #b42318)' }}>{data.blockReason}</p>
             )}
@@ -59,27 +64,31 @@ export function MetaConnect() {
                   disabled={!data.oauthAvailable}
                   onClick={() => { window.location.href = `/api/meta-connect/${encodeURIComponent(token)}/start`; }}
                 >
-                  用 Facebook 連線
+                  用臉書登入
                 </Button>
               </div>
             )}
             {!data.blockReason && !done && data.pages && (
               <div style={{ marginTop: 16, display: 'grid', gap: 8 }}>
-                {data.pages.length === 0 && <p style={{ fontSize: 13 }}>這次授權沒有看到粉專。請回到 Facebook 重新勾選。</p>}
+                {data.pages.length === 0 && <p style={{ fontSize: 13 }}>沒有看到粉專。請再登入一次，並在臉書視窗勾選粉專。</p>}
                 {data.pages.map((page) => {
                   const taken = !!page.assignedBrandSlug && page.assignedBrandSlug !== data.brandSlug;
                   return (
                     <div key={page.id} style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'center' }}>
                       <div style={{ fontSize: 14 }}>
-                        <div>{page.pageName || page.pageId}</div>
+                        <div>{page.pageName || '未命名粉專'}</div>
                         <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-                          {page.igUsername ? `Instagram @${page.igUsername}` : '沒有綁定 Instagram'}
-                          {taken ? ` · 已連到${page.assignedBrandName}` : ''}
+                          {page.igUsername ? `含 IG @${page.igUsername}` : '沒有 IG，只發臉書'}
+                          {taken ? ` · ${page.assignedBrandName} 已經在用` : ''}
                         </div>
                       </div>
-                      <Button variant="secondary" disabled={busy || taken || page.pageStatus !== 'connected'} onClick={() => void assign(page.id)}>
-                        交給{data.brandName}
-                      </Button>
+                      {!taken && page.pageStatus === 'connected' ? (
+                        <Button variant="primary" disabled={busy} onClick={() => void assign(page.id)}>
+                          {(data.pages?.length ?? 0) === 1 ? '就用這個' : '用這個'}
+                        </Button>
+                      ) : (
+                        <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>{taken ? '已經在用' : '請再登入一次'}</span>
+                      )}
                     </div>
                   );
                 })}

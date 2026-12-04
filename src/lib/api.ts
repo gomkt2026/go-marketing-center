@@ -941,7 +941,8 @@ export const api = {
       `/api/brands/${slug}/social-accounts/requests?accountId=${encodeURIComponent(accountId)}`,
     ),
 
-  threadsOAuthStartUrl: (slug: string) => `/api/brands/${slug}/threads-oauth/start`,
+  threadsOAuthStartUrl: (slug: string, reauth = false) =>
+    `/api/brands/${slug}/threads-oauth/start${reauth ? '?reauth=1' : ''}`,
 
   metaOAuthStartUrl: (slug: string, connectionId?: string | null) => {
     const base = `/api/brands/${slug}/meta-oauth/start`;

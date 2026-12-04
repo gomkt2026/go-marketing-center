@@ -95,7 +95,7 @@ function ThreadsSimpleCard({ slug, accounts, oauthAvailable }: {
           )}
         </div>
         {!locked && (
-          <Button variant={broken || !name ? 'primary' : 'secondary'} onClick={() => { window.location.href = api.threadsOAuthStartUrl(slug); }}>
+          <Button variant={broken || !name ? 'primary' : 'secondary'} onClick={() => { window.location.href = api.threadsOAuthStartUrl(slug, broken); }}>
             {broken ? '再登入一次' : name ? '換成別的帳號' : '用 Threads 登入'}
           </Button>
         )}
@@ -168,17 +168,19 @@ export function SocialAccounts() {
     const threads = searchParams.get('threads_oauth');
     const meta = searchParams.get('meta_oauth');
     if (!threads && !meta) return;
+    const detail = searchParams.get('message');
     if (threads === 'ok') {
       const account = searchParams.get('account');
-      setMessage(account ? `已接上 Threads（@${account}）。` : '已接上 Threads。');
+      const missing = searchParams.get('missing');
+      const connected = account ? `已接上 Threads（@${account}）。` : '已接上 Threads。';
+      setMessage(missing ? `${connected}還缺這些權限：${missing}` : connected);
     } else if (threads) {
-      setMessage('這次沒有接上 Threads，請再登入一次。');
-    }
-    if (meta === 'pick') {
+      setMessage(detail ? `這次沒有接上 Threads：${detail}` : '這次沒有接上 Threads，請再登入一次。');
+    } else if (meta === 'pick') {
       setAskToChoose(true);
       setMessage('臉書已登入。請在下面選一個粉專。');
     } else if (meta) {
-      setMessage('這次沒有連上臉書，請再登入一次。');
+      setMessage(detail ? `這次沒有連上臉書：${detail}` : '這次沒有連上臉書，請再登入一次。');
     }
     setSearchParams({}, { replace: true });
   }, [searchParams, setSearchParams]);

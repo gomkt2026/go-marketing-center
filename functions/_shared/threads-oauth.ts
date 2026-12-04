@@ -80,7 +80,7 @@ export async function verifyOAuthState(env: Env, raw: string): Promise<ThreadsOA
   }
 }
 
-export function buildAuthorizeUrl(env: Env, redirectUri: string, state: string): string {
+export function buildAuthorizeUrl(env: Env, redirectUri: string, state: string, reauth = false): string {
   const params = new URLSearchParams({
     client_id: env.THREADS_APP_ID ?? '',
     redirect_uri: redirectUri,
@@ -88,6 +88,8 @@ export function buildAuthorizeUrl(env: Env, redirectUri: string, state: string):
     response_type: 'code',
     state,
   });
+  // 重新連線時不要沿用「以某某身份繼續」。那一頁會重發已經失效的登入階段。
+  if (reauth) params.set('auth_type', 'reauthenticate');
   return `${AUTHORIZE_URL}?${params.toString()}`;
 }
 
@@ -116,8 +118,12 @@ export async function exchangeThreadsCode(env: Env, code: string, redirectUri: s
       code,
     }).toString(),
   });
-  if (!shortRes.ok) throw new Error(`授權碼換 token 失敗:${await readError(shortRes)}`);
-  const short = await shortRes.json() as { access_token: string; user_id?: string | number };
+  const shortText = await shortRes.text();
+  if (!shortRes.ok) throw new Error(`授權碼換 token 失敗:${shortText.slice(0, 200)}`);
+  const tokenMatch = shortText.match(/"access_token"\s*:\s*"([^"]+)"/);
+  const userIdMatch = shortText.match(/"user_id"\s*:\s*"?(\d+)"?/);
+  if (!tokenMatch) throw new Error('授權碼換 token 失敗:回應沒有 access_token');
+  const short = { access_token: tokenMatch[1], user_id: userIdMatch?.[1] };
 
   const longParams = new URLSearchParams({
     grant_type: 'th_exchange_token',

@@ -34,8 +34,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (denied) return back(context.request.url, dest, { meta_oauth: 'error', message: `授權被取消:${denied}` });
 
   if (state.kind === 'admin') {
+    // state 已簽名。從臉書跳回來時瀏覽器不一定會帶 SameSite=Lax 的登入 cookie，不能因此判定失敗。
     const user = await getAuthUser(context.request, context.env);
-    if (!user || user.id !== state.userId) {
+    if (user && user.id !== state.userId) {
       return back(context.request.url, dest, { meta_oauth: 'error', message: '登入身分與發起授權的人不同，請重新登入後再連線' });
     }
   } else {

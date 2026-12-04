@@ -121,20 +121,19 @@ const onRequest: PagesFunction<Env> = async (context) => {
         )
       LIMIT 1
     ` as { brand_name: string }[];
+    const primary = await sql`
+      SELECT account_name FROM brand_social_accounts
+      WHERE brand_id = ${state.brandId}::uuid AND platform = 'threads' AND is_primary
+        AND account_name IS NOT NULL
+      LIMIT 1
+    ` as { account_name: string }[];
+    const expected = primary[0]?.account_name?.replace(/^@/, '') ?? '';
     if (taken.length) {
-      throw new Error(`這次登入的是 @${username ?? threadsUserId}，它已經是${taken[0].brand_name}的發文帳號。請在 Threads 登出，改登這個品牌自己的帳號再試一次。`);
+      const wanted = expected ? `這個品牌要接的是 @${expected}。` : '';
+      throw new Error(`這次登入的是 @${username ?? threadsUserId}，它已經是${taken[0].brand_name}的發文帳號。${wanted}請先登出 Threads，改登 @${expected || '這個品牌的帳號'} 再試一次。`);
     }
-    if (state.reauth) {
-      const primary = await sql`
-        SELECT account_name FROM brand_social_accounts
-        WHERE brand_id = ${state.brandId}::uuid AND platform = 'threads' AND is_primary
-          AND account_name IS NOT NULL
-        LIMIT 1
-      ` as { account_name: string }[];
-      const expected = primary[0]?.account_name?.replace(/^@/, '') ?? '';
-      if (expected && username && expected.toLowerCase() !== username.toLowerCase()) {
-        throw new Error(`這次登入的是 @${username}，這個品牌要接的是 @${expected}。請在 Threads 登出後改登 @${expected} 再試一次。`);
-      }
+    if (state.reauth && expected && username && expected.toLowerCase() !== username.toLowerCase()) {
+      throw new Error(`這次登入的是 @${username}，這個品牌要接的是 @${expected}。請先登出 Threads，改登 @${expected} 再試一次。`);
     }
     const enc = await encryptToken(context.env, token.accessToken);
     const existing = await sql`

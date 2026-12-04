@@ -104,17 +104,19 @@ export async function verifyMetaOAuthState(env: Env, raw: string): Promise<MetaO
   }
 }
 
-export function buildMetaAuthorizeUrl(env: Env, redirectUri: string, state: string, rerequest = false): string {
+// Pages 部署不會把 wrangler.toml 的 [vars] 寫進正式環境。沒帶 config_id 時，
+// 商家專用 Facebook 登入會顯示「正在更新這個應用程式的其他細節」。
+const FALLBACK_LOGIN_CONFIG_ID = '1520427513482474';
+
+export function buildMetaAuthorizeUrl(env: Env, redirectUri: string, state: string, _rerequest = false): string {
   const params = new URLSearchParams({
     client_id: env.META_APP_ID ?? '',
     redirect_uri: redirectUri,
     response_type: 'code',
+    override_default_response_type: 'true',
     state,
   });
-  const configId = env.META_LOGIN_CONFIG_ID?.trim();
-  if (configId) params.set('config_id', configId);
-  else params.set('scope', META_OAUTH_SCOPES.join(','));
-  if (rerequest) params.set('auth_type', 'rerequest');
+  params.set('config_id', env.META_LOGIN_CONFIG_ID?.trim() || FALLBACK_LOGIN_CONFIG_ID);
   return `${AUTHORIZE_URL}?${params.toString()}`;
 }
 

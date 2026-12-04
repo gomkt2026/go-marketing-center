@@ -159,6 +159,11 @@ export function SocialAccounts() {
 
   const [searchParams, setSearchParams] = useSearchParams();
 
+  useEffect(() => {
+    setMessage(null);
+    setAskToChoose(false);
+  }, [slug]);
+
   const { data, loading, error, reload } = useAsyncData(
     () => slug ? api.socialAccounts(slug) : Promise.reject(new Error('no slug')),
     [slug],

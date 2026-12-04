@@ -106,6 +106,36 @@ const onRequest: PagesFunction<Env> = async (context) => {
     if (!threadsUserId) throw new Error('換到 token 但讀不到 Threads 帳號資料');
 
     const sql = getSql(context.env);
+    const taken = await sql`
+      SELECT b.name AS brand_name
+      FROM brand_social_accounts a
+      JOIN brands b ON b.id = a.brand_id
+      WHERE a.platform = 'threads'
+        AND a.brand_id <> ${state.brandId}::uuid
+        AND (
+          a.external_id = ${threadsUserId}
+          OR (
+            ${username}::text IS NOT NULL
+            AND lower(regexp_replace(coalesce(a.account_name, ''), '^@', '')) = lower(${username})
+          )
+        )
+      LIMIT 1
+    ` as { brand_name: string }[];
+    if (taken.length) {
+      throw new Error(`這次登入的是 @${username ?? threadsUserId}，它已經是${taken[0].brand_name}的發文帳號。請在 Threads 登出，改登這個品牌自己的帳號再試一次。`);
+    }
+    if (state.reauth) {
+      const primary = await sql`
+        SELECT account_name FROM brand_social_accounts
+        WHERE brand_id = ${state.brandId}::uuid AND platform = 'threads' AND is_primary
+          AND account_name IS NOT NULL
+        LIMIT 1
+      ` as { account_name: string }[];
+      const expected = primary[0]?.account_name?.replace(/^@/, '') ?? '';
+      if (expected && username && expected.toLowerCase() !== username.toLowerCase()) {
+        throw new Error(`這次登入的是 @${username}，這個品牌要接的是 @${expected}。請在 Threads 登出後改登 @${expected} 再試一次。`);
+      }
+    }
     const enc = await encryptToken(context.env, token.accessToken);
     const existing = await sql`
       SELECT id FROM brand_social_accounts

@@ -28,6 +28,7 @@ export interface ThreadsOAuthState {
   brandId: string;
   slug: string;
   userId: string;
+  reauth?: boolean;
   nonce: string;
   exp: number;
 }

@@ -21,8 +21,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     );
   }
 
-  const state = await signOAuthState(context.env, { brandId: brand.id, slug: brand.slug, userId: auth.id });
-  const redirectUri = threadsRedirectUri(context.env, context.request.url);
   const reauth = new URL(context.request.url).searchParams.get('reauth') === '1';
+  const state = await signOAuthState(context.env, {
+    brandId: brand.id, slug: brand.slug, userId: auth.id, reauth,
+  });
+  const redirectUri = threadsRedirectUri(context.env, context.request.url);
   return Response.redirect(buildAuthorizeUrl(context.env, redirectUri, state, reauth), 302);
 };

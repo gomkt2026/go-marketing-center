@@ -1,5 +1,6 @@
 import type { Env } from './env';
 import { getSql } from './db';
+import { isDraftOnlyBrand } from './auto-post-brands';
 import {
   OFFICE_CAST,
   type OfficeCastKey,
@@ -169,6 +170,7 @@ export async function finishOfficeDraft(
     await setOfficeActivity(env, 'image', 'blocked', `${args.brandSlug} 這則 IG 還沒有圖，先不排`);
     return 'held';
   }
+  if (isDraftOnlyBrand(args.brandSlug)) return 'left';
   await sql`
     UPDATE contents
     SET status = 'scheduled',

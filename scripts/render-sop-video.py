@@ -107,7 +107,7 @@ def make_overlay(path: Path, pack: dict, cue: dict, size: tuple[int, int]) -> Pa
 
     w, h = size
     mobile = pack.get("sourceKind") == "mobile"
-    brand = pack.get("brandSlug") or "taskgo"
+    brand = cue.get("brandSlug") or pack.get("brandSlug") or "taskgo"
     accent = hex_rgb(BRAND_COLOR.get(brand, "#ED9121"))
     brand_name = {"taskgo": "TaskGo", "homigo": "Homigo", "washgo": "Washgo"}.get(brand, brand)
     title = pack.get("title") or ""
@@ -152,10 +152,12 @@ def make_overlay(path: Path, pack: dict, cue: dict, size: tuple[int, int]) -> Pa
         text_h = line_h * len(lines) + gap * (len(lines) - 1)
         plate_w = min(w - 40, text_w + 48)
         plate_h = text_h + 28
+        lift = float(cue.get("subtitleLift") or 0)
         if mobile:
-            top = int(h * 0.62)
+            top = int(h * 0.62) - int(h * lift)
         else:
-            top = h - plate_h - int(h * 0.08)
+            top = h - plate_h - int(h * (0.08 + lift))
+        top = max(int(h * 0.16), top)
         left = (w - plate_w) // 2
         draw.rounded_rectangle(
             [left, top, left + plate_w, top + plate_h],

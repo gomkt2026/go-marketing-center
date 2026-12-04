@@ -143,9 +143,7 @@ def main() -> None:
 
     pack_dir = Path(args.pack).resolve()
     pack = load_pack(pack_dir)
-    voice_id = pack.get("voiceId")
-    if not voice_id:
-        raise SystemExit("sop-pack.json 缺少 voiceId")
+    default_voice = pack.get("voiceId")
     cues = pack.get("cues") or []
     voice_dir = pack_dir / "voice"
     voice_dir.mkdir(parents=True, exist_ok=True)
@@ -158,6 +156,9 @@ def main() -> None:
         if dest.exists() and dest.stat().st_size > 800 and not args.force:
             print(f"skip {cue['id']}", file=sys.stderr)
             continue
+        voice_id = cue.get("voiceId") or default_voice
+        if not voice_id:
+            raise SystemExit(f"cue {cue.get('id')} 沒有 voiceId")
         print(f"tts {cue['id']}", file=sys.stderr)
         tts(text, voice_id, dest, api_key)
 

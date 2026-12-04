@@ -36,7 +36,7 @@ import { slugifyStoryKey } from '../../../functions/_shared/press';
 import { syncPerformanceInsights, syncRecentPerformanceInsights } from '../../../functions/_shared/insights';
 import { analyzeAllBrandPerformance } from '../../../functions/_shared/performance-learn';
 import { notifyPendingReviewDigest, notifyPublishFailed } from '../../../functions/_shared/line-ops';
-import { AUTO_POST_BRAND_SLUGS, isAutoPostBrand } from '../../../functions/_shared/auto-post-brands';
+import { AUTO_POST_BRAND_SLUGS, DRAFT_ONLY_BRAND_SLUGS, isAutoPostBrand, isDraftOnlyBrand, isScheduledBrand } from '../../../functions/_shared/auto-post-brands';
 import { finishOfficeDraft, notePublisherBlocked } from '../../../functions/_shared/office-directive';
 import { runOfficeStandup } from '../../../functions/_shared/office-standup';
 import { runSeoAutoPublish } from '../../../functions/_shared/seo-autopublish';
@@ -228,6 +228,13 @@ async function listAutoPostSlugs(env: Env): Promise<string[]> {
   return slugs.length ? slugs : [...AUTO_POST_BRAND_SLUGS];
 }
 
+/** 會依時段產稿的品牌。含只進待審的和居家居。 */
+async function listScheduledSlugs(env: Env): Promise<string[]> {
+  const slots = await listAllPostingSlots(env, { enabledOnly: true });
+  const slugs = [...new Set(slots.map((s) => s.brandSlug))].filter(isScheduledBrand);
+  return slugs.length ? slugs : [...AUTO_POST_BRAND_SLUGS];
+}
+
 async function brandHasSlotJob(
   env: Env,
   brandId: string,
@@ -383,9 +390,9 @@ async function catchupMissingThreadsSlots(env: Env, slugs: string[], limit = CAT
   return generated;
 }
 
-/** 手動補發:Homigo / TaskGo / Washgo 今天已過、但還沒產出或還沒發出的自動檔 */
+/** 手動補發:今天已過、但還沒產出的自動檔。和居家居只補稿，不發到平台。 */
 async function catchupTodayAutoPosts(env: Env): Promise<void> {
-  const slugs = await listAutoPostSlugs(env);
+  const slugs = await listScheduledSlugs(env);
   console.log(`[catchup] 開始補齊 ${slugs.join(' / ')} 今日自動發文`);
   await recoverStuckPublishingJobs(env);
   await ensureDailyThemePublishJobs(env, slugs);
@@ -394,10 +401,20 @@ async function catchupTodayAutoPosts(env: Env): Promise<void> {
   await publishDueJobs(env);
   const threadsFilled = await catchupMissingThreadsSlots(env, slugs, 1);
   if (!threadsFilled) {
-    await fillMissingDailyThemePlatforms(env, slugs, {
-      maxPlatforms: 1,
-      onlyAutoPublish: true,
-    });
+    const posting = slugs.filter(isAutoPostBrand);
+    const drafts = slugs.filter(isDraftOnlyBrand);
+    if (posting.length) {
+      await fillMissingDailyThemePlatforms(env, posting, {
+        maxPlatforms: 1,
+        onlyAutoPublish: true,
+      });
+    }
+    if (drafts.length) {
+      await fillMissingDailyThemePlatforms(env, drafts, {
+        maxPlatforms: 1,
+        onlyAutoPublish: false,
+      });
+    }
   }
   await ensureAutoPublishJobs(env);
   await promoteDueThreadsSafetyNet(env);
@@ -467,7 +484,7 @@ async function generateDailyTheme(env: Env, slotAt: Date): Promise<boolean> {
 
   if (dueSlots.length) {
     for (const slot of dueSlots) {
-      if (!isAutoPostBrand(slot.brandSlug)) continue;
+      if (!isScheduledBrand(slot.brandSlug)) continue;
       if (slot.platform !== 'facebook' && slot.platform !== 'instagram') continue;
       let brand = byBrand.get(slot.brandId);
       if (!brand) {
@@ -535,8 +552,10 @@ async function generateDailyThemePlatforms(
         topic: theme.theme,
         topicSummary: theme.summary,
         applyOffice: true,
-          extraInstruction: platform === 'instagram'
-            ? `切入角度:${theme.angle}。這是今天的每日主題貼文。IG:第一句=顧客搜得到的痛點,整篇只打一個標籤主題。配圖做成痛點海報(現場煩惱+主標+系統重點卡),不要整頁截圖直發。${brand.slug === 'taskgo' ? '禁止使用匠城出任務遊戲畫面,每篇換成不同的工地場面。' : ''}${brand.slug === 'bbbox' ? '文案結尾用預約賞屋：04-2355-0256 或 LINE @BBBOX。不要寫匠管。' : '文案結尾要有明確匠管 CTA。'}主受眾:${audience.name}。`
+          extraInstruction: brand.slug === 'bbbox'
+            ? `切入角度:${theme.angle}。這是今天的賞屋圖文。寫進場、用途或院子多一間。配圖用官網同一套：一間做好的艙、天空留白、不要痛點海報。結尾用預約賞屋：04-2355-0256 或 LINE @BBBOX。不要寫匠管、報價、7–12 週、200+、100%。主受眾:${audience.name}。`
+            : platform === 'instagram'
+            ? `切入角度:${theme.angle}。這是今天的每日主題貼文。IG:第一句=顧客搜得到的痛點,整篇只打一個標籤主題。配圖做成痛點海報(現場煩惱+主標+系統重點卡),不要整頁截圖直發。${brand.slug === 'taskgo' ? '禁止使用匠城出任務遊戲畫面,每篇換成不同的工地場面。' : ''}文案結尾要有明確匠管 CTA。主受眾:${audience.name}。`
             : `切入角度:${theme.angle}。這是今天的每日主題貼文,FB 與 IG 共用主題但要用各自平台的表達方式。配圖做成痛點海報,系統畫面當解法卡。${brand.slug === 'taskgo' ? '禁止使用匠城出任務遊戲畫面,每篇換成不同的工地場面。' : ''}主受眾:${audience.name}。`,
         audienceLane: 'b2b',
         audienceName: audience.name,
@@ -547,7 +566,9 @@ async function generateDailyThemePlatforms(
       const preparedImage = await resolvePublishableMedia(env, result.imageUrl, brand.slug);
       if (preparedImage.rehosted && preparedImage.storedPath) result.imageUrl = preparedImage.storedPath;
       const publicImage = preparedImage.publicUrl;
-      const willAutoPublish = !!account?.autoPublish && (platform !== 'instagram' || !!publicImage);
+      const willAutoPublish = !isDraftOnlyBrand(brand.slug)
+        && !!account?.autoPublish
+        && (platform !== 'instagram' || !!publicImage);
 
       const { contentId, versionId } = await saveGeneratedContent(env, {
         brandCtx, platform, result,
@@ -799,22 +820,34 @@ async function generateDailyThemeForBrand(
       .join('\n');
     const usedThemes = (usedThemeRows as { theme: string | null }[]).map((r) => r.theme).filter(Boolean);
     const audience = await pickAudience(env, brand.id, brand.slug, 'b2b');
+    const bbboxTheme = brand.slug === 'bbbox';
 
     const theme = await chatCompleteJson<{ theme: string; angle: string; summary: string }>(env, {
       temperature: 0.6,
       messages: [
-        { role: 'system', content: `你是品牌「${brand.name}」的內容企劃。今天的 FB/IG 圖文只寫給業者/SaaS 買家,不是一般消費者。${audienceLaneInstruction(brand.slug, 'b2b')}` },
+        {
+          role: 'system',
+          content: bbboxTheme
+            ? `你是品牌「${brand.name}」的賞屋企劃。今天的 FB/IG 圖文寫給有地、想加一間或車不好進的人。${audienceLaneInstruction(brand.slug, 'b2b')}`
+            : `你是品牌「${brand.name}」的內容企劃。今天的 FB/IG 圖文只寫給業者/SaaS 買家,不是一般消費者。${audienceLaneInstruction(brand.slug, 'b2b')}`,
+        },
         {
           role: 'user',
           content: [
-            '請從以下近期情報歸納出「一個」今天最值得做 FB+IG 圖文的主題。',
-            '這篇是寫給業者的:手寫單、派工、對帳、多門市、客源、系統操作。不要出換季、媽媽加班、羽絨被這類 C 端生活題。',
+            bbboxTheme
+              ? '請從以下近期情報歸納出「一個」今天最值得做的賞屋圖文主題。'
+              : '請從以下近期情報歸納出「一個」今天最值得做 FB+IG 圖文的主題。',
+            bbboxTheme
+              ? '寫進場、用途、庭院加一間、路進不去才現場組。不要寫派工、洗衣、租屋代管。不要報價，不要寫 7–12 週、200+、100%、保證合法或回本。'
+              : '這篇是寫給業者的:手寫單、派工、對帳、多門市、客源、系統操作。不要出換季、媽媽加班、羽絨被這類 C 端生活題。',
             `主受眾:${audience.name}。痛點:${JSON.stringify(audience.painPoints)}。訴求:${audience.appealAngle ?? ''}`,
-            signalText || '(目前沒有新情報,請從業者日常痛點自選一個)',
+            signalText || (bbboxTheme ? '(目前沒有新情報,請從進場或庭院加一間自選一個)' : '(目前沒有新情報,請從業者日常痛點自選一個)'),
             usedThemes.length
               ? `${brand.slug === 'taskgo' ? '近兩週' : '今天'}已做過的主題(不要重複):${usedThemes.join('、')}`
               : '',
-            `業者每天在煩的事:${voice.operatorConcerns ?? voice.dailyConcerns}`,
+            bbboxTheme
+              ? `賞屋時每天會先問的事:${voice.operatorConcerns ?? voice.dailyConcerns}`
+              : `業者每天在煩的事:${voice.operatorConcerns ?? voice.dailyConcerns}`,
             brand.slug === 'taskgo'
               ? 'TaskGo 的 FB／IG 不要做「匠城出任務」。遊戲只留在 Threads 每天 10:00。這裡寫工程行與工班：派工、打卡、現場回報、報價、請款、調度。每天換一個痛點。'
               : '',
@@ -1136,7 +1169,7 @@ async function handleBrandJob(env: Env, job: BrandJobMessage): Promise<void> {
       || job.kind === 'generate_game'
       || job.kind === 'generate_theme'
       || job.kind === 'generate_short')
-    && !isAutoPostBrand(job.slug)
+    && !isScheduledBrand(job.slug)
   ) return;
   switch (job.kind) {
     case 'generate_threads':
@@ -1176,14 +1209,14 @@ async function handleBrandJob(env: Env, job: BrandJobMessage): Promise<void> {
       return;
     case 'catchup_brand': {
       const threadsFilled = await catchupMissingThreadsSlots(env, [job.slug], 1);
-      const shortFilled = !threadsFilled
+      const shortFilled = !isDraftOnlyBrand(job.slug) && !threadsFilled
         && await catchupSystemShortSlot(env, job.slug, GENERATION_LEAD_HOURS).catch((e) => {
           console.error(`[shorts] ${job.slug} 補短影片檔失敗`, e);
           return false;
         });
       if (!threadsFilled && !shortFilled) {
         await fillMissingDailyThemePlatforms(env, [job.slug], {
-          maxPlatforms: 1, onlyAutoPublish: true,
+          maxPlatforms: 1, onlyAutoPublish: !isDraftOnlyBrand(job.slug),
         });
       }
       return;
@@ -1216,7 +1249,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
   const twHour = (new Date().getUTCHours() + 8) % 24;
   const minute = new Date().getUTCMinutes();
   const isTopOfHour = minute < 15 || minute >= 45;
-  const configured = (await listAllPostingSlots(env, { enabledOnly: true })).filter((s) => isAutoPostBrand(s.brandSlug));
+  const configured = (await listAllPostingSlots(env, { enabledOnly: true })).filter((s) => isScheduledBrand(s.brandSlug));
   const themeHours = new Set(configured.filter((s) => s.slotKind === 'daily_theme').map((s) => s.hourTw));
   if (!themeHours.size) themeHours.add(DAILY_THEME_HOUR_TW);
   const jobs: BrandJobMessage[] = [];
@@ -1230,7 +1263,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
     const needOfftopic = due.some((s) => isOfftopicFamily(s.slotKind)) || (!configured.length && THREADS_OFFTOPIC_HOURS_TW.includes(genHour));
     const needGame = due.some((s) => s.slotKind === 'threads_game') || (!configured.length && genHour === 10);
     const needTheme = due.some((s) => s.slotKind === 'daily_theme') || (!configured.length && genHour === DAILY_THEME_HOUR_TW);
-    const autoSlugs = due.length ? [...new Set(due.map((s) => s.brandSlug))] : await listAutoPostSlugs(env);
+    const autoSlugs = due.length ? [...new Set(due.map((s) => s.brandSlug))] : await listScheduledSlugs(env);
 
     if (needHourly) {
       const slugs = due.filter((s) => isHourlyFamily(s.slotKind)).map((s) => s.brandSlug);
@@ -1300,7 +1333,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
   const heavyThemeTick = isTopOfHour && themeHours.has((twHour + GENERATION_LEAD_HOURS) % 24);
   if (!heavyThemeTick) {
     try {
-      const autoSlugs = await listAutoPostSlugs(env);
+      const autoSlugs = await listScheduledSlugs(env);
       for (const slug of autoSlugs) jobs.push({ kind: 'catchup_brand', slug });
     } catch (e) {
       console.error('[catchup] 列品牌失敗,仍繼續發布到期排程', e);
@@ -1341,7 +1374,10 @@ async function requeueRecentFailedThreads(env: Env): Promise<void> {
   try {
     const rows = await sql`
       SELECT pj.id FROM publishing_jobs pj
+      JOIN contents c ON c.id = pj.content_id
+      JOIN brands b ON b.id = c.brand_id
       WHERE pj.platform = 'threads' AND pj.status = 'failed'
+        AND NOT (b.slug = ANY(${[...DRAFT_ONLY_BRAND_SLUGS]}::text[]))
         AND pj.updated_at > now() - interval '48 hours'
         AND (
           SELECT count(*) FROM publishing_logs
@@ -1441,7 +1477,7 @@ async function publishDueJobs(env: Env): Promise<void> {
     LEFT JOIN brands b ON b.id = c.brand_id
     LEFT JOIN content_versions cv ON cv.id = pj.content_version_id
     LEFT JOIN LATERAL (
-      SELECT file_url FROM content_assets WHERE content_version_id = cv.id AND asset_type = 'image' LIMIT 1
+      SELECT file_url FROM content_assets WHERE content_version_id = cv.id AND asset_type = 'image' ORDER BY created_at DESC LIMIT 1
     ) a ON true
     LEFT JOIN LATERAL (
       SELECT file_url, metadata FROM content_assets WHERE content_version_id = cv.id AND asset_type = 'video' LIMIT 1
@@ -1460,6 +1496,19 @@ async function publishDueJobs(env: Env): Promise<void> {
     image_url: string | null; video_url: string | null; video_meta: unknown;
   }[]) {
     const label = row.brand_slug ?? 'go-ecosystem';
+    if (row.brand_slug && isDraftOnlyBrand(row.brand_slug)) {
+      await sql`UPDATE publishing_jobs SET status = 'failed', updated_at = now() WHERE id = ${row.job_id}::uuid`;
+      await sql`
+        UPDATE contents SET status = 'pending_review', updated_at = now()
+        WHERE id = ${row.content_id}::uuid AND status = 'scheduled'
+      `;
+      await sql`
+        INSERT INTO publishing_logs (publishing_job_id, event, detail)
+        VALUES (${row.job_id}::uuid, 'failed', '和居家居只進待審，不發到平台')
+      `;
+      console.log(`[publish] ${label} 只留待審，不發到 ${row.platform}`);
+      continue;
+    }
     let threadsAccountId: string | null = null;
     try {
       await sql`UPDATE publishing_jobs SET status = 'publishing' WHERE id = ${row.job_id}::uuid`;

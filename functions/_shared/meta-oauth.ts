@@ -108,10 +108,12 @@ export function buildMetaAuthorizeUrl(env: Env, redirectUri: string, state: stri
   const params = new URLSearchParams({
     client_id: env.META_APP_ID ?? '',
     redirect_uri: redirectUri,
-    scope: META_OAUTH_SCOPES.join(','),
     response_type: 'code',
     state,
   });
+  const configId = env.META_LOGIN_CONFIG_ID?.trim();
+  if (configId) params.set('config_id', configId);
+  else params.set('scope', META_OAUTH_SCOPES.join(','));
   if (rerequest) params.set('auth_type', 'rerequest');
   return `${AUTHORIZE_URL}?${params.toString()}`;
 }

@@ -65,6 +65,8 @@ export interface Env {
   /** Facebook／Instagram 選粉專用的一支 Meta App。跟 Threads 的 App 分開。 */
   META_APP_ID?: string;
   META_APP_SECRET?: string;
+  /** 商家專用 Facebook 登入的組態編號。有值時授權網址改帶 config_id，不再自列 scope。 */
+  META_LOGIN_CONFIG_ID?: string;
   /** 選填:預設 `${PUBLIC_BASE_URL 或請求來源}/api/meta-oauth/callback` */
   META_OAUTH_REDIRECT?: string;
   /** R2 bucket:AI 生成圖片等媒體檔案 */

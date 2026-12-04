@@ -16,6 +16,10 @@ pages_build_output_dir = "dist"
 # / ANTHROPIC_API_KEY / GEMINI_API_KEY / VOAI_API_KEY 皆以 secret 管理
 # 服務展示書管理頁：ADMIN_TOKEN（未設定則沿用 ADMIN_PASSWORD）、IP_SALT（選填）
 # THREADS_OAUTH_REDIRECT 選填,預設 {站台網址}/api/threads-oauth/callback(需登記在 Meta App 的 Threads 重新導向 URI)
+# META_LOGIN_CONFIG_ID：Washgo.Marketing「GO行銷中心發文」組態。有值時 Facebook 登入改帶 config_id。
+
+[vars]
+META_LOGIN_CONFIG_ID = "1520427513482474"
 # 本機開發請在 .env 或 .dev.vars 設定,正式環境請用 `wrangler pages secret put`
 # LINE_NETWORK_BRAND_SLUG 預設 fixercowork
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { briefingCatalog, slideImage } from '@/data/briefings';
+import { HELPER_PATH, SINYI_SLUG, sinyiBriefingDeck } from '@/data/sinyi-deck';
 import { LocalLink, useCopy, useLocale } from '@/pages/public/locale';
 
 function clamp(value: number, max: number) {
@@ -13,7 +14,7 @@ export function BriefingPlay() {
   const { locale } = useLocale();
   const copy = useCopy();
   const { ui, decks } = briefingCatalog(locale);
-  const deck = decks.find((item) => item.slug === slug);
+  const deck = slug === SINYI_SLUG ? sinyiBriefingDeck() : decks.find((item) => item.slug === slug);
 
   useEffect(() => {
     const previous = document.title;
@@ -106,6 +107,7 @@ export function BriefingPlay() {
     <div className="briefing-present">
       <header className="briefing-present-bar">
         <LocalLink to="/briefings">{ui.leave}</LocalLink>
+        {slug === SINYI_SLUG && <LocalLink to={HELPER_PATH}>叫小幫手</LocalLink>}
         <div className="briefing-present-title">
           <span>{section?.label}</span>
           <strong>{index + 1} / {deck.slides.length}</strong>

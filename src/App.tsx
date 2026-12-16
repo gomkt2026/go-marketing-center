@@ -70,6 +70,7 @@ const GoMarketingPlay = lazyPage(() => import('@/pages/briefings/GoMarketingPlay
 const AllianceAiPlay = lazyPage(() => import('@/pages/briefings/AllianceAiPlay'), 'AllianceAiPlay');
 const BriefingFilm = lazyPage(() => import('@/pages/briefings/BriefingFilm'), 'BriefingFilm');
 const AhaoStage = lazyPage(() => import('@/pages/briefings/AhaoStage'), 'AhaoStage');
+const HelperStage = lazyPage(() => import('@/pages/briefings/HelperStage'), 'HelperStage');
 const CrewDirectory = lazyPage(() => import('@/pages/public/crews/Crews'), 'CrewDirectory');
 const CrewProfile = lazyPage(() => import('@/pages/public/crews/Crews'), 'CrewProfile');
 const CrewLeads = lazyPage(() => import('@/pages/crews/CrewLeads'), 'CrewLeads');
@@ -207,6 +208,7 @@ export default function App() {
           {(['', '/en', '/ja'] as const).flatMap((prefix) => ([
             <Route key={`${prefix}/briefings`} path={`${prefix}/briefings`} element={<Suspense fallback={<PublicFallback />}><BriefingHub /></Suspense>} />,
             <Route key={`${prefix}/briefings/ahao`} path={`${prefix}/briefings/ahao`} element={<Suspense fallback={<PublicFallback />}><AhaoStage /></Suspense>} />,
+            <Route key={`${prefix}/briefings/helper`} path={`${prefix}/briefings/helper`} element={<Suspense fallback={<PublicFallback />}><HelperStage /></Suspense>} />,
             <Route key={`${prefix}/briefings/watch`} path={`${prefix}/briefings/watch/:slug`} element={<Suspense fallback={<PublicFallback />}><BriefingFilm /></Suspense>} />,
             <Route key={`${prefix}/briefings/go-marketing`} path={`${prefix}/briefings/go-marketing/play`} element={<Suspense fallback={<PublicFallback />}><GoMarketingPlay /></Suspense>} />,
             <Route key={`${prefix}/briefings/alliance-ai`} path={`${prefix}/briefings/alliance-ai/play`} element={<Suspense fallback={<PublicFallback />}><AllianceAiPlay /></Suspense>} />,

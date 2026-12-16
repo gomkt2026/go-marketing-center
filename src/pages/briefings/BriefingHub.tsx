@@ -9,6 +9,7 @@ import {
 } from '@/data/briefings';
 import { GO_MARKETING_PATH, GO_SECTIONS, GO_SLIDES, goMarketingHub } from '@/data/go-marketing-deck';
 import { ALLIANCE_AI_PATH, ALLIANCE_AI_SECTIONS, ALLIANCE_AI_SLIDES, allianceAiHub } from '@/data/alliance-ai-deck';
+import { HELPER_PATH, SINYI_PATH, sinyiBriefingDeck } from '@/data/sinyi-deck';
 import { ALLIANCE_CREWS } from '@/data/alliance-crews';
 import { SYSTEM_SHORT_BRANDS } from '@/data/system-shorts';
 
@@ -28,6 +29,7 @@ export function BriefingHub() {
   const { ui, decks, films, shorts } = briefingCatalog(locale);
   const goHub = goMarketingHub(locale);
   const aiHub = allianceAiHub(locale);
+  const sinyi = sinyiBriefingDeck();
   const shortGroups = SYSTEM_SHORT_BRANDS
     .map((brand) => ({ brand, items: shorts.filter((item) => item.brands.includes(brand)) }))
     .filter((group) => group.items.length);
@@ -42,7 +44,55 @@ export function BriefingHub() {
       {ui.artNote && <p className="lp-muted">{ui.artNote}</p>}
       <div className="briefing-actions">
         <LocalLink className="briefing-start" to="/briefings/ahao">叫阿豪</LocalLink>
+        <LocalLink className="briefing-start" to={HELPER_PATH}>叫小幫手</LocalLink>
       </div>
+
+      <section className="briefing-deck-card">
+        <img className="briefing-deck-cover" src={slideImage(sinyi.slug, 0)} alt="" />
+        <div className="briefing-deck-copy">
+          <div className="briefing-kicker">{sinyi.kicker}</div>
+          <h2>{sinyi.title}</h2>
+          <p>{sinyi.summary}</p>
+          <BrandChips brands={sinyi.brands} />
+          <div className="briefing-meta">
+            <span>{ui.pages(sinyi.slides.length)}</span>
+            <span>{ui.audiencePrefix}{sinyi.audience}</span>
+            <span>{ui.updatedPrefix} {sinyi.updated}</span>
+          </div>
+          <div className="briefing-actions">
+            <LocalLink className="briefing-start" to={SINYI_PATH}>{ui.open}</LocalLink>
+            <LocalLink className="briefing-start" to={HELPER_PATH}>叫小幫手</LocalLink>
+          </div>
+          <div className="briefing-sections">
+            {sinyi.sections.map((section) => (
+              <LocalLink key={section.at} to={`${SINYI_PATH}?at=${section.at}`}>
+                {section.label}
+              </LocalLink>
+            ))}
+          </div>
+        </div>
+        <div className="briefing-outline">
+          {sinyi.sections.map((section, sectionIndex) => (
+            <details key={section.at}>
+              <summary>{section.label}</summary>
+              <ol>
+                {sectionSlides(sinyi, sectionIndex).map(({ slide, at }) => (
+                  <li key={at}>
+                    <LocalLink to={`${SINYI_PATH}?at=${at}`}>
+                      <img src={slideImage(sinyi.slug, at - 1)} alt="" loading="lazy" />
+                      <span>
+                        <strong>{at}. {slide.title}</strong>
+                        {slide.video && <em>{ui.hasVideo}</em>}
+                      </span>
+                    </LocalLink>
+                    <p>{slide.notes}</p>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ))}
+        </div>
+      </section>
 
       <section className="briefing-deck-card">
         <div className="gm-thumb">

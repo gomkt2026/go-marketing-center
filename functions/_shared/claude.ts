@@ -5,10 +5,26 @@ import { noteLlmCall } from './llm-usage';
 
 const ANTHROPIC_API = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
-/** 發文文案用 Haiku：輸入 $1 / 輸出 $5（每百萬 token），夠寫繁中社群貼文 */
-const DEFAULT_MODEL = 'claude-haiku-4-5';
+/** 發文文案用 Haiku，夠寫繁中社群貼文 */
+const DEFAULT_MODEL = 'claude-haiku-5-5';
 /** 品牌問答、客服這類要理解上下文的對話用 Sonnet。 */
-export const REASONING_MODEL = 'claude-sonnet-4-5';
+export const REASONING_MODEL = 'claude-sonnet-5-5';
+
+/** 只有 4.6 以前的模型收 temperature；4.7 起非預設值會回 400。 */
+function isLegacyModel(model: string): boolean {
+  return /^claude-(haiku|sonnet|opus)-4-[0-6](\b|-)/.test(model);
+}
+
+/**
+ * 5.x 預設會先思考，思考也算進 max_tokens，會拖慢回應、吃掉輸出額度。
+ * 這裡只要一次回 JSON，關掉事前思考。Sonnet 不收 disabled，要用 between_tools。
+ */
+function modernModelOptions(model: string): Record<string, unknown> {
+  if (/^claude-haiku-/.test(model)) {
+    return { thinking: { type: 'disabled' }, output_config: { effort: 'low' } };
+  }
+  return { thinking: { type: 'between_tools' }, output_config: { effort: 'medium' } };
+}
 
 type ClaudeBlock =
   | { type: 'text'; text: string }
@@ -79,7 +95,7 @@ export async function claudeChatJsonWithUsage<T>(
     body: JSON.stringify({
       model,
       max_tokens: params.maxTokens ?? 4096,
-      temperature: params.temperature ?? 0.8,
+      ...(isLegacyModel(model) ? { temperature: params.temperature ?? 0.8 } : modernModelOptions(model)),
       ...(system ? { system: `${system}\n\n只回傳一個 JSON 物件，不要 markdown。` } : {}),
       messages,
     }),

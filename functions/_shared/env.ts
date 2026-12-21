@@ -30,7 +30,7 @@ export interface Env {
   OPENAI_IMAGE_PROMPT_MODEL?: string;
   /** Claude API key。三品牌發文文案走 Haiku;未設定則退回 OpenAI 文字模型 */
   ANTHROPIC_API_KEY?: string;
-  /** 選填:覆寫發文文案模型,預設 claude-haiku-4-5 */
+  /** 選填:覆寫發文文案模型,預設 claude-haiku-5-5 */
   ANTHROPIC_TEXT_MODEL?: string;
   ANTHROPIC_REASONING_MODEL?: string;
   CF_API_TOKEN?: string;

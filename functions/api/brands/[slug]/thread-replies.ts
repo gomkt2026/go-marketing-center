@@ -10,6 +10,7 @@ import {
   getLatestReplyScan, replyTextIssue, generateThreadsReplyDrafts, getThreadsReplyGuide,
 } from '../../../_shared/threads-replies';
 import { processBrandReplyRound } from '../../../_shared/threads-reply-round';
+import { getMuseReplyConnector } from '../../../_shared/threads-muse-replies';
 import { getThreadsAccount } from '../../../_shared/threads';
 import { logActivity } from '../../../_shared/activity';
 import { toClientError } from '../../../_shared/openai';
@@ -94,7 +95,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     failedRecent: quota.failedRecent,
   });
   const autoReply = !!acc.auto_reply;
-  const autoReplyReady = hasThreadsAccount && canSearchPublic === true && quota.failedRecent === 0;
+  const museConnector = await getMuseReplyConnector(context.env, brand.id);
+  const museReplyReady = Boolean(museConnector?.mcpKeyId);
+  const autoReplyReady = hasThreadsAccount && (canSearchPublic === true || museReplyReady) && quota.failedRecent === 0;
 
   const baseHits = lastScan?.hits ?? [];
   const hitIds = baseHits.map((h) => h.id);
@@ -153,6 +156,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     searchHits,
     scanKeywords: lastScan?.keywords ?? [],
     replyGuide: getThreadsReplyGuide(slug),
+    museReplyReady,
   });
 };
 
@@ -353,7 +357,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     replied1h: quota.replied1h,
     replied24h: quota.replied24h,
     hourlyCap: account?.replyHourlyCap ?? 5,
-    dailyCap: account?.replyDailyCap ?? 12,
+    dailyCap: account?.replyDailyCap ?? 15,
   });
   if (capIssue) return error(capIssue, 429);
 

@@ -13,7 +13,7 @@ import { getBrandVoice, ANTI_AI_RULES } from './prompts';
 
 export const REPLY_HOURLY_CAP_DEFAULT = 5;
 export const REPLY_HOURLY_CAP_MAX = 20;
-export const REPLY_DAILY_CAP_DEFAULT = 12;
+export const REPLY_DAILY_CAP_DEFAULT = 15;
 export const REPLY_DAILY_CAP_MAX = 50;
 
 /** 搜尋用關鍵字(與新聞 filterKeywords 分開,避免把派工痛點詞灌進一般新聞篩選) */

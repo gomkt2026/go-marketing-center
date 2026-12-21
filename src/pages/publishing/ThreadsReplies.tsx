@@ -221,9 +221,12 @@ export function ThreadsReplies() {
               {data.canSearchPublic === true
                 ? '可搜到別人的公開文'
                 : data.canSearchPublic === false
-                  ? '只能搜到自己的文(App Review 未過)'
+                  ? '官方搜尋未過審'
                   : '尚未確認搜尋權限'}
             </Badge>
+            {data.museReplyReady && (
+              <Badge tone="primary">Muse 可海巡</Badge>
+            )}
             <Badge tone={data.autoReply ? 'primary' : 'default'}>
               {data.autoReply ? '自動回覆已開啟' : '自動回覆關閉(僅人工核准)'}
             </Badge>
@@ -271,7 +274,9 @@ export function ThreadsReplies() {
           </span>
         )}
         <Button variant="secondary" disabled={scanning} onClick={() => void scanNow()}>
-          {scanning ? '掃文中...' : data?.autoReply ? '立即掃文並自動發' : '立即掃文入庫'}
+          {scanning ? '掃文中...' : data?.museReplyReady && !data?.canSearchPublic
+            ? '請 Muse 海巡'
+            : data?.autoReply ? '立即掃文並自動發' : '立即掃文入庫'}
         </Button>
       </div>
 

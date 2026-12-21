@@ -25,7 +25,7 @@ const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
 ];
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: 'Muse', hint: '代發 GO 排好的貼文，回報成效。' },
+  muse: { label: 'Muse', hint: '代發行程、Threads 海巡回覆（需開啟「可回覆」），回報成效。' },
   grokbot: { label: 'Grokbot', hint: '可代發、交稿、回留言私訊，適合當品牌小編。' },
 };
 
@@ -68,7 +68,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
     agent,
     canPost: true,
     canDraft: agent === 'grokbot',
-    canReply: agent === 'grokbot',
+    canReply: true,
     platforms: PLATFORMS.map((p) => p.id),
     monthlyPostQuota: 0,
     priority: agent === 'muse' ? 10 : 20,

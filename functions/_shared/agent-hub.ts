@@ -11,6 +11,12 @@ import {
 } from './product-help';
 import { lintCaption } from './caption-lint';
 import { loadExistingProfile } from './brand-interview';
+import {
+  buildMuseReplyBrief,
+  ingestMuseReplyCandidates,
+  musePublishReply,
+  type MuseReplyCandidate,
+} from './threads-muse-replies';
 
 export type AgentKind = 'muse' | 'grokbot';
 export type TaskKind = 'instruction' | 'post' | 'draft' | 'reply' | 'card' | 'video';
@@ -193,6 +199,9 @@ export function buildConfigPack(origin: string, brand: { slug: string; name: str
     connector.canPost ? '代發 GO 排好的貼文（list_ready_posts → claim_post → report_publish_result）' : '',
     connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
+    connector.agent === 'muse' && connector.canReply
+      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → submit_threads_reply_candidates → publish_threads_reply（24h 上限見 brief）'
+      : '',
     '接 GO 主控台派的任務（list_tasks → claim_task → report_progress / report_asset）',
     '做圖卡與短影音：kind 是 card 或 video 的任務，claim_task 會給 brief（品牌色、Logo、產圖風格、貼文內文），照 brief 做，交件用 report_asset，再 report_progress status=needs_review',
   ].filter(Boolean);
@@ -480,6 +489,52 @@ export const AGENT_MCP_TOOLS = [
       type: 'object',
       properties: { task_id: { type: 'string' }, message: { type: 'string' } },
       required: ['message'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_threads_reply_brief',
+    description: '（Muse）取得 Threads 海巡關鍵字、品牌回覆口吻、24 小時剩餘可發則數。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'submit_threads_reply_candidates',
+    description: '（Muse）提交你在 Threads 找到的貼文與是否要回、回什麼。decision 為 reply 時必填 reply_text。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        candidates: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              post_id: { type: 'string' },
+              text: { type: 'string' },
+              username: { type: 'string' },
+              permalink: { type: 'string' },
+              keyword: { type: 'string' },
+              decision: { type: 'string', enum: ['reply', 'skip'] },
+              reply_text: { type: 'string' },
+              relevance: { type: 'number' },
+              reason: { type: 'string' },
+            },
+            required: ['post_id', 'text', 'decision'],
+          },
+        },
+      },
+      required: ['candidates'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'publish_threads_reply',
+    description: '（Muse）透過 GO 已連線的 Threads 帳號發布一則待發回覆。會檢查 24h 上限。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target_id: { type: 'string' },
+        post_id: { type: 'string' },
+      },
       additionalProperties: false,
     },
   },
@@ -895,6 +950,71 @@ export async function callAgentTool(
       `;
     }
     return { ok: true, brandSlug, payload: { summary: '已記錄' } };
+  }
+
+  if (name === 'get_threads_reply_brief') {
+    if (agent !== 'muse' || !connector.canReply) {
+      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟回覆權限時可用' } };
+    }
+    const brand = await sql`SELECT name, slug FROM brands WHERE id = ${brandId}::uuid`;
+    const row = brand[0] as { name: string; slug: string } | undefined;
+    if (!row) return { ok: false, brandSlug, payload: { error: '找不到品牌' } };
+    const brief = await buildMuseReplyBrief(env, brandId, row.slug, row.name);
+    return { ok: true, brandSlug, payload: { summary: `24h 還可發 ${brief.slotsRemaining24h} 則`, brief } };
+  }
+
+  if (name === 'submit_threads_reply_candidates') {
+    if (agent !== 'muse' || !connector.canReply) {
+      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟回覆權限時可用' } };
+    }
+    const raw = Array.isArray(args.candidates) ? args.candidates : [];
+    const candidates: MuseReplyCandidate[] = raw.map((c) => {
+      const o = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
+      return {
+        postId: str(o.post_id, 120),
+        text: str(o.text, 2000),
+        username: str(o.username, 80) || null,
+        permalink: str(o.permalink, 500) || null,
+        keyword: str(o.keyword, 80) || null,
+        decision: o.decision === 'skip' ? 'skip' : 'reply',
+        replyText: str(o.reply_text, 500) || null,
+        relevance: Number(o.relevance),
+        reason: str(o.reason, 500) || null,
+      };
+    });
+    const result = await ingestMuseReplyCandidates(env, brandId, candidates);
+    let published = 0;
+    const brandRow = await sql`SELECT name, slug FROM brands WHERE id = ${brandId}::uuid`;
+    const bn = brandRow[0] as { name: string; slug: string } | undefined;
+    const brief = await buildMuseReplyBrief(env, brandId, bn?.slug ?? brandSlug, bn?.name ?? brandSlug);
+    if (brief.autoReply) {
+      for (const c of candidates.filter((x) => x.decision === 'reply')) {
+        if (published >= brief.slotsRemaining24h) break;
+        const pub = await musePublishReply(env, brandId, { postId: c.postId });
+        if (pub.ok) published += 1;
+      }
+    }
+    return {
+      ok: true,
+      brandSlug,
+      payload: {
+        summary: `入庫 ${result.inserted} 則${published ? `，已發 ${published} 則` : ''}`,
+        ...result,
+        published,
+      },
+    };
+  }
+
+  if (name === 'publish_threads_reply') {
+    if (agent !== 'muse' || !connector.canReply) {
+      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟回覆權限時可用' } };
+    }
+    const pub = await musePublishReply(env, brandId, {
+      targetId: str(args.target_id, 40) || undefined,
+      postId: str(args.post_id, 120) || undefined,
+    });
+    if (!pub.ok) return { ok: false, brandSlug, payload: { error: pub.error ?? '發布失敗' } };
+    return { ok: true, brandSlug, payload: { summary: '已發布回覆', permalink: pub.permalink } };
   }
 
   if (name === 'list_tasks') {

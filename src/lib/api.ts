@@ -967,6 +967,7 @@ export const api = {
       threadsUsername: string | null;
       canSearchPublic: boolean | null;
       autoReplyReady: boolean;
+      museReplyReady?: boolean;
       blockReason: string | null;
       searchHits?: import('@/types').ThreadsKeywordHit[];
       scanKeywords?: string[];

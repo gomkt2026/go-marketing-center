@@ -15,11 +15,36 @@ const PLATFORMS: Array<{ id: 'facebook' | 'instagram' | 'threads'; label: string
 ];
 
 const SOURCE_OPTIONS: Array<{ value: PostingSlotKind; label: string; hint: string }> = [
-  { value: 'source_news', label: '時事', hint: '用近期相關時事，依品牌智慧來寫' },
-  { value: 'source_knowledge', label: '知識問答', hint: '用品牌知識或常見問題來寫' },
-  { value: 'source_case', label: '實戰案例', hint: '用匿名案例或素材；沒有案例就不產' },
-  { value: 'source_scene', label: '品牌現場', hint: '用素材、現場或已核准案例來寫' },
+  { value: 'source_news', label: '時事：用最近相關新聞來寫', hint: '適合跟今天正在發生、而且跟這個品牌有關的事。接不上就不要硬寫。' },
+  { value: 'source_knowledge', label: '知識問答：回答客人常問的問題', hint: '適合解釋一個常見疑問，例如怎麼選、要注意什麼。一篇只講一件事。' },
+  { value: 'source_case', label: '實戰案例：用真實做過的事來寫', hint: '適合講一個匿名案例。沒有案例或素材時，這一檔會先不產稿。' },
+  { value: 'source_scene', label: '品牌現場：用照片或現場畫面來寫', hint: '適合有素材庫照片、現場畫面時使用。沒有畫面就改選知識問答。' },
 ];
+
+function sourceGuide(slug: string): Array<{ title: string; body: string }> {
+  if (slug === 'taskgo') {
+    return [
+      { title: '時事', body: '例如法規、天氣或產業新聞，接到派工、現場回報、請款。' },
+      { title: '知識問答', body: '例如「打卡為什麼要留現場照片」。' },
+      { title: '實戰案例', body: '例如某工程行怎麼把 LINE 派工改成系統排班。沒案例就先不產。' },
+      { title: '品牌現場', body: '用工地、師傅、系統畫面來寫一篇。' },
+    ];
+  }
+  if (slug === 'washgo') {
+    return [
+      { title: '時事', body: '例如換季、下雨、連假，接到送洗和衣物照顧。' },
+      { title: '知識問答', body: '例如「羽絨衣可以送洗嗎」。' },
+      { title: '實戰案例', body: '例如一件衣服從收件到送回的過程。沒案例就先不產。' },
+      { title: '品牌現場', body: '用門市、衣物、作業照片來寫一篇。' },
+    ];
+  }
+  return [
+    { title: '時事', body: '例如租屋新制、租金補貼，接到房東房客真正會遇到的事。' },
+    { title: '知識問答', body: '例如「押金什麼時候可以扣」。' },
+    { title: '實戰案例', body: '例如一次報修怎麼留下紀錄。沒案例就先不產。' },
+    { title: '品牌現場', body: '用房屋、點交、修繕照片來寫一篇。' },
+  ];
+}
 
 const SOURCE_VALUES = new Set(SOURCE_OPTIONS.map((o) => o.value));
 
@@ -76,7 +101,7 @@ export function PostingTimes() {
         key: `${platform}-${hour}-${Date.now()}`,
         platform,
         hourTw: hour,
-        slotKind: 'source_news',
+        slotKind: 'source_knowledge',
         enabled: true,
       },
     ]);
@@ -107,7 +132,7 @@ export function PostingTimes() {
     <div>
       <PageHeader
         title={`${brand.name} 發文時段`}
-        subtitle="每一檔先選來源：時事、知識問答、實戰案例或品牌現場。沒有來源的時段不會產稿。官網長文請到官網工作台。"
+        subtitle="每一檔只要決定兩件事：幾點發，以及這篇要寫什麼。不確定就先選「知識問答」。"
         actions={
           <div style={{ display: 'flex', gap: 8 }}>
             <Link to={`/${brand.slug}/schedule`} style={{ textDecoration: 'none' }}>
@@ -126,6 +151,20 @@ export function PostingTimes() {
         </Card>
       )}
 
+      <Card style={{ marginBottom: 16 }}>
+        <strong style={{ fontSize: 14 }}>這一檔要寫什麼？</strong>
+        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '6px 0 10px', lineHeight: 1.7 }}>
+          不用想流量或主題名稱。選一種寫法即可。建議一天不要四種都開，先各挑一種輪流用。
+        </p>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {sourceGuide(brand.slug).map((item) => (
+            <p key={item.title} style={{ fontSize: 13, margin: 0, lineHeight: 1.6 }}>
+              <strong>{item.title}：</strong>{item.body}
+            </p>
+          ))}
+        </div>
+      </Card>
+
       <div className="grid-3" style={{ gap: 16 }}>
         {grouped.map((group) => (
           <Card key={group.id}>
@@ -140,6 +179,12 @@ export function PostingTimes() {
               {group.slots.map((slot) => (
                 <div
                   key={slot.key}
+                  style={{
+                    display: 'grid',
+                    gap: 6,
+                  }}
+                >
+                <div
                   style={{
                     display: 'grid',
                     gridTemplateColumns: '88px 1fr auto auto',
@@ -181,6 +226,10 @@ export function PostingTimes() {
                   >
                     刪除
                   </button>
+                </div>
+                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.5 }}>
+                  {SOURCE_OPTIONS.find((o) => o.value === slot.slotKind)?.hint}
+                </p>
                 </div>
               ))}
             </div>

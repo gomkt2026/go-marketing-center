@@ -23,7 +23,7 @@ import {
 } from '../../../_shared/brand-interview';
 
 function view(interview: InterviewRow | null) {
-  if (!interview) return null;
+  if (!interview || interview.messages.length === 0) return null;
   return {
     ...interview,
     progress: completeness(interview.collected),

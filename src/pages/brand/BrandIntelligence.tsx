@@ -75,6 +75,11 @@ export function BrandIntelligence() {
   const visibleTabs = TABS.filter((t) => isAdmin || (t.id !== 'image-prompt' && t.id !== 'raw'));
   const initialTab = visibleTabs.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab')! : 'interview';
   const [tab, setTab] = useState(initialTab);
+  const editTabs = visibleTabs.filter((t) => t.id !== 'interview');
+  const switchTab = (next: string) => {
+    setTab(next);
+    setSearchParams(next === 'interview' ? {} : { tab: next }, { replace: true });
+  };
   const [rules, setRules] = useState<BrandRule[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [assets, setAssets] = useState<BrandAsset[]>([]);
@@ -680,7 +685,9 @@ export function BrandIntelligence() {
     <div>
       <PageHeader
         title={`${brand.name} 品牌智慧`}
-        subtitle="小編可直接改各分頁。存檔立刻生效並記入草稿；發布後會留下這版改了哪些。"
+        subtitle={tab === 'interview'
+          ? 'AI 會問你缺的資料，聊完自動整理成發文、產圖、官網和客服都會用到的品牌資料。'
+          : '小編可直接改各分頁。存檔立刻生效並記入草稿；發布後會留下這版改了哪些。'}
         actions={
           <>
             <Badge tone="primary">已發布 v{version?.versionNumber ?? '-'}</Badge>
@@ -725,11 +732,22 @@ export function BrandIntelligence() {
       )}
 
       <Card style={{ padding: 0 }}>
-        <div style={{ padding: '4px 16px 0' }}>
-          <Tabs tabs={visibleTabs} active={tab} onChange={(next) => {
-            setTab(next);
-            setSearchParams(next === 'interview' ? {} : { tab: next }, { replace: true });
-          }} />
+        <div style={{ padding: '12px 16px 0', display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          {tab === 'interview' ? (
+            <>
+              <div style={{ fontSize: 13, color: 'var(--color-text-muted)', flex: 1 }}>
+                跟 AI 聊天就能建立或補齊品牌資料，不用一格一格填。
+              </div>
+              <Button variant="ghost" onClick={() => switchTab('core')}>手動編輯欄位</Button>
+            </>
+          ) : (
+            <>
+              <Button variant="ghost" onClick={() => switchTab('interview')}>← 回到 AI 問答</Button>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <Tabs tabs={editTabs} active={tab} onChange={switchTab} />
+              </div>
+            </>
+          )}
         </div>
         <div style={{ padding: 20 }}>
           <AnimatePresence mode="wait">

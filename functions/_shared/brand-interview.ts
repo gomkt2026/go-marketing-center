@@ -268,7 +268,7 @@ interface TurnResult {
 function systemPrompt(brandName: string, mode: InterviewMode): string {
   const fields = INTERVIEW_FIELDS.map((f) => `- ${f.key}：${f.label}${f.required ? '（必要）' : ''}`).join('\n');
   const modeRule = mode === 'backfill'
-    ? '這是「補資料模式」：品牌已經有一份資料（見 collected）。已經完整的欄位不要重問，只用一句話請對方確認；空白或太薄的欄位才正式提問。'
+    ? '這是「補資料模式」：品牌已經有一份資料（見 collected）。第一句話先用條列告訴對方「還缺哪幾項」（用中文欄位名稱，最多 6 項），說明大約幾題、幾分鐘，然後直接問第一題。已經完整的欄位不要重問；空白或太薄的欄位才正式提問。'
     : mode === 'tune'
       ? '這是「微調模式」：品牌資料已經建好。使用者會直接說要改什麼（例如語氣再活潑一點、新增一項服務），你只改他提到的欄位，改完用一句話說明改了哪裡。'
       : '這是「新建品牌」：從品牌名稱開始問。';
@@ -324,18 +324,21 @@ async function runTurn(
   if (!convo.length || convo[convo.length - 1].role !== 'user') {
     convo.push({ role: 'user', content: mode === 'backfill' ? '開始補資料' : mode === 'tune' ? '我想調整品牌資料' : '開始建立品牌' });
   }
-  const raw = await runWithUsage({ brandId: brand.id, feature: 'brand_interview' }, () => claudeChatJson<{
+  const missingLabels = INTERVIEW_FIELDS.filter((f) => missing.includes(f.key)).map((f) => f.label);
+  const ask = (model: string | undefined, timeoutMs: number) => runWithUsage({ brandId: brand.id, feature: 'brand_interview' }, () => claudeChatJson<{
     reply?: string; collected?: unknown; quickReplies?: unknown; done?: boolean;
   }>(env, {
-    model: env.ANTHROPIC_REASONING_MODEL ?? REASONING_MODEL,
+    model,
     temperature: 0.5,
     maxTokens: 3000,
-    timeoutMs: 60_000,
+    timeoutMs,
     messages: [
-      { role: 'system', content: `${systemPrompt(brand.name, mode)}\n\n${state}` },
+      { role: 'system', content: `${systemPrompt(brand.name, mode)}\n\n${state}\n還缺的欄位（中文）：${missingLabels.join('、') || '無'}` },
       ...convo,
     ],
   }));
+  // Sonnet 掛掉（退役、額度、逾時）時改用預設的 Haiku，問答不中斷
+  const raw = await ask(env.ANTHROPIC_REASONING_MODEL ?? REASONING_MODEL, 40_000).catch(() => ask(undefined, 25_000));
   const next = mergeProfile(collected, sanitizeProfile(raw.collected));
   return {
     reply: text(raw.reply, 1200) ?? '可以再多說一點嗎？',
@@ -376,13 +379,14 @@ export async function startInterview(
     WHERE brand_id = ${brand.id}::uuid AND status = 'active'
   `;
   const seed = mode === 'create' ? sanitizeProfile({ name: brand.name }) : await loadExistingProfile(env, brand.id);
+  // 先問到第一題才建紀錄，AI 失敗時不會留下沒有訊息的空問答
+  const turn = await runTurn(env, brand, mode, seed, []);
   const rows = await sql`
     INSERT INTO brand_interviews (brand_id, mode, collected, created_by)
     VALUES (${brand.id}::uuid, ${mode}, ${JSON.stringify(seed)}::jsonb, ${actorUserId}::uuid)
     RETURNING *
   `;
   const interview = mapInterview(rows[0] as Record<string, unknown>);
-  const turn = await runTurn(env, brand, mode, seed, []);
   const messages: InterviewMessage[] = [{ role: 'assistant', content: turn.reply, at: new Date().toISOString() }];
   await saveInterview(env, interview.id, messages, turn.collected, turn.quickReplies);
   return { ...interview, messages, collected: turn.collected, quickReplies: turn.quickReplies };

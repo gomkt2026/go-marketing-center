@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import {
@@ -102,6 +102,36 @@ function BrandCard({
   );
 }
 
+function ChatFrame({ header, children }: { header?: ReactNode; children: ReactNode }) {
+  return (
+    <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, overflow: 'hidden', minWidth: 0 }}>
+      <div style={{ padding: '10px 16px', borderBottom: '1px solid var(--color-border)', background: 'var(--color-bg-soft, #F6F6F3)', display: 'grid', gap: 8 }}>
+        <div style={{ fontWeight: 700, fontSize: 14 }}>AI 品牌顧問</div>
+        {header}
+      </div>
+      <div style={{ padding: 16, display: 'grid', gap: 12, minHeight: 280, alignContent: 'start' }}>{children}</div>
+    </div>
+  );
+}
+
+function Bubble({ role, children }: { role: 'user' | 'assistant'; children: ReactNode }) {
+  return (
+    <div style={{ display: 'flex', justifyContent: role === 'user' ? 'flex-end' : 'flex-start' }}>
+      <div style={{
+        maxWidth: '85%',
+        padding: '10px 14px',
+        borderRadius: 14,
+        fontSize: 14,
+        lineHeight: 1.7,
+        whiteSpace: 'pre-wrap',
+        background: role === 'user' ? 'var(--color-primary-soft)' : 'var(--color-bg-soft, #F6F6F3)',
+      }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: {
   slug: string;
   canEdit: boolean;
@@ -111,6 +141,7 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
   const [fields, setFields] = useState<InterviewField[]>([]);
   const [existing, setExisting] = useState<BrandProfile>({});
   const [existingProgress, setExistingProgress] = useState(0);
+  const [existingMissing, setExistingMissing] = useState<string[]>([]);
   const [interview, setInterview] = useState<BrandInterview | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -127,6 +158,7 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
       setFields(data.fields);
       setExisting(data.existing);
       setExistingProgress(data.existingProgress);
+      setExistingMissing(data.existingMissing);
       setInterview(data.interview);
     } catch (e) {
       setErrorText(e instanceof ApiError ? e.message : '品牌問答載入失敗');
@@ -207,38 +239,49 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
 
   if (loading) return <p style={{ fontSize: 14, color: 'var(--color-text-muted)' }}>載入中…</p>;
 
+  const labelOf = (key: string) => fields.find((f) => f.key === key)?.label ?? key;
+  const requiredKeys = new Set(fields.filter((f) => f.required).map((f) => f.key as string));
+
   if (!interview) {
     const hasData = existingProgress > 20;
+    const missingRequired = existingMissing.filter((k) => requiredKeys.has(k));
+    const missingOptional = existingMissing.filter((k) => !requiredKeys.has(k));
     return (
-      <div style={{ display: 'grid', gap: 16 }}>
-        {message && (
-          <div style={{ padding: 12, borderRadius: 8, background: 'var(--color-primary-soft)', fontSize: 14 }}>{message}</div>
-        )}
-        <div style={{ display: 'grid', gap: 8 }}>
-          <h3 style={{ fontSize: 17, margin: 0 }}>用聊天的方式建立品牌智慧</h3>
-          <p style={{ fontSize: 14, lineHeight: 1.7, margin: 0, color: 'var(--color-text-muted)' }}>
-            AI 會一題一題問：品牌名稱、創立故事、主要服務、客群、個性、Logo 和色系。聊完按「建立品牌智慧」，
-            系統會自動整理成品牌資料、產圖風格和第一批客服常見問題。之後要調整，直接跟 AI 說要改哪裡就好。
-          </p>
-          <div style={{ fontSize: 13 }}>
-            目前品牌資料完整度：<strong>{existingProgress}%</strong>
-          </div>
-        </div>
-        {canEdit && (
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="grid-split" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: 16, alignItems: 'start' }}>
+        <ChatFrame>
+          {message && <Bubble role="assistant">{message}</Bubble>}
+          <Bubble role="assistant">
             {hasData ? (
               <>
-                <Button disabled={busy} onClick={() => void start('backfill')}>{busy ? '準備中…' : '花 5 分鐘補齊品牌資料'}</Button>
-                <Button variant="secondary" disabled={busy} onClick={() => void start('tune')}>用對話微調</Button>
-                <Button variant="ghost" disabled={busy} onClick={() => void start('create')}>從頭重新建立</Button>
+                {`嗨！我是品牌顧問。這個品牌的資料目前完成 ${existingProgress}%。`}
+                {existingMissing.length > 0 ? (
+                  <>
+                    {'\n\n還缺這幾項：'}
+                    {missingRequired.map((k) => `\n・${labelOf(k)}（必要）`).join('')}
+                    {missingOptional.map((k) => `\n・${labelOf(k)}`).join('')}
+                    {`\n\n我一題一題問，大約 ${Math.max(2, Math.ceil(existingMissing.length * 0.6))} 分鐘。按下面「開始」就好。`}
+                  </>
+                ) : '\n\n資料都齊了。想改語氣、加服務或換色系，按「用對話微調」直接跟我說。'}
               </>
-            ) : (
-              <Button disabled={busy} onClick={() => void start('create')}>{busy ? '準備中…' : '開始品牌問答'}</Button>
-            )}
-          </div>
-        )}
-        {errorText && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{errorText}</p>}
-        {hasData && fields.length > 0 && (
+            ) : '嗨！我是品牌顧問。我會一題一題問你品牌名稱、在做什麼、主要服務、客群、個性和色系，大約 5 分鐘。聊完系統會自動整理好品牌資料、產圖風格和客服常見問題。'}
+          </Bubble>
+          {busy && <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>AI 正在準備第一題…</div>}
+          {canEdit && !busy && (
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {hasData ? (
+                <>
+                  {existingMissing.length > 0 && <Button onClick={() => void start('backfill')}>開始補資料</Button>}
+                  <Button variant={existingMissing.length > 0 ? 'secondary' : 'primary'} onClick={() => void start('tune')}>用對話微調</Button>
+                  <Button variant="ghost" onClick={() => void start('create')}>從頭重新建立</Button>
+                </>
+              ) : (
+                <Button onClick={() => void start('create')}>開始</Button>
+              )}
+            </div>
+          )}
+          {errorText && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{errorText}</p>}
+        </ChatFrame>
+        {fields.length > 0 && (
           <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, padding: 16 }}>
             <BrandCard profile={existing} fields={fields} existing={existing} showDiff={false} />
           </div>
@@ -252,30 +295,33 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
 
   return (
     <div className="grid-split" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: 16, alignItems: 'start' }}>
-      <div style={{ display: 'grid', gap: 12, minWidth: 0 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Badge tone="secondary">{modeLabel}</Badge>
-          <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>完成度 {interview.progress}%</span>
-          <div style={{ flex: 1, height: 6, background: 'var(--color-border)', borderRadius: 3, overflow: 'hidden' }}>
-            <div style={{ width: `${interview.progress}%`, height: '100%', background: 'var(--color-primary)' }} />
-          </div>
-        </div>
-        <div style={{ display: 'grid', gap: 10, maxHeight: 520, overflowY: 'auto', padding: 4 }}>
-          {interview.messages.map((m, i) => (
-            <div key={i} style={{ display: 'flex', justifyContent: m.role === 'user' ? 'flex-end' : 'flex-start' }}>
-              <div style={{
-                maxWidth: '85%',
-                padding: '10px 14px',
-                borderRadius: 14,
-                fontSize: 14,
-                lineHeight: 1.7,
-                whiteSpace: 'pre-wrap',
-                background: m.role === 'user' ? 'var(--color-primary-soft)' : 'var(--color-bg-soft, #F6F6F3)',
-              }}>
-                {m.imageUrl && <img src={m.imageUrl} alt="上傳的圖片" style={{ maxWidth: 140, maxHeight: 140, display: 'block', marginBottom: 6, borderRadius: 8 }} />}
-                {m.content}
+      <ChatFrame
+        header={(
+          <div style={{ display: 'grid', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <Badge tone="secondary">{modeLabel}</Badge>
+              <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>完成度 {interview.progress}%</span>
+              <div style={{ flex: 1, height: 6, background: 'var(--color-border)', borderRadius: 3, overflow: 'hidden' }}>
+                <div style={{ width: `${interview.progress}%`, height: '100%', background: 'var(--color-primary)' }} />
               </div>
             </div>
+            {interview.missing.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+                <span style={{ color: 'var(--color-text-muted)' }}>還缺：</span>
+                {interview.missing.map((k) => (
+                  <Badge key={k} tone={requiredKeys.has(k) ? 'accent' : 'default'}>{labelOf(k)}</Badge>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      >
+        <div style={{ display: 'grid', gap: 10, maxHeight: 460, overflowY: 'auto', padding: 4 }}>
+          {interview.messages.map((m, i) => (
+            <Bubble key={i} role={m.role}>
+              {m.imageUrl && <img src={m.imageUrl} alt="上傳的圖片" style={{ maxWidth: 140, maxHeight: 140, display: 'block', marginBottom: 6, borderRadius: 8 }} />}
+              {m.content}
+            </Bubble>
           ))}
           {busy && lastIsUser && <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>AI 正在想下一題…</div>}
           <div ref={bottomRef} />
@@ -318,7 +364,7 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
           </div>
         )}
         {errorText && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{errorText}</p>}
-      </div>
+      </ChatFrame>
 
       <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, padding: 16, display: 'grid', gap: 14 }}>
         <BrandCard profile={interview.collected} fields={fields} existing={existing} showDiff={interview.mode !== 'create'} />

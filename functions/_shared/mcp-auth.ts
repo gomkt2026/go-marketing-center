@@ -164,7 +164,10 @@ export function readMcpToken(request: Request): string | null {
   if (header) return header;
   const auth = request.headers.get('authorization') ?? '';
   const match = auth.match(/^Bearer\s+(\S+)/i);
-  return match?.[1]?.trim() || null;
+  if (match?.[1]?.trim()) return match[1].trim();
+  const raw = auth.trim();
+  if (raw.startsWith('gmc_')) return raw;
+  return null;
 }
 
 export async function authenticateMcp(env: Env, token: string | null): Promise<McpPrincipal | null> {

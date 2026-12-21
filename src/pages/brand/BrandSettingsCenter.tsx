@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -62,7 +62,27 @@ type IssuedConnectorSetup = {
   mcpUrl: string;
   mcpSteps: string[];
   systemInstructions: string;
+  verifyOk: boolean;
 };
+
+async function verifyMcpToken(mcpUrl: string, token: string): Promise<boolean> {
+  try {
+    const res = await fetch(mcpUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-api-key': token },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-03-26' },
+      }),
+    });
+    const data = await res.json() as { result?: { serverInfo?: unknown }; error?: { message?: string } };
+    return Boolean(data.result?.serverInfo && !data.error);
+  } catch {
+    return false;
+  }
+}
 
 async function copyText(id: string, text: string, onCopied: (id: string) => void, onError: (msg: string) => void) {
   try {
@@ -110,6 +130,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
   const [issued, setIssued] = useState<IssuedConnectorSetup | null>(null);
   const [copied, setCopied] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const issueGenRef = useRef(0);
 
   useEffect(() => { if (connector) setDraft(connector); }, [connector]);
 
@@ -132,17 +153,24 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
   });
 
   const issueKey = () => run(async () => {
+    const gen = ++issueGenRef.current;
     let target = connector;
     if (!target) target = (await brandSettingsApi.saveConnector(slug, { ...draft, agent })).connector;
     const res = await brandSettingsApi.issueKey(slug, target.id);
+    if (gen !== issueGenRef.current) return;
+    const verifyOk = await verifyMcpToken(res.setup.mcpUrl, res.token);
+    if (gen !== issueGenRef.current) return;
     setIssued({
       token: res.token,
       mcpUrl: res.setup.mcpUrl,
       mcpSteps: res.setup.mcpSteps,
       systemInstructions: res.setup.systemInstructions,
+      verifyOk,
     });
-    setMessage('金鑰只會顯示這一次，請依下方步驟貼到 Agent。');
-    await copyText('token', res.token, setCopied, setMessage);
+    setMessage(verifyOk
+      ? '金鑰只會顯示這一次，已通過 GO 連線測試，請依下方步驟貼到 Agent。'
+      : '這把金鑰伺服器驗證失敗（常見是連按兩次產生）。請只按一次「重新產生金鑰」再試。');
+    if (verifyOk) await copyText('token', res.token, setCopied, setMessage);
     onChanged();
   });
 
@@ -217,7 +245,12 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
       {message && <p style={{ fontSize: 13, margin: 0 }}>{message}</p>}
       {issued && (
         <div style={{ display: 'grid', gap: 12, padding: 14, borderRadius: 12, background: 'var(--color-bg-soft)' }}>
-          <div style={{ fontSize: 13, fontWeight: 700 }}>連到 GO 行銷中心（金鑰只顯示這一次）</div>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>
+            連到 GO 行銷中心（金鑰只顯示這一次）
+            <span style={{ marginLeft: 8, fontWeight: 600, color: issued.verifyOk ? 'var(--color-primary-dark)' : '#B85454' }}>
+              {issued.verifyOk ? '· 已通過連線測試' : '· 這把金鑰無效，請重新產生'}
+            </span>
+          </div>
           <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, lineHeight: 1.75 }}>
             {issued.mcpSteps.map((step) => <li key={step}>{step}</li>)}
           </ol>

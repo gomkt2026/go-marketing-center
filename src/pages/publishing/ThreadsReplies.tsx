@@ -58,7 +58,7 @@ function buildMusePatrolPrompt(params: {
   ].join('\n');
 }
 
-async function copyText(text: string): Promise<boolean> {
+async function copyText(text: string, fallbackEl?: HTMLElement | null): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -74,7 +74,15 @@ async function copyText(text: string): Promise<boolean> {
   area.select();
   const ok = document.execCommand('copy');
   area.remove();
-  return ok;
+  if (ok) return true;
+  if (fallbackEl) {
+    const range = document.createRange();
+    range.selectNodeContents(fallbackEl);
+    const selection = window.getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+  }
+  return false;
 }
 
 export function ThreadsReplies() {
@@ -335,9 +343,9 @@ export function ThreadsReplies() {
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    void copyText(musePrompt).then((ok) => {
+                    void copyText(musePrompt, document.getElementById('muse-patrol-prompt')).then((ok) => {
                       setCopiedPrompt(ok);
-                      setPatrolNotice(ok ? '已複製給 Muse 的設定文，請貼到 Muse 對話。' : '複製失敗，請手動選取文字');
+                      setPatrolNotice(ok ? '已複製給 Muse 的設定文，請貼到 Muse 對話。' : '複製失敗，已幫你選取設定文，請按 Cmd+C 再貼給 Muse');
                       window.setTimeout(() => setCopiedPrompt(false), 1600);
                     });
                   }}
@@ -348,7 +356,7 @@ export function ThreadsReplies() {
               <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '8px 0' }}>
                 依目前海巡時段產生。貼給 Muse 後，它會在這些時段定時來 GO 領任務。改時段並儲存後，這段文字會一起更新。
               </p>
-              <pre style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>{musePrompt}</pre>
+              <pre id="muse-patrol-prompt" style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>{musePrompt}</pre>
             </div>
           )}
           {editingPatrol ? (
@@ -836,7 +844,7 @@ export function ThreadsReplies() {
           {data?.canPatrol ? (
             <>
               <li>按「請 Muse 海巡」只會在 GO 建立任務，不會立刻搜尋。GO 不能直接叫醒 Muse。</li>
-              <li>要請 Muse 定時檢查任務，例如每 5 到 10 分鐘呼叫一次 <code>list_tasks</code>。有海巡任務就領取並執行。</li>
+              <li>要請 Muse 在海巡時段每 15 分鐘檢查一次 <code>list_tasks</code>。有海巡任務就領取並執行。</li>
               <li>定時檢查用的是 Muse 自己的資源與額度，不是 GO 的 Claude。GO 只接收 Muse 來問任務的小請求。</li>
               <li>Muse 搜到公開貼文並寫好回覆後，會出現在待審核。你核准後，再由 Muse 發出。</li>
               <li>舊的 GO 關鍵字搜尋、AI 產回覆、連結直接回覆已關閉。</li>

@@ -27,6 +27,7 @@ import { getMetaAccount, publishFacebookPost, publishFacebookVideo, publishInsta
 import { getXAccount, publishTweet, publishTweetThread, refreshXToken } from '../../../functions/_shared/x';
 import { resolvePublishableMedia, toPublicMediaUrl } from '../../../functions/_shared/media';
 import { processBrandReplyRound } from '../../../functions/_shared/threads-reply-round';
+import { dispatchDueMusePatrols, ensureMusePatrolSchema } from '../../../functions/_shared/threads-muse-replies';
 import { encryptToken, decryptToken } from '../../../functions/_shared/crypto';
 import { logActivity } from '../../../functions/_shared/activity';
 import { fetchGoogleNews, fetchTaiwanNews } from '../../../functions/_shared/sources';
@@ -1308,13 +1309,25 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
     }
   }
 
+  try {
+    await ensureMusePatrolSchema(env);
+    await dispatchDueMusePatrols(env);
+  } catch (e) {
+    console.error('[patrol] Muse 海巡派單失敗', e);
+  }
+
   if (!(twHour >= 2 && twHour < 6) && !isTopOfHour) {
     const sql = getSql(env);
+    await ensureMusePatrolSchema(env);
     const brands = await sql`
       SELECT b.id, b.slug, b.name
       FROM brands b
       WHERE b.is_active = true
         AND b.slug = ANY(${autoPostSlugs()}::text[])
+        AND NOT EXISTS (
+          SELECT 1 FROM brand_agent_connectors c
+          WHERE c.brand_id = b.id AND c.agent = 'muse' AND c.enabled AND NOT c.paused AND c.can_patrol
+        )
       ORDER BY b.slug
     `;
     for (const brand of brands as { id: string; slug: string; name: string }[]) {

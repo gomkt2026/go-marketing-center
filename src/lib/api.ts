@@ -968,6 +968,10 @@ export const api = {
       canSearchPublic: boolean | null;
       autoReplyReady: boolean;
       museReplyReady?: boolean;
+      canPatrol?: boolean;
+      patrolTimes?: string[];
+      patrolDailyCount?: number;
+      patrolKeywords?: string[];
       blockReason: string | null;
       searchHits?: import('@/types').ThreadsKeywordHit[];
       scanKeywords?: string[];
@@ -1021,9 +1025,15 @@ export const api = {
 
   actThreadReply: (slug: string, body: {
     id?: string;
-    action: 'approve' | 'skip' | 'scan' | 'set-auto-reply' | 'demo-reply' | 'generate-reply';
+    action: 'approve' | 'skip' | 'scan' | 'set-auto-reply' | 'demo-reply' | 'generate-reply' | 'save-patrol';
     replyText?: string;
     autoReply?: boolean;
+    canPatrol?: boolean;
+    patrolTimes?: string[];
+    patrolDailyCount?: number;
+    patrolKeywords?: string[];
+    replyDailyCap?: number;
+    replyHourlyCap?: number;
     postId?: string;
     permalink?: string | null;
     username?: string | null;
@@ -1845,6 +1855,7 @@ export interface AgentConnector {
   canPost: boolean;
   canDraft: boolean;
   canReply: boolean;
+  canPatrol: boolean;
   platforms: string[];
   monthlyPostQuota: number;
   priority: number;

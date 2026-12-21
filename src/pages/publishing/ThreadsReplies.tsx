@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -43,11 +43,32 @@ export function ThreadsReplies() {
   const [draftReplies, setDraftReplies] = useState<Record<string, string>>({});
   const [generated, setGenerated] = useState<Record<string, { logic: string; drafts: ThreadsReplyDraft[] }>>({});
   const [generatingId, setGeneratingId] = useState<string | null>(null);
+  const [patrolDraft, setPatrolDraft] = useState({
+    canPatrol: false,
+    times: '10:00, 16:00',
+    dailyCount: 2,
+    keywords: '',
+    dailyCap: 12,
+    hourlyCap: 5,
+  });
+  const [savingPatrol, setSavingPatrol] = useState(false);
 
   const { data, loading, error, reload } = useAsyncData(
     () => slug ? api.threadReplies(slug, tab) : Promise.reject(new Error('no slug')),
     [slug, tab],
   );
+
+  useEffect(() => {
+    if (!data) return;
+    setPatrolDraft({
+      canPatrol: !!data.canPatrol,
+      times: (data.patrolTimes ?? ['10:00', '16:00']).join(', '),
+      dailyCount: data.patrolDailyCount ?? 2,
+      keywords: (data.patrolKeywords ?? []).join('、'),
+      dailyCap: data.replyDailyCap,
+      hourlyCap: data.replyHourlyCap,
+    });
+  }, [data]);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
 
@@ -158,7 +179,7 @@ export function ThreadsReplies() {
     try {
       const res = await api.actThreadReply(slug, { id: target.id, action, replyText });
       setMessage(action === 'approve'
-        ? `已發布回覆${res.permalink ? `:${res.permalink}` : ''}`
+        ? (res.status === 'approved' ? (res.detail ?? '已核准，等 Muse 發出') : `已發布回覆${res.permalink ? `:${res.permalink}` : ''}`)
         : '已略過這則貼文');
       setEditingId(null);
       reload();
@@ -180,6 +201,57 @@ export function ThreadsReplies() {
           </Link>
         }
       />
+
+      {data && (
+        <Card style={{ marginBottom: 14 }}>
+          <strong style={{ fontSize: 14 }}>Threads 海巡</strong>
+          <p style={{ fontSize: 13, marginTop: 6, color: 'var(--color-text-muted)' }}>
+            Muse 依時段去搜公開貼文並寫回覆，全部先回 GO 審核。核准後由 Muse 發出。回覆客人請到客服資料庫設定。
+          </p>
+          <div style={{ display: 'grid', gap: 10, marginTop: 10, fontSize: 14 }}>
+            <label>
+              <input
+                type="checkbox"
+                checked={patrolDraft.canPatrol}
+                onChange={(e) => setPatrolDraft((d) => ({ ...d, canPatrol: e.target.checked }))}
+              /> 開啟 Muse Threads 海巡
+            </label>
+            <label>每天次數
+              <input type="number" min={1} max={6} value={patrolDraft.dailyCount} onChange={(e) => setPatrolDraft((d) => ({ ...d, dailyCount: Number(e.target.value) || 1 }))} style={{ marginLeft: 8, width: 64 }} />
+            </label>
+            <label>海巡時段（台灣時間，逗號分隔，例如 10:00, 16:00）
+              <input value={patrolDraft.times} onChange={(e) => setPatrolDraft((d) => ({ ...d, times: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
+            </label>
+            <label>關鍵字（頓號或逗號分隔）
+              <input value={patrolDraft.keywords} onChange={(e) => setPatrolDraft((d) => ({ ...d, keywords: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
+            </label>
+            <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+              <label>每小時上限 <input type="number" min={1} max={20} value={patrolDraft.hourlyCap} onChange={(e) => setPatrolDraft((d) => ({ ...d, hourlyCap: Number(e.target.value) || 5 }))} style={{ width: 64 }} /></label>
+              <label>每天上限 <input type="number" min={1} max={50} value={patrolDraft.dailyCap} onChange={(e) => setPatrolDraft((d) => ({ ...d, dailyCap: Number(e.target.value) || 12 }))} style={{ width: 64 }} /></label>
+            </div>
+            <Button
+              disabled={savingPatrol}
+              onClick={() => {
+                if (!slug) return;
+                setSavingPatrol(true);
+                void api.actThreadReply(slug, {
+                  action: 'save-patrol',
+                  canPatrol: patrolDraft.canPatrol,
+                  patrolDailyCount: patrolDraft.dailyCount,
+                  patrolTimes: patrolDraft.times.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
+                  patrolKeywords: patrolDraft.keywords.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
+                  replyDailyCap: patrolDraft.dailyCap,
+                  replyHourlyCap: patrolDraft.hourlyCap,
+                }).then((res) => { setMessage(res.detail ?? '已儲存'); reload(); })
+                  .catch((e) => setMessage(`儲存失敗:${e instanceof Error ? e.message : '未知錯誤'}`))
+                  .finally(() => setSavingPatrol(false));
+              }}
+            >
+              {savingPatrol ? '儲存中...' : '儲存海巡設定'}
+            </Button>
+          </div>
+        </Card>
+      )}
 
       {data && (
         <Card style={{ marginBottom: 14, borderLeft: `4px solid ${data.autoReplyReady && data.autoReply ? 'var(--color-primary)' : 'var(--color-border)'}` }}>
@@ -284,8 +356,8 @@ export function ThreadsReplies() {
         <Card style={{ marginBottom: 12, borderLeft: '4px solid var(--color-danger, #b42318)' }}>
           <p style={{ fontSize: 13 }}>
             {data.replied1h >= data.replyHourlyCap
-              ? `本小時已達上限 ${data.replyHourlyCap} 則,請等下一個時段再核准或等待自動回覆。`
-              : `近 24 小時已達每日上限 ${data.replyDailyCap} 則。`}
+              ? `本小時已達上限 ${data.replyHourlyCap} 則。已核准的回覆會先留著，下一時段再由 Muse 發出。`
+              : `近 24 小時已達上限 ${data.replyDailyCap} 則。已核准的回覆會先留著。`}
           </p>
         </Card>
       )}
@@ -581,15 +653,15 @@ export function ThreadsReplies() {
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {isEditing ? (
                       <>
-                        <Button variant="primary" disabled={busy || capReached} onClick={() => void act(t, 'approve', editText)}>
-                          {busy ? '發布中...' : '發布修改後的回覆'}
+                        <Button variant="primary" disabled={busy || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve', editText)}>
+                          {busy ? '處理中...' : data.canPatrol ? '核准修改後的回覆' : '發布修改後的回覆'}
                         </Button>
                         <Button variant="ghost" onClick={() => setEditingId(null)}>取消編輯</Button>
                       </>
                     ) : (
                       <>
-                        <Button variant="primary" disabled={busy || capReached} onClick={() => void act(t, 'approve')}>
-                          {busy ? '發布中...' : '核准並發布'}
+                        <Button variant="primary" disabled={busy || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve')}>
+                          {busy ? '處理中...' : data.canPatrol ? '核准，等 Muse 發出' : '核准並發布'}
                         </Button>
                         <Button
                           variant="ghost"

@@ -25,16 +25,53 @@ export interface MuseReplyBrief {
   dailyCap: number;
   slotsRemaining24h: number;
   autoReply: boolean;
+  patrolTimes: string[];
+  patrolDailyCount: number;
   instructions: string[];
+}
+
+let patrolSchemaReady = false;
+
+export async function ensureMusePatrolSchema(env: Env): Promise<void> {
+  if (patrolSchemaReady) return;
+  const sql = getSql(env);
+  await sql`ALTER TABLE brand_agent_connectors ADD COLUMN IF NOT EXISTS can_patrol BOOLEAN NOT NULL DEFAULT false`;
+  await sql`ALTER TABLE brand_social_accounts ADD COLUMN IF NOT EXISTS patrol_times TEXT[] NOT NULL DEFAULT ARRAY['10:00', '16:00']`;
+  await sql`ALTER TABLE brand_social_accounts ADD COLUMN IF NOT EXISTS patrol_daily_count INT NOT NULL DEFAULT 2`;
+  await sql`ALTER TABLE brand_social_accounts ADD COLUMN IF NOT EXISTS patrol_keywords TEXT[]`;
+  patrolSchemaReady = true;
+}
+
+export function normalizePatrolTimes(raw: unknown, dailyCount = 2): string[] {
+  const count = Math.max(1, Math.min(6, Math.round(dailyCount) || 2));
+  const list = Array.isArray(raw) ? raw : [];
+  const times = list
+    .map((item) => String(item ?? '').trim())
+    .filter((item) => /^([01]\d|2[0-3]):[0-5]\d$/.test(item));
+  const unique = [...new Set(times)].slice(0, count);
+  while (unique.length < count) {
+    const fallback = ['10:00', '16:00', '12:00', '20:00', '09:00', '18:00'][unique.length] ?? '10:00';
+    if (!unique.includes(fallback)) unique.push(fallback);
+    else unique.push(`${String(8 + unique.length).padStart(2, '0')}:00`);
+  }
+  return unique.sort();
+}
+
+export function normalizePatrolKeywords(raw: unknown, brandSlug: string, brandName: string): string[] {
+  const fallback = THREADS_REPLY_KEYWORDS[brandSlug] ?? [brandName];
+  const list = Array.isArray(raw) ? raw : [];
+  const keywords = list.map((item) => String(item ?? '').trim()).filter(Boolean).slice(0, 20);
+  return keywords.length ? keywords : fallback;
 }
 
 export async function getMuseReplyConnector(env: Env, brandId: string): Promise<{
   id: string; mcpKeyId: string | null;
 } | null> {
+  await ensureMusePatrolSchema(env);
   const sql = getSql(env);
   const rows = await sql`
     SELECT id, mcp_key_id FROM brand_agent_connectors
-    WHERE brand_id = ${brandId}::uuid AND agent = 'muse' AND enabled AND NOT paused AND can_reply
+    WHERE brand_id = ${brandId}::uuid AND agent = 'muse' AND enabled AND NOT paused AND can_patrol
     LIMIT 1
   `;
   const row = rows[0] as { id: string; mcp_key_id: string | null } | undefined;
@@ -43,8 +80,9 @@ export async function getMuseReplyConnector(env: Env, brandId: string): Promise<
 
 export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: string, brandName: string): Promise<MuseReplyBrief> {
   const sql = getSql(env);
+  await ensureMusePatrolSchema(env);
   const accRows = await sql`
-    SELECT account_name, auto_reply, reply_daily_cap, reply_hourly_cap
+    SELECT account_name, auto_reply, reply_daily_cap, reply_hourly_cap, patrol_times, patrol_daily_count, patrol_keywords
     FROM brand_social_accounts
     WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary
     LIMIT 1
@@ -52,11 +90,13 @@ export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: 
   const acc = accRows[0] as {
     account_name: string | null; auto_reply: boolean;
     reply_daily_cap: number | null; reply_hourly_cap: number | null;
+    patrol_times: string[] | null; patrol_daily_count: number | null; patrol_keywords: string[] | null;
   } | undefined;
   const quota = await getReplyQuotaState(env, brandId);
   const dailyCap = clampReplyDailyCap(acc?.reply_daily_cap);
   const hourlyCap = clampReplyHourlyCap(acc?.reply_hourly_cap);
-  const keywords = THREADS_REPLY_KEYWORDS[brandSlug] ?? [brandName];
+  const patrolDailyCount = Math.max(1, Math.min(6, Number(acc?.patrol_daily_count ?? 2) || 2));
+  const keywords = normalizePatrolKeywords(acc?.patrol_keywords, brandSlug, brandName);
   const guide = getThreadsReplyGuide(brandSlug);
   const slotsRemaining24h = Math.max(0, dailyCap - quota.replied24h);
   return {
@@ -70,14 +110,17 @@ export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: 
     hourlyCap,
     dailyCap,
     slotsRemaining24h,
-    autoReply: !!acc?.auto_reply,
+    autoReply: false,
+    patrolTimes: normalizePatrolTimes(acc?.patrol_times, patrolDailyCount),
+    patrolDailyCount,
     instructions: [
       '用你在 Threads 上的能力搜尋關鍵字相關的公開貼文（GO 官方 keyword_search 沒過審時由你代勞）。',
       '不要回覆 @' + (acc?.account_name ?? '自家帳號') + ' 自己的文、不要回超過 7 天的舊文。',
       '覺得值得互動就 decision=reply 並寫 reply_text（30–90 字、品牌口吻）；不值得就 decision=skip。',
-      `近 24 小時最多再發 ${slotsRemaining24h} 則（上限 ${dailyCap}），超過就只 submit 成 pending 不要 publish。`,
+      'submit 之後一律進 GO 待審核，不要自己 publish。',
+      `近 24 小時還可發 ${slotsRemaining24h} 則（上限 ${dailyCap}）。若已達上限，GO 會警示，已核准的稿先留著。`,
       '回覆不可有連結、優惠、私訊我、系統測試句。',
-      'submit 完若要立刻發出且品牌已開自動回覆，再呼叫 publish_threads_reply（每次一則）。',
+      'GO 核准後，再呼叫 list_approved_threads_replies，逐則 publish_threads_reply。',
     ],
   };
 }
@@ -180,17 +223,98 @@ export async function musePublishReply(
   }
   if (!targetId) return { ok: false, error: '找不到這則回覆目標' };
 
+  const statusRows = await sql`
+    SELECT status FROM threads_reply_targets
+    WHERE id = ${targetId}::uuid AND brand_id = ${brandId}::uuid
+    LIMIT 1
+  `;
+  const status = (statusRows[0] as { status: string } | undefined)?.status;
+  if (status !== 'approved') return { ok: false, error: '這則還沒經 GO 核准，先不要發' };
+
   const result = await publishReplyTarget(env, { targetId, account });
   if (!result.ok) return { ok: false, error: result.error };
   return { ok: true, permalink: result.replyPermalink ?? null };
 }
 
+export async function savePatrolSettings(env: Env, brandId: string, input: {
+  canPatrol?: boolean;
+  patrolTimes?: string[];
+  patrolDailyCount?: number;
+  patrolKeywords?: string[];
+  replyDailyCap?: number;
+  replyHourlyCap?: number;
+}): Promise<void> {
+  await ensureMusePatrolSchema(env);
+  const sql = getSql(env);
+  if (typeof input.canPatrol === 'boolean') {
+    await sql`
+      UPDATE brand_agent_connectors
+      SET can_patrol = ${input.canPatrol}, updated_at = now()
+      WHERE brand_id = ${brandId}::uuid AND agent = 'muse'
+    `;
+  }
+  const count = Math.max(1, Math.min(6, Math.round(input.patrolDailyCount ?? 2) || 2));
+  const times = input.patrolTimes ? normalizePatrolTimes(input.patrolTimes, count) : null;
+  const keywords = input.patrolKeywords
+    ? input.patrolKeywords.map((k) => k.trim()).filter(Boolean).slice(0, 20)
+    : null;
+  await sql`
+    UPDATE brand_social_accounts
+    SET
+      patrol_daily_count = COALESCE(${input.patrolDailyCount != null ? count : null}, patrol_daily_count),
+      patrol_times = COALESCE(${times}::text[], patrol_times),
+      patrol_keywords = COALESCE(${keywords}::text[], patrol_keywords),
+      reply_daily_cap = COALESCE(${input.replyDailyCap != null ? Math.max(1, Math.min(50, Math.round(input.replyDailyCap))) : null}, reply_daily_cap),
+      reply_hourly_cap = COALESCE(${input.replyHourlyCap != null ? Math.max(1, Math.min(20, Math.round(input.replyHourlyCap))) : null}, reply_hourly_cap)
+    WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary
+  `;
+}
+
+export async function approveReplyForMuse(env: Env, params: {
+  brandId: string; targetId: string; userId: string; replyText?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const sql = getSql(env);
+  const text = params.replyText?.trim() || null;
+  if (text) {
+    const issue = replyTextIssue(text);
+    if (issue) return { ok: false, error: issue };
+  }
+  const rows = await sql`
+    UPDATE threads_reply_targets
+    SET status = 'approved',
+        reply_text = COALESCE(${text}, reply_text),
+        reviewed_by_user_id = ${params.userId}::uuid,
+        updated_at = now()
+    WHERE id = ${params.targetId}::uuid AND brand_id = ${params.brandId}::uuid
+      AND status IN ('pending', 'failed', 'approved')
+    RETURNING id
+  `;
+  if (!rows.length) return { ok: false, error: '這則目前不能核准' };
+  return { ok: true };
+}
+
+export async function listApprovedMuseReplies(env: Env, brandId: string) {
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT id, target_post_id, target_permalink, target_username, target_text, reply_text, source_keyword, updated_at
+    FROM threads_reply_targets
+    WHERE brand_id = ${brandId}::uuid AND status = 'approved'
+    ORDER BY updated_at ASC
+    LIMIT 20
+  `;
+  return rows as Array<{
+    id: string; target_post_id: string; target_permalink: string | null; target_username: string | null;
+    target_text: string | null; reply_text: string | null; source_keyword: string; updated_at: string;
+  }>;
+}
+
 const MUSE_SCAN_INSTRUCTION = `Threads 熱門回覆（Muse 海巡）：
-1. 呼叫 get_threads_reply_brief 看關鍵字、品牌口吻、24h 還能發幾則。
+1. 呼叫 get_threads_reply_brief 看關鍵字、品牌口吻、海巡時段與 24h 還能發幾則。
 2. 到 Threads 搜尋這些關鍵字的公開貼文，挑值得互動的（不要自家帳號、不要太舊）。
-3. 用 submit_threads_reply_candidates 提交；要回就帶 reply_text。
-4. 若 brief 寫 autoReply=true 且還有額度，對要發的候選再呼叫 publish_threads_reply（一則一則）。
-5. 完成後 report_progress status=done。`;
+3. 用 submit_threads_reply_candidates 提交；要回就帶 reply_text。提交後一律等 GO 審核，不要自己 publish。
+4. 之後呼叫 list_approved_threads_replies，只對已核准的稿逐則 publish_threads_reply。
+5. 若 GO 警示已達上限，該則保持已核准，下一時段再發。
+6. 完成後 report_progress status=done。`;
 
 export async function dispatchMuseThreadsScan(
   env: Env,
@@ -221,4 +345,58 @@ export async function dispatchMuseThreadsScan(
             ${MUSE_SCAN_INSTRUCTION}, ${creator}::uuid)
   `;
   return { dispatched: true, detail: '已請 Muse 去 Threads 搜尋相關貼文，完成後會出現在待審核' };
+}
+
+function taipeiParts(now = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Taipei',
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(now);
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
+  return {
+    day: `${pick('year')}-${pick('month')}-${pick('day')}`,
+    minutes: Number(pick('hour')) * 60 + Number(pick('minute')),
+  };
+}
+
+function slotMinutes(slot: string): number {
+  const [h, m] = slot.split(':').map((n) => Number(n));
+  return h * 60 + m;
+}
+
+export async function dispatchDueMusePatrols(env: Env): Promise<number> {
+  await ensureMusePatrolSchema(env);
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT b.id, b.slug, b.name, a.patrol_times, a.patrol_daily_count
+    FROM brands b
+    JOIN brand_agent_connectors c ON c.brand_id = b.id AND c.agent = 'muse' AND c.enabled AND NOT c.paused AND c.can_patrol
+    LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
+    WHERE b.is_active = true
+  ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null }>;
+  const now = taipeiParts();
+  let dispatched = 0;
+  for (const brand of rows) {
+    const count = Math.max(1, Math.min(6, Number(brand.patrol_daily_count ?? 2) || 2));
+    const times = normalizePatrolTimes(brand.patrol_times, count);
+    const due = times.find((slot) => {
+      const start = slotMinutes(slot);
+      return now.minutes >= start && now.minutes < start + 30;
+    });
+    if (!due) continue;
+    const existing = await sql`
+      SELECT id FROM agent_tasks
+      WHERE brand_id = ${brand.id}::uuid AND agent = 'muse' AND kind = 'reply'
+        AND instruction LIKE '%Threads 熱門回覆%'
+        AND created_at >= (${now.day}::date + ${due}::time) AT TIME ZONE 'Asia/Taipei'
+      LIMIT 1
+    `;
+    if (existing.length) continue;
+    const result = await dispatchMuseThreadsScan(env, {
+      brandId: brand.id, brandSlug: brand.slug, brandName: brand.name,
+    });
+    if (result.dispatched) dispatched += 1;
+  }
+  return dispatched;
 }

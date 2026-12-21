@@ -529,7 +529,7 @@ function ReplyCard({
               replyId: reply.id,
               replyText: draft || reply.replyText || undefined,
             });
-            return res.permalink ? `已回覆:${res.permalink}` : '已發布回覆';
+            return res.detail ?? (res.permalink ? `已回覆:${res.permalink}` : '已發布回覆');
           })}
         >
           發

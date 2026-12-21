@@ -13,10 +13,14 @@ import { lintCaption } from './caption-lint';
 import { loadExistingProfile } from './brand-interview';
 import {
   buildMuseReplyBrief,
+  ensureMusePatrolSchema,
   ingestMuseReplyCandidates,
+  listApprovedMuseReplies,
   musePublishReply,
   type MuseReplyCandidate,
 } from './threads-muse-replies';
+import { getReplyQuotaState, replyQuotaIssue } from './threads-replies';
+import { getThreadsAccount } from './threads';
 
 export type AgentKind = 'muse' | 'grokbot';
 export type TaskKind = 'instruction' | 'post' | 'draft' | 'reply' | 'card' | 'video';
@@ -35,6 +39,7 @@ export interface AgentConnector {
   canPost: boolean;
   canDraft: boolean;
   canReply: boolean;
+  canPatrol: boolean;
   platforms: string[];
   monthlyPostQuota: number;
   priority: number;
@@ -59,6 +64,7 @@ function mapConnector(row: Record<string, unknown>): AgentConnector {
     canPost: Boolean(row.can_post),
     canDraft: Boolean(row.can_draft),
     canReply: Boolean(row.can_reply),
+    canPatrol: Boolean(row.can_patrol),
     platforms: Array.isArray(row.platforms) ? (row.platforms as string[]) : [],
     monthlyPostQuota: Number(row.monthly_post_quota ?? 0),
     priority: Number(row.priority ?? 10),
@@ -75,6 +81,7 @@ function mapConnector(row: Record<string, unknown>): AgentConnector {
 
 export async function listConnectors(env: Env, brandIds: string[]): Promise<AgentConnector[]> {
   if (!brandIds.length) return [];
+  await ensureMusePatrolSchema(env);
   const sql = getSql(env);
   const rows = await sql`
     SELECT c.*, k.key_prefix,
@@ -90,6 +97,7 @@ export async function listConnectors(env: Env, brandIds: string[]): Promise<Agen
 }
 
 export async function getConnector(env: Env, connectorId: string): Promise<AgentConnector | null> {
+  await ensureMusePatrolSchema(env);
   const sql = getSql(env);
   const rows = await sql`
     SELECT c.*, k.key_prefix, 0 AS posts_this_month
@@ -107,6 +115,7 @@ export interface ConnectorInput {
   canPost?: boolean;
   canDraft?: boolean;
   canReply?: boolean;
+  canPatrol?: boolean;
   platforms?: string[];
   monthlyPostQuota?: number;
   priority?: number;
@@ -119,22 +128,32 @@ export interface ConnectorInput {
 const VALID_PLATFORMS = ['threads', 'facebook', 'instagram'];
 
 export async function saveConnector(env: Env, brandId: string, input: ConnectorInput): Promise<AgentConnector> {
+  await ensureMusePatrolSchema(env);
   const sql = getSql(env);
-  const platforms = (input.platforms ?? VALID_PLATFORMS).filter((p) => VALID_PLATFORMS.includes(p));
+  const existingRows = await sql`
+    SELECT * FROM brand_agent_connectors WHERE brand_id = ${brandId}::uuid AND agent = ${input.agent} LIMIT 1
+  `;
+  const existing = existingRows[0] as Record<string, unknown> | undefined;
+  const platforms = (input.platforms ?? (existing?.platforms as string[] | undefined) ?? VALID_PLATFORMS)
+    .filter((p) => VALID_PLATFORMS.includes(p));
   const policy: ReplyPolicy = input.replyPolicy && ['review_all', 'review_risky', 'auto'].includes(input.replyPolicy)
     ? input.replyPolicy
-    : 'review_all';
+    : ((existing?.reply_policy as ReplyPolicy | undefined) ?? 'review_all');
+  const canPost = input.canPost ?? (existing ? Boolean(existing.can_post) : true);
+  const canDraft = input.canDraft ?? (existing ? Boolean(existing.can_draft) : input.agent === 'grokbot');
+  const canReply = input.canReply ?? (existing ? Boolean(existing.can_reply) : false);
+  const canPatrol = input.canPatrol ?? (existing ? Boolean(existing.can_patrol) : false);
   const rows = await sql`
     INSERT INTO brand_agent_connectors (
-      brand_id, agent, label, external_agent_id, can_post, can_draft, can_reply,
+      brand_id, agent, label, external_agent_id, can_post, can_draft, can_reply, can_patrol,
       platforms, monthly_post_quota, priority, claim_timeout_min, reply_policy, enabled, paused
     ) VALUES (
-      ${brandId}::uuid, ${input.agent}, ${input.label?.trim() || null}, ${input.externalAgentId?.trim() || null},
-      ${input.canPost ?? true}, ${input.canDraft ?? input.agent === 'grokbot'}, ${input.canReply ?? input.agent === 'grokbot'},
-      ${platforms}::text[], ${Math.max(0, Math.round(input.monthlyPostQuota ?? 0))},
-      ${Math.max(1, Math.min(99, Math.round(input.priority ?? 10)))},
-      ${Math.max(5, Math.min(720, Math.round(input.claimTimeoutMin ?? 30)))},
-      ${policy}, ${input.enabled ?? true}, ${input.paused ?? false}
+      ${brandId}::uuid, ${input.agent}, ${input.label?.trim() || (existing?.label as string | null) || null}, ${input.externalAgentId?.trim() || (existing?.external_agent_id as string | null) || null},
+      ${canPost}, ${canDraft}, ${canReply}, ${canPatrol},
+      ${platforms}::text[], ${Math.max(0, Math.round(input.monthlyPostQuota ?? Number(existing?.monthly_post_quota ?? 0)))},
+      ${Math.max(1, Math.min(99, Math.round(input.priority ?? Number(existing?.priority ?? 10))))},
+      ${Math.max(5, Math.min(720, Math.round(input.claimTimeoutMin ?? Number(existing?.claim_timeout_min ?? 30))))},
+      ${policy}, ${input.enabled ?? (existing ? Boolean(existing.enabled) : true)}, ${input.paused ?? (existing ? Boolean(existing.paused) : false)}
     )
     ON CONFLICT (brand_id, agent) DO UPDATE SET
       label = EXCLUDED.label,
@@ -142,6 +161,7 @@ export async function saveConnector(env: Env, brandId: string, input: ConnectorI
       can_post = EXCLUDED.can_post,
       can_draft = EXCLUDED.can_draft,
       can_reply = EXCLUDED.can_reply,
+      can_patrol = EXCLUDED.can_patrol,
       platforms = EXCLUDED.platforms,
       monthly_post_quota = EXCLUDED.monthly_post_quota,
       priority = EXCLUDED.priority,
@@ -198,8 +218,8 @@ function connectorAbilityLines(connector: AgentConnector): string[] {
     connector.canPost ? '代發 GO 排好的貼文（list_ready_posts → claim_post → report_publish_result）' : '',
     connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
-    connector.agent === 'muse' && connector.canReply
-      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → submit_threads_reply_candidates → publish_threads_reply（24h 上限見 brief）'
+    connector.agent === 'muse' && connector.canPatrol
+      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → submit_threads_reply_candidates 送 GO 審核 → 核准後 list_approved_threads_replies → publish_threads_reply'
       : '',
     '接 GO 主控台派的任務（list_tasks → claim_task → report_progress / report_asset）',
     '做圖卡與短影音：kind 是 card 或 video 的任務，claim_task 會給 brief（品牌色、Logo、產圖風格、貼文內文），照 brief 做，交件用 report_asset，再 report_progress status=needs_review',
@@ -213,9 +233,10 @@ export function buildAgentSystemInstructions(brand: { name: string }, connector:
     '- 開工先呼叫 get_brand_context 讀品牌語氣，不要自己編品牌資料、數字或優惠。',
     ...abilities.map((a) => `- ${a}`),
     '- 每做完一步就 report_progress，讓 GO 主控台看得到進度。',
-    '- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。',
+    connector.canReply ? '- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。' : '',
+    connector.canPatrol ? '- Threads 海巡提交後一律等 GO 審核；核准後再 publish_threads_reply。達上限時先留著，不要重送。' : '',
     '- 發完文一定要 report_publish_result，之後每天回報一次 report_metrics。',
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 export interface ConnectorSetupGuide {
@@ -555,8 +576,13 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'list_approved_threads_replies',
+    description: '（Muse）列出 GO 已核准、尚未發出的 Threads 回覆。核准後才能 publish_threads_reply。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
     name: 'publish_threads_reply',
-    description: '（Muse）透過 GO 已連線的 Threads 帳號發布一則待發回覆。會檢查 24h 上限。',
+    description: '（Muse）發布一則 GO 已核准的 Threads 回覆。未核准會拒絕；達上限會警示並保留已核准狀態。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -716,7 +742,7 @@ export async function callAgentTool(
       payload: {
         summary: `已連上 GO 行銷中心：${(brand[0] as { name: string } | undefined)?.name ?? brandSlug} × ${AGENT_LABEL[agent]}`,
         paused: connector.paused,
-        abilities: { post: connector.canPost, draft: connector.canDraft, reply: connector.canReply, platforms: connector.platforms },
+        abilities: { post: connector.canPost, draft: connector.canDraft, reply: connector.canReply, patrol: connector.canPatrol, platforms: connector.platforms },
         replyPolicy: connector.replyPolicy,
       },
     };
@@ -858,6 +884,7 @@ export async function callAgentTool(
   }
 
   if (name === 'answer_customer') {
+    if (!connector.canReply) return { ok: false, brandSlug, payload: { error: '這個 Agent 沒有回覆客人權限' } };
     const question = str(args.question, 2000);
     const channel = str(args.channel, 40) || 'unknown';
     if (!question) return { ok: false, brandSlug, payload: { error: '沒有問題內容' } };
@@ -927,6 +954,7 @@ export async function callAgentTool(
   }
 
   if (name === 'create_ticket') {
+    if (!connector.canReply) return { ok: false, brandSlug, payload: { error: '這個 Agent 沒有回覆客人權限' } };
     const note = str(args.note, 2000);
     if (!note) return { ok: false, brandSlug, payload: { error: '請寫客人需要什麼' } };
     const inboxId = str(args.inbox_id, 40);
@@ -981,8 +1009,8 @@ export async function callAgentTool(
   }
 
   if (name === 'get_threads_reply_brief') {
-    if (agent !== 'muse' || !connector.canReply) {
-      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟回覆權限時可用' } };
+    if (agent !== 'muse' || !connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
     }
     const brand = await sql`SELECT name, slug FROM brands WHERE id = ${brandId}::uuid`;
     const row = brand[0] as { name: string; slug: string } | undefined;
@@ -992,8 +1020,8 @@ export async function callAgentTool(
   }
 
   if (name === 'submit_threads_reply_candidates') {
-    if (agent !== 'muse' || !connector.canReply) {
-      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟回覆權限時可用' } };
+    if (agent !== 'muse' || !connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
     }
     const raw = Array.isArray(args.candidates) ? args.candidates : [];
     const candidates: MuseReplyCandidate[] = raw.map((c) => {
@@ -1011,31 +1039,54 @@ export async function callAgentTool(
       };
     });
     const result = await ingestMuseReplyCandidates(env, brandId, candidates);
-    let published = 0;
-    const brandRow = await sql`SELECT name, slug FROM brands WHERE id = ${brandId}::uuid`;
-    const bn = brandRow[0] as { name: string; slug: string } | undefined;
-    const brief = await buildMuseReplyBrief(env, brandId, bn?.slug ?? brandSlug, bn?.name ?? brandSlug);
-    if (brief.autoReply) {
-      for (const c of candidates.filter((x) => x.decision === 'reply')) {
-        if (published >= brief.slotsRemaining24h) break;
-        const pub = await musePublishReply(env, brandId, { postId: c.postId });
-        if (pub.ok) published += 1;
-      }
-    }
     return {
       ok: true,
       brandSlug,
       payload: {
-        summary: `入庫 ${result.inserted} 則${published ? `，已發 ${published} 則` : ''}`,
+        summary: `已送 GO 待審 ${result.inserted} 則，核准前不要發布`,
         ...result,
-        published,
+        published: 0,
+      },
+    };
+  }
+
+  if (name === 'list_approved_threads_replies') {
+    if (agent !== 'muse' || !connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
+    }
+    const replies = await listApprovedMuseReplies(env, brandId);
+    return {
+      ok: true,
+      brandSlug,
+      payload: {
+        summary: replies.length ? `有 ${replies.length} 則已核准待發` : '目前沒有已核准待發的回覆',
+        replies: replies.map((r) => ({
+          targetId: r.id,
+          postId: r.target_post_id,
+          permalink: r.target_permalink,
+          username: r.target_username,
+          text: r.target_text,
+          replyText: r.reply_text,
+          keyword: r.source_keyword,
+        })),
       },
     };
   }
 
   if (name === 'publish_threads_reply') {
-    if (agent !== 'muse' || !connector.canReply) {
-      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟回覆權限時可用' } };
+    if (agent !== 'muse' || !connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
+    }
+    const account = await getThreadsAccount(env, brandId);
+    const quota = await getReplyQuotaState(env, brandId);
+    const capIssue = replyQuotaIssue({
+      replied1h: quota.replied1h,
+      replied24h: quota.replied24h,
+      hourlyCap: account?.replyHourlyCap ?? 5,
+      dailyCap: account?.replyDailyCap ?? 12,
+    });
+    if (capIssue) {
+      return { ok: false, brandSlug, payload: { warning: `已達上限。${capIssue}`, error: `已達上限。${capIssue}` } };
     }
     const pub = await musePublishReply(env, brandId, {
       targetId: str(args.target_id, 40) || undefined,

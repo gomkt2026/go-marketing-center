@@ -15,7 +15,6 @@ import {
   type AutomationMode,
   type BrandSettings,
   type ConnectorInput,
-  type ReplyPolicy,
 } from '@/lib/api';
 
 const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
@@ -25,14 +24,8 @@ const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
 ];
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: 'Muse', hint: '代發行程、Threads 海巡回覆（需開啟「可回覆」），回報成效。' },
+  muse: { label: 'Muse', hint: '代發行程、回報成效。Threads 海巡到「Threads 回覆」設定；回覆客人到客服資料庫設定。' },
   grokbot: { label: 'Grokbot', hint: '可代發、交稿、回留言私訊，適合當品牌小編。' },
-};
-
-const POLICY_LABEL: Record<ReplyPolicy, string> = {
-  review_all: '每則都要人確認',
-  review_risky: '一般問題自動回，有風險才給人看',
-  auto: '除了高風險都自動回',
 };
 
 const PLATFORMS = [
@@ -118,7 +111,8 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
     agent,
     canPost: true,
     canDraft: agent === 'grokbot',
-    canReply: true,
+    canReply: false,
+    canPatrol: false,
     platforms: PLATFORMS.map((p) => p.id),
     monthlyPostQuota: 0,
     priority: agent === 'muse' ? 10 : 20,
@@ -147,7 +141,16 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
   };
 
   const save = () => run(async () => {
-    await brandSettingsApi.saveConnector(slug, { ...draft, agent });
+    await brandSettingsApi.saveConnector(slug, {
+      agent,
+      canPost: draft.canPost,
+      canDraft: draft.canDraft,
+      platforms: draft.platforms,
+      monthlyPostQuota: draft.monthlyPostQuota,
+      priority: draft.priority,
+      claimTimeoutMin: draft.claimTimeoutMin,
+      enabled: draft.enabled,
+    });
     setMessage('已儲存');
     onChanged();
   });
@@ -200,8 +203,10 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
         <label><input type="checkbox" checked={draft.canPost ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canPost: e.target.checked })} /> 代發貼文</label>
         <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿審核</label>
-        <label><input type="checkbox" checked={draft.canReply ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canReply: e.target.checked })} /> 回覆客人</label>
       </div>
+      <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
+        回覆客人請到 <Link to={`/${slug}/help`}>客服資料庫</Link>；Threads 海巡請到 <Link to={`/${slug}/thread-replies`}>Threads 回覆</Link>。
+      </p>
 
       {draft.canPost && (
         <div style={{ display: 'grid', gap: 8 }}>
@@ -219,15 +224,6 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
             <label>逾時 <input type="number" min={5} value={draft.claimTimeoutMin ?? 30} disabled={!canManage} onChange={(e) => setDraft({ ...draft, claimTimeoutMin: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /> 分鐘沒領就改 GO 直發</label>
           </div>
         </div>
-      )}
-
-      {draft.canReply && (
-        <label style={{ fontSize: 14, display: 'grid', gap: 4 }}>
-          回覆規則
-          <select value={draft.replyPolicy ?? 'review_all'} disabled={!canManage} onChange={(e) => setDraft({ ...draft, replyPolicy: e.target.value as ReplyPolicy })} style={inputStyle}>
-            {(Object.keys(POLICY_LABEL) as ReplyPolicy[]).map((p) => <option key={p} value={p}>{POLICY_LABEL[p]}</option>)}
-          </select>
-        </label>
       )}
 
       {canManage && (

@@ -10,7 +10,14 @@ import {
   getLatestReplyScan, replyTextIssue, generateThreadsReplyDrafts, getThreadsReplyGuide,
 } from '../../../_shared/threads-replies';
 import { processBrandReplyRound } from '../../../_shared/threads-reply-round';
-import { getMuseReplyConnector } from '../../../_shared/threads-muse-replies';
+import {
+  approveReplyForMuse,
+  ensureMusePatrolSchema,
+  getMuseReplyConnector,
+  normalizePatrolKeywords,
+  normalizePatrolTimes,
+  savePatrolSettings,
+} from '../../../_shared/threads-muse-replies';
 import { getThreadsAccount } from '../../../_shared/threads';
 import { logActivity } from '../../../_shared/activity';
 import { toClientError } from '../../../_shared/openai';
@@ -23,7 +30,7 @@ import { toClientError } from '../../../_shared/openai';
 //   POST { id, action: 'approve' | 'skip', replyText? }
 // ============================================================================
 
-const LIST_STATUSES = ['pending', 'replied', 'skipped', 'failed'];
+const LIST_STATUSES = ['pending', 'approved', 'replied', 'skipped', 'failed'];
 
 function autoReplyBlockReason(params: {
   hasAccount: boolean;
@@ -50,27 +57,37 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const url = new URL(context.request.url);
   const status = url.searchParams.get('status') ?? 'pending';
 
+  await ensureMusePatrolSchema(context.env);
   const sql = getSql(context.env);
+  const pendingStatuses = ['pending', 'approved'];
   const rows = status === 'all'
     ? await sql`
         SELECT * FROM threads_reply_targets
         WHERE brand_id = ${brand.id}::uuid AND status = ANY(${LIST_STATUSES})
         ORDER BY created_at DESC LIMIT 100
       `
-    : await sql`
-        SELECT * FROM threads_reply_targets
-        WHERE brand_id = ${brand.id}::uuid AND status = ${status}
-        ORDER BY created_at DESC LIMIT 100
-      `;
+    : status === 'pending'
+      ? await sql`
+          SELECT * FROM threads_reply_targets
+          WHERE brand_id = ${brand.id}::uuid AND status = ANY(${pendingStatuses})
+          ORDER BY created_at DESC LIMIT 100
+        `
+      : await sql`
+          SELECT * FROM threads_reply_targets
+          WHERE brand_id = ${brand.id}::uuid AND status = ${status}
+          ORDER BY created_at DESC LIMIT 100
+        `;
 
   const quota = await getReplyQuotaState(context.env, brand.id);
   let acc: {
     auto_reply?: boolean; reply_daily_cap?: number; reply_hourly_cap?: number;
     access_token_enc?: string | null; status?: string; account_name?: string | null;
+    patrol_times?: string[] | null; patrol_daily_count?: number | null; patrol_keywords?: string[] | null;
   } = {};
   try {
     const accRows = await sql`
-      SELECT auto_reply, reply_daily_cap, reply_hourly_cap, access_token_enc, status, account_name
+      SELECT auto_reply, reply_daily_cap, reply_hourly_cap, access_token_enc, status, account_name,
+             patrol_times, patrol_daily_count, patrol_keywords
       FROM brand_social_accounts
       WHERE brand_id = ${brand.id}::uuid AND platform = 'threads' AND is_primary
       LIMIT 1
@@ -97,6 +114,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const autoReply = !!acc.auto_reply;
   const museConnector = await getMuseReplyConnector(context.env, brand.id);
   const museReplyReady = Boolean(museConnector?.mcpKeyId);
+  const patrolDailyCount = Math.max(1, Math.min(6, Number((acc as { patrol_daily_count?: number }).patrol_daily_count ?? 2) || 2));
+  const patrolTimes = normalizePatrolTimes((acc as { patrol_times?: string[] }).patrol_times, patrolDailyCount);
+  const patrolKeywords = normalizePatrolKeywords((acc as { patrol_keywords?: string[] }).patrol_keywords, slug, brand.name);
   const autoReplyReady = hasThreadsAccount && (canSearchPublic === true || museReplyReady) && quota.failedRecent === 0;
 
   const baseHits = lastScan?.hits ?? [];
@@ -157,6 +177,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     scanKeywords: lastScan?.keywords ?? [],
     replyGuide: getThreadsReplyGuide(slug),
     museReplyReady,
+    canPatrol: museReplyReady,
+    patrolTimes,
+    patrolDailyCount,
+    patrolKeywords,
   });
 };
 
@@ -171,9 +195,38 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const body = await context.request.json() as {
     id?: string; action?: string; replyText?: string; autoReply?: boolean;
     postId?: string; permalink?: string; username?: string; text?: string; keyword?: string;
+    canPatrol?: boolean; patrolTimes?: string[]; patrolDailyCount?: number; patrolKeywords?: string[];
+    replyDailyCap?: number; replyHourlyCap?: number;
   };
 
+  if (body.action === 'save-patrol') {
+    if (auth.role !== 'super_admin' && auth.role !== 'brand_manager') return error('只有品牌負責人可以改海巡設定', 403);
+    await savePatrolSettings(context.env, brand.id, {
+      canPatrol: body.canPatrol,
+      patrolTimes: body.patrolTimes,
+      patrolDailyCount: body.patrolDailyCount,
+      patrolKeywords: body.patrolKeywords,
+      replyDailyCap: body.replyDailyCap,
+      replyHourlyCap: body.replyHourlyCap,
+    });
+    return json({ ok: true, status: 'saved', detail: '已儲存 Threads 海巡設定' });
+  }
+
   if (body.action === 'scan') {
+    const muse = await getMuseReplyConnector(context.env, brand.id);
+    if (muse) {
+      const { dispatchMuseThreadsScan } = await import('../../../_shared/threads-muse-replies');
+      const dispatched = await dispatchMuseThreadsScan(context.env, {
+        brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,
+      });
+      return json({
+        ok: dispatched.dispatched,
+        status: 'muse_scan',
+        detail: dispatched.detail,
+        queued: 0,
+        published: 0,
+      });
+    }
     const result = await processBrandReplyRound(context.env, {
       brandId: brand.id,
       brandSlug: brand.slug,
@@ -351,6 +404,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return json({ ok: true, status: 'skipped' });
   }
 
+  const muse = await getMuseReplyConnector(context.env, brand.id);
+  if (muse) {
+    const approved = await approveReplyForMuse(context.env, {
+      brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
+    });
+    if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
+    return json({ ok: true, status: 'approved', detail: '已核准，等 Muse 發出' });
+  }
+
   const account = await getThreadsAccount(context.env, brand.id);
   const quota = await getReplyQuotaState(context.env, brand.id);
   const capIssue = replyQuotaIssue({
@@ -359,7 +421,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     hourlyCap: account?.replyHourlyCap ?? 5,
     dailyCap: account?.replyDailyCap ?? 15,
   });
-  if (capIssue) return error(capIssue, 429);
+  if (capIssue) return error(`已達上限。${capIssue}`, 429);
 
   const result = await publishReplyTarget(context.env, {
     targetId: target.id,

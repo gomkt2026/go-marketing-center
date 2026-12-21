@@ -67,11 +67,19 @@ export async function claudeChatJson<T>(
   return data;
 }
 
-/** 晨會計費用。模型仍是 Haiku，不改走更貴的模型。 */
-export async function claudeChatJsonWithUsage<T>(
+export async function claudeChatTextWithUsage(
   env: Env,
-  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number; bill?: boolean; model?: string },
-): Promise<{ data: T; usage: ClaudeUsage }> {
+  params: {
+    messages: ChatMessage[];
+    temperature?: number;
+    maxTokens?: number;
+    timeoutMs?: number;
+    bill?: boolean;
+    model?: string;
+    /** 要 JSON 時在 system 尾端加強制格式說明 */
+    jsonMode?: boolean;
+  },
+): Promise<{ text: string; usage: ClaudeUsage; model: string }> {
   const model = params.model ?? env.ANTHROPIC_TEXT_MODEL ?? DEFAULT_MODEL;
   if (!env.ANTHROPIC_API_KEY) {
     throw new OpenAIError(500, 'ANTHROPIC_API_KEY 尚未設定');
@@ -96,7 +104,13 @@ export async function claudeChatJsonWithUsage<T>(
       model,
       max_tokens: params.maxTokens ?? 4096,
       ...(isLegacyModel(model) ? { temperature: params.temperature ?? 0.8 } : modernModelOptions(model)),
-      ...(system ? { system: `${system}\n\n只回傳一個 JSON 物件，不要 markdown。` } : {}),
+      ...(system
+        ? {
+          system: params.jsonMode
+            ? `${system}\n\n你只能回傳一個 JSON 物件本體，不要 markdown、不要說明文字、不要前言。`
+            : system,
+        }
+        : {}),
       messages,
     }),
     signal: params.timeoutMs ? AbortSignal.timeout(params.timeoutMs) : undefined,
@@ -109,14 +123,8 @@ export async function claudeChatJsonWithUsage<T>(
     content?: Array<{ type?: string; text?: string }>;
     usage?: { input_tokens?: number; output_tokens?: number };
   };
-  const raw = (data.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n').trim();
-  if (!raw) throw new OpenAIError(502, 'Claude 回傳空內容');
-  let parsed: T;
-  try {
-    parsed = JSON.parse(extractJson(raw)) as T;
-  } catch {
-    throw new OpenAIError(502, `Claude 回傳非合法 JSON: ${raw.slice(0, 200)}`);
-  }
+  const text = (data.content ?? []).filter((b) => b.type === 'text').map((b) => b.text ?? '').join('\n').trim();
+  if (!text) throw new OpenAIError(502, 'Claude 回傳空內容');
   const usage = {
     inputTokens: data.usage?.input_tokens ?? 0,
     outputTokens: data.usage?.output_tokens ?? 0,
@@ -128,6 +136,28 @@ export async function claudeChatJsonWithUsage<T>(
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
     });
+  }
+  return { text, usage, model };
+}
+
+/** 嘗試從模型輸出抽出 JSON；失敗回 null。 */
+export function parseClaudeJson<T>(raw: string): T | null {
+  try {
+    return JSON.parse(extractJson(raw)) as T;
+  } catch {
+    return null;
+  }
+}
+
+/** 晨會計費用。模型仍是 Haiku，不改走更貴的模型。 */
+export async function claudeChatJsonWithUsage<T>(
+  env: Env,
+  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number; bill?: boolean; model?: string },
+): Promise<{ data: T; usage: ClaudeUsage }> {
+  const { text, usage } = await claudeChatTextWithUsage(env, { ...params, jsonMode: true });
+  const parsed = parseClaudeJson<T>(text);
+  if (!parsed) {
+    throw new OpenAIError(502, `Claude 回傳非合法 JSON: ${text.slice(0, 200)}`);
   }
   return { data: parsed, usage };
 }

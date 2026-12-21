@@ -1,6 +1,8 @@
 import type { Env } from './env';
 import { getSql } from './db';
-import { claudeChatJson, REASONING_MODEL } from './claude';
+import { claudeChatJson, claudeChatTextWithUsage, parseClaudeJson, REASONING_MODEL } from './claude';
+import type { ChatMessage } from './openai';
+import { OpenAIError } from './openai';
 import { runWithUsage } from './llm-usage';
 import { buildBrandLibraryKey, putMedia } from './media';
 import { ensureImagePromptTable } from './image-prompts';
@@ -289,8 +291,53 @@ function systemPrompt(brandName: string, mode: InterviewMode): string {
     'services 是 [{"name","description","price"}]；audiences 是 [{"name","painPoints":[],"lane"}]；contentPillars 是 [{"title","weight"}]（品牌平常想聊的題材類型，weight 是佔比，加總約 100，可以依服務與客群自己建議 3 到 4 類，再請對方確認）。',
     'contact 是貼文最後要讀者做的事與聯絡方式，例如「預約請私訊或來電 02-1234-5678」。',
     '',
-    '回傳 JSON：{"reply":"下一句要對使用者說的話","collected":{...},"quickReplies":["..."],"done":false}',
+    '你「必須」只輸出一個 JSON 物件（不可只回一般對話文字）。格式：',
+    '{"reply":"下一句要對使用者說的話","collected":{...},"quickReplies":["..."],"done":false}',
+    'collected 要含先前已收集的欄位；reply 用繁中、口語。',
   ].join('\n');
+}
+
+type TurnJson = { reply?: string; collected?: unknown; quickReplies?: unknown; done?: boolean };
+
+/** Sonnet 有時會回純文字；先解析，失敗再修復或至少把文字當 reply 顯示。 */
+async function interviewTurnJson(
+  env: Env,
+  brandId: string,
+  messages: ChatMessage[],
+  model: string | undefined,
+  timeoutMs: number,
+): Promise<TurnJson> {
+  const call = (msgs: ChatMessage[], m: string | undefined, ms: number, bill: boolean) =>
+    runWithUsage({ brandId, feature: 'brand_interview' }, async () => {
+      const { text } = await claudeChatTextWithUsage(env, {
+        messages: msgs, model: m, maxTokens: 4096, timeoutMs: ms, jsonMode: true, bill,
+      });
+      return text;
+    });
+
+  const first = await call(messages, model, timeoutMs, true);
+  let parsed = parseClaudeJson<TurnJson>(first);
+  if (parsed?.reply) return parsed;
+
+  const repairMessages: ChatMessage[] = [
+    ...messages,
+    { role: 'assistant', content: first.slice(0, 6000) },
+    {
+      role: 'user',
+      content: '你上一則沒有照規定輸出 JSON。請「只」輸出一個 JSON 物件，含 reply、collected、quickReplies、done；collected 要合併對話裡已談到的欄位，不要發明數字或優惠。',
+    },
+  ];
+  const repaired = await call(repairMessages, undefined, 24_000, true).catch(() => null);
+  if (repaired) {
+    parsed = parseClaudeJson<TurnJson>(repaired);
+    if (parsed?.reply) return parsed;
+  }
+
+  const prose = first.trim();
+  if (prose && !prose.startsWith('{')) {
+    return { reply: prose.slice(0, 1200), quickReplies: [], done: false };
+  }
+  throw new OpenAIError(502, 'AI 暫時無法整理這則回答，請再按一次送出');
 }
 
 function historyMessages(messages: InterviewMessage[]) {
@@ -325,20 +372,12 @@ async function runTurn(
     convo.push({ role: 'user', content: mode === 'backfill' ? '開始補資料' : mode === 'tune' ? '我想調整品牌資料' : '開始建立品牌' });
   }
   const missingLabels = INTERVIEW_FIELDS.filter((f) => missing.includes(f.key)).map((f) => f.label);
-  const ask = (model: string | undefined, timeoutMs: number) => runWithUsage({ brandId: brand.id, feature: 'brand_interview' }, () => claudeChatJson<{
-    reply?: string; collected?: unknown; quickReplies?: unknown; done?: boolean;
-  }>(env, {
-    model,
-    temperature: 0.5,
-    maxTokens: 3000,
-    timeoutMs,
-    messages: [
-      { role: 'system', content: `${systemPrompt(brand.name, mode)}\n\n${state}\n還缺的欄位（中文）：${missingLabels.join('、') || '無'}` },
-      ...convo,
-    ],
-  }));
-  // Sonnet 掛掉（退役、額度、逾時）時改用預設的 Haiku，問答不中斷
-  const raw = await ask(env.ANTHROPIC_REASONING_MODEL ?? REASONING_MODEL, 40_000).catch(() => ask(undefined, 25_000));
+  const turnMessages: ChatMessage[] = [
+    { role: 'system', content: `${systemPrompt(brand.name, mode)}\n\n${state}\n還缺的欄位（中文）：${missingLabels.join('、') || '無'}` },
+    ...convo,
+  ];
+  const raw = await interviewTurnJson(env, brand.id, turnMessages, env.ANTHROPIC_REASONING_MODEL ?? REASONING_MODEL, 40_000)
+    .catch(() => interviewTurnJson(env, brand.id, turnMessages, undefined, 28_000));
   const next = mergeProfile(collected, sanitizeProfile(raw.collected));
   return {
     reply: text(raw.reply, 1200) ?? '可以再多說一點嗎？',

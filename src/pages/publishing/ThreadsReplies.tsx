@@ -595,7 +595,7 @@ export function ThreadsReplies() {
               <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
                 {tab === 'pending'
                   ? (data.canPatrol
-                    ? '目前沒有待審核的回覆。按「請 Muse 海巡」會在 GO 建立任務，等 Muse 來領取後才會搜尋並寫回覆。'
+                    ? '目前沒有待審核的回覆。按「請 Muse 海巡」會在 GO 建立任務。Muse 要定時來領取，才會搜尋並寫回覆。'
                     : data.canSearchPublic === false
                     ? '待審核是空的，因為過審前只能搜到自己的文，系統不會拿自家帳號去自動回。請先看上方「本輪關鍵字搜尋結果」。'
                     : data.hasThreadsAccount
@@ -757,10 +757,13 @@ export function ThreadsReplies() {
         <ul style={{ fontSize: 12.5, color: 'var(--color-text-muted)', lineHeight: 1.9, paddingLeft: 18, marginTop: 6 }}>
           {data?.canPatrol ? (
             <>
-              <li>按「請 Muse 海巡」只會在 GO 建立任務，不會立刻搜尋。Muse 要自己來領任務才會開始。</li>
+              <li>按「請 Muse 海巡」只會在 GO 建立任務，不會立刻搜尋。GO 不能直接叫醒 Muse。</li>
+              <li>要請 Muse 定時檢查任務，例如每 5 到 10 分鐘呼叫一次 <code>list_tasks</code>。有海巡任務就領取並執行。</li>
+              <li>定時檢查用的是 Muse 自己的資源與額度，不是 GO 的 Claude。GO 只接收 Muse 來問任務的小請求。</li>
               <li>Muse 搜到公開貼文並寫好回覆後，會出現在待審核。你核准後，再由 Muse 發出。</li>
               <li>舊的 GO 關鍵字搜尋、AI 產回覆、連結直接回覆已關閉。</li>
-              <li>海巡時段到了，排程也會再派一次任務給 Muse。</li>
+              <li>海巡時段到了，排程也會再派一次任務給 Muse。若 Muse 沒有定時檢查，任務會一直停在排隊。</li>
+              <li>可把這段交給 Muse：「請每 10 分鐘呼叫 GO 的 list_tasks。若有 Threads 海巡回覆任務，就 claim_task 並依說明完成。沒有任務就安靜結束，不要重複回報。」</li>
             </>
           ) : (
             <>

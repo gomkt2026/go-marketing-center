@@ -222,7 +222,7 @@ export function ThreadsDesk() {
         <Card>
           <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
             {data.musePatrol
-              ? '目前沒有待回覆。按「請 Muse 海巡」會建立任務，等 Muse 領取後才會搜尋並寫回覆。'
+              ? '目前沒有待回覆。按「請 Muse 海巡」會建立任務。Muse 要定時來領取，才會搜尋並寫回覆。這用的是 Muse 自己的資源，不是 GO 的模型。'
               : '目前沒有待回覆。按「立即掃文」抓熱門公開文;若關鍵字搜尋還沒過審,這裡會一直是空的。'}
           </p>
         </Card>

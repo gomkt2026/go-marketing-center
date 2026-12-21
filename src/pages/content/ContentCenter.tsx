@@ -413,6 +413,12 @@ export function ContentCenter() {
                   <div>
                     <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{brand.name} · {selected.targetPlatform}</div>
                     <strong style={{ fontSize: 16 }}>{selected.title}</strong>
+                    {selected.generationPromptMeta?.source && (
+                      <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '6px 0 0' }}>
+                        來源：{selected.generationPromptMeta.source}
+                        {selected.generationPromptMeta.why ? ` · ${selected.generationPromptMeta.why}` : ''}
+                      </p>
+                    )}
                   </div>
                   <Badge tone={statusTone[selected.status]}>{statusLabel[selected.status]}</Badge>
                 </div>

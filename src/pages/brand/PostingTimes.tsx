@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
-import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
@@ -15,34 +14,14 @@ const PLATFORMS: Array<{ id: 'facebook' | 'instagram' | 'threads'; label: string
   { id: 'threads', label: 'Threads' },
 ];
 
-const KIND_LABEL: Record<PostingSlotKind, string> = {
-  daily_theme: '每日主題',
-  threads_hourly: '流量文',
-  threads_offtopic: '流量文',
-  threads_love: '感情散文',
-  threads_weather: '天氣季節',
-  threads_entertainment: '娛樂影視',
-  threads_sports: '運動賽事',
-  threads_emotion: '人際視角',
-  threads_workplace: '行業現場',
-  threads_qa: '互動提問',
-  threads_image: '實績畫面',
-  threads_game: '匠城出任務',
-};
-
-const THREADS_KIND_OPTIONS: Array<{ value: PostingSlotKind; label: string; group: string; hint: string }> = [
-  { value: 'threads_hourly', label: '流量文', group: '話題', hint: '時事小故事和品牌笑話交錯。各品牌接不同熱門，不推產品' },
-  { value: 'threads_weather', label: '天氣季節', group: '話題', hint: '梅雨、颱風、換季等台灣天氣' },
-  { value: 'threads_entertainment', label: '娛樂影視', group: '話題', hint: '影劇、綜藝、明星、動漫話題' },
-  { value: 'threads_sports', label: '運動賽事', group: '話題', hint: '棒球、籃球、路跑、健身風潮' },
-  { value: 'threads_offtopic', label: '流量文', group: '生活', hint: '時事小故事和品牌笑話交錯。接不上的時事不要硬寫，不推產品' },
-  { value: 'threads_love', label: '感情散文', group: '生活', hint: '品牌世界當場景的感情長文' },
-  { value: 'threads_emotion', label: '人際視角', group: '生活', hint: '房東房客、工班、洗衣店的人際現場' },
-  { value: 'threads_workplace', label: '行業現場', group: '品牌', hint: '第一線具體畫面與真實對話' },
-  { value: 'threads_qa', label: '互動提問', group: '品牌', hint: '丟一個好回的問題，邀留言' },
-  { value: 'threads_image', label: '實績畫面', group: '品牌', hint: '用素材庫圖片當話題' },
-  { value: 'threads_game', label: '匠城出任務', group: '遊戲', hint: '每天 10 點，用昨天局數、排行榜或今日路況推廣' },
+const SOURCE_OPTIONS: Array<{ value: PostingSlotKind; label: string; hint: string }> = [
+  { value: 'source_news', label: '時事', hint: '用近期相關時事，依品牌智慧來寫' },
+  { value: 'source_knowledge', label: '知識問答', hint: '用品牌知識或常見問題來寫' },
+  { value: 'source_case', label: '實戰案例', hint: '用匿名案例或素材；沒有案例就不產' },
+  { value: 'source_scene', label: '品牌現場', hint: '用素材、現場或已核准案例來寫' },
 ];
+
+const SOURCE_VALUES = new Set(SOURCE_OPTIONS.map((o) => o.value));
 
 type DraftSlot = {
   key: string;
@@ -57,8 +36,8 @@ function toDraft(slots: PostingSlot[]): DraftSlot[] {
     key: s.id,
     platform: s.platform,
     hourTw: s.hourTw,
-    slotKind: s.slotKind,
-    enabled: s.enabled,
+    slotKind: SOURCE_VALUES.has(s.slotKind) ? s.slotKind : 'source_news',
+    enabled: SOURCE_VALUES.has(s.slotKind) ? s.enabled : false,
   }));
 }
 
@@ -97,7 +76,7 @@ export function PostingTimes() {
         key: `${platform}-${hour}-${Date.now()}`,
         platform,
         hourTw: hour,
-        slotKind: platform === 'threads' ? 'threads_hourly' : 'daily_theme',
+        slotKind: 'source_news',
         enabled: true,
       },
     ]);
@@ -115,7 +94,7 @@ export function PostingTimes() {
         enabled: s.enabled,
       })));
       setDraft(toDraft(res.slots));
-      setMessage('已儲存發文時段。下一輪排程會依新時段產稿。');
+      setMessage('已儲存發文時段。沒有來源或未啟用的時段不會產稿。');
       query.reload();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : '儲存失敗');
@@ -128,7 +107,7 @@ export function PostingTimes() {
     <div>
       <PageHeader
         title={`${brand.name} 發文時段`}
-        subtitle="這是品牌設定的一部分。每個平台可設多個台灣時間整點。Threads 每檔可選主題。單篇仍可在行程表改實際發文時間。"
+        subtitle="每一檔先選來源：時事、知識問答、實戰案例或品牌現場。沒有來源的時段不會產稿。官網長文請到官網工作台。"
         actions={
           <div style={{ display: 'flex', gap: 8 }}>
             <Link to={`/${brand.slug}/schedule`} style={{ textDecoration: 'none' }}>
@@ -147,12 +126,6 @@ export function PostingTimes() {
         </Card>
       )}
 
-      {query.data.frequency && (
-        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginBottom: 16 }}>
-          目前節奏：FB {query.data.frequency.facebook}；IG {query.data.frequency.instagram}；Threads {query.data.frequency.threads}
-        </p>
-      )}
-
       <div className="grid-3" style={{ gap: 16 }}>
         {grouped.map((group) => (
           <Card key={group.id}>
@@ -169,7 +142,7 @@ export function PostingTimes() {
                   key={slot.key}
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: group.id === 'threads' ? '88px 1fr auto auto' : '88px 1fr auto',
+                    gridTemplateColumns: '88px 1fr auto auto',
                     gap: 8,
                     alignItems: 'center',
                   }}
@@ -183,24 +156,16 @@ export function PostingTimes() {
                       <option key={h} value={h}>{`${String(h).padStart(2, '0')}:00`}</option>
                     ))}
                   </select>
-                  {group.id === 'threads' ? (
-                    <select
-                      value={slot.slotKind}
-                      title={THREADS_KIND_OPTIONS.find((o) => o.value === slot.slotKind)?.hint}
-                      onChange={(e) => setDraft((prev) => prev.map((s) => s.key === slot.key ? { ...s, slotKind: e.target.value as PostingSlotKind } : s))}
-                      style={{ padding: '7px 8px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13 }}
-                    >
-                      {['話題', '生活', '品牌'].map((group) => (
-                        <optgroup key={group} label={group}>
-                          {THREADS_KIND_OPTIONS.filter((o) => o.group === group).map((o) => (
-                            <option key={o.value} value={o.value}>{o.label}</option>
-                          ))}
-                        </optgroup>
-                      ))}
-                    </select>
-                  ) : (
-                    <Badge tone="secondary">{KIND_LABEL[slot.slotKind]}</Badge>
-                  )}
+                  <select
+                    value={slot.slotKind}
+                    title={SOURCE_OPTIONS.find((o) => o.value === slot.slotKind)?.hint}
+                    onChange={(e) => setDraft((prev) => prev.map((s) => s.key === slot.key ? { ...s, slotKind: e.target.value as PostingSlotKind } : s))}
+                    style={{ padding: '7px 8px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13 }}
+                  >
+                    {SOURCE_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>{o.label}</option>
+                    ))}
+                  </select>
                   <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
                     <input
                       type="checkbox"
@@ -219,12 +184,6 @@ export function PostingTimes() {
                 </div>
               ))}
             </div>
-            {group.id === 'threads' && (
-              <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 12, lineHeight: 1.6 }}>
-                每檔選一個主題，產稿會鎖那個角度，不要六檔都用熱議跟風。
-                話題：熱議／天氣／娛樂／運動。生活：梗文、感情散文、人際視角。品牌：現場、提問、實績畫面。
-              </p>
-            )}
           </Card>
         ))}
       </div>

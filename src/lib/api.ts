@@ -1844,6 +1844,10 @@ export interface BrandSettings {
   interviewCompletedAt: string | null;
   organizations: Organization[];
   checklist: ChecklistItem[];
+  reviewAgent?: 'muse' | 'grokbot';
+  museReviewIntervalMin?: number;
+  museReviewPrompt?: string;
+  grokbotWebhook?: { hasUrl: boolean; hasAuth: boolean };
 }
 
 export interface AgentConnector {
@@ -1938,7 +1942,14 @@ export interface AgentTask {
 export const brandSettingsApi = {
   organizations: () => request<{ organizations: Organization[] }>('/api/organizations'),
   get: (slug: string) => request<BrandSettings>(`/api/brands/${slug}/settings`),
-  update: (slug: string, body: { automationMode?: AutomationMode; organizationId?: string | null }) =>
+  update: (slug: string, body: {
+    automationMode?: AutomationMode;
+    organizationId?: string | null;
+    reviewAgent?: 'muse' | 'grokbot';
+    museReviewIntervalMin?: number;
+    grokbotWebhookUrl?: string;
+    grokbotWebhookAuth?: string;
+  }) =>
     request<BrandSettings>(`/api/brands/${slug}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
   connectors: (slug: string) => request<{ connectors: AgentConnector[] }>(`/api/brands/${slug}/connectors`),
   saveConnector: (slug: string, connector: ConnectorInput) =>

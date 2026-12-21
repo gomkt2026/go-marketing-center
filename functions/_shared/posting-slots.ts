@@ -15,9 +15,21 @@ export type PostingSlotKind =
   | 'threads_workplace'
   | 'threads_qa'
   | 'threads_image'
-  | 'threads_game';
+  | 'threads_game'
+  | 'source_news'
+  | 'source_knowledge'
+  | 'source_case'
+  | 'source_scene';
 
-export const THREADS_SLOT_KINDS: PostingSlotKind[] = [
+export const SOURCE_SLOT_KINDS: PostingSlotKind[] = [
+  'source_news',
+  'source_knowledge',
+  'source_case',
+  'source_scene',
+];
+
+export const RETIRED_SLOT_KINDS: PostingSlotKind[] = [
+  'daily_theme',
   'threads_hourly',
   'threads_offtopic',
   'threads_love',
@@ -25,21 +37,22 @@ export const THREADS_SLOT_KINDS: PostingSlotKind[] = [
   'threads_entertainment',
   'threads_sports',
   'threads_emotion',
-  'threads_workplace',
-  'threads_qa',
-  'threads_image',
   'threads_game',
 ];
 
+export const THREADS_SLOT_KINDS: PostingSlotKind[] = [
+  ...SOURCE_SLOT_KINDS,
+  'threads_workplace',
+  'threads_qa',
+  'threads_image',
+];
+
 export const THREADS_HOURLY_FAMILY: PostingSlotKind[] = [
-  'threads_hourly', 'threads_weather', 'threads_entertainment',
-  'threads_sports', 'threads_emotion',
+  ...SOURCE_SLOT_KINDS,
   'threads_workplace', 'threads_qa', 'threads_image',
 ];
 
-export const THREADS_OFFTOPIC_FAMILY: PostingSlotKind[] = [
-  'threads_offtopic', 'threads_love',
-];
+export const THREADS_OFFTOPIC_FAMILY: PostingSlotKind[] = [];
 
 export const THREADS_KIND_LABEL: Record<PostingSlotKind, string> = {
   daily_theme: '每日主題',
@@ -54,10 +67,22 @@ export const THREADS_KIND_LABEL: Record<PostingSlotKind, string> = {
   threads_qa: '互動提問',
   threads_image: '實績畫面',
   threads_game: '匠城出任務',
+  source_news: '時事',
+  source_knowledge: '知識問答',
+  source_case: '實戰案例',
+  source_scene: '品牌現場',
 };
 
 const THREADS_KIND_ERROR =
-  'Threads 請選熱議跟風、天氣季節、娛樂影視、運動賽事、生活梗文、感情散文、人際視角、行業現場、互動提問、實績畫面或匠城出任務';
+  '請選時事、知識問答、實戰案例或品牌現場';
+
+export function isSourceSlotKind(kind: string): kind is PostingSlotKind {
+  return SOURCE_SLOT_KINDS.includes(kind as PostingSlotKind);
+}
+
+export function isRetiredSlotKind(kind: string): boolean {
+  return RETIRED_SLOT_KINDS.includes(kind as PostingSlotKind);
+}
 
 let postingOpsEnsured = false;
 
@@ -99,17 +124,10 @@ export const DEFAULT_SLOT_DEFS: Array<{
   hourTw: number;
   slotKind: PostingSlotKind;
 }> = [
-  { platform: 'facebook', hourTw: 19, slotKind: 'daily_theme' },
-  { platform: 'instagram', hourTw: 19, slotKind: 'daily_theme' },
-  { platform: 'threads', hourTw: 0, slotKind: 'threads_hourly' },
-  { platform: 'threads', hourTw: 6, slotKind: 'threads_hourly' },
-  { platform: 'threads', hourTw: 12, slotKind: 'threads_hourly' },
-  { platform: 'threads', hourTw: 18, slotKind: 'threads_hourly' },
-  { platform: 'threads', hourTw: 9, slotKind: 'threads_offtopic' },
-  { platform: 'threads', hourTw: 21, slotKind: 'threads_offtopic' },
-  { platform: 'threads', hourTw: 10, slotKind: 'threads_game' },
-  { platform: 'threads', hourTw: 15, slotKind: 'threads_hourly' },
-  { platform: 'threads', hourTw: 20, slotKind: 'threads_hourly' },
+  { platform: 'facebook', hourTw: 19, slotKind: 'source_news' },
+  { platform: 'instagram', hourTw: 19, slotKind: 'source_knowledge' },
+  { platform: 'threads', hourTw: 12, slotKind: 'source_news' },
+  { platform: 'threads', hourTw: 18, slotKind: 'source_scene' },
 ];
 
 export function slotKindLabel(kind: PostingSlotKind): string {
@@ -154,7 +172,8 @@ export async function ensureSlotKindConstraint(env: Env): Promise<void> {
       'daily_theme', 'threads_hourly', 'threads_offtopic',
       'threads_love', 'threads_weather', 'threads_entertainment',
       'threads_sports', 'threads_emotion',
-      'threads_workplace', 'threads_qa', 'threads_image', 'threads_game'
+      'threads_workplace', 'threads_qa', 'threads_image', 'threads_game',
+      'source_news', 'source_knowledge', 'source_case', 'source_scene'
     ))
   `;
 }
@@ -521,11 +540,7 @@ export async function replaceBrandPostingSlots(
     if (!Number.isInteger(item.hourTw) || item.hourTw < 0 || item.hourTw > 23) {
       throw new Error('時段必須是 0-23 的整點');
     }
-    if (item.platform === 'threads') {
-      if (!isThreadsSlotKind(item.slotKind)) throw new Error(THREADS_KIND_ERROR);
-    } else if (item.slotKind !== 'daily_theme') {
-      throw new Error('Facebook / Instagram 時段種類必須是每日主題');
-    }
+    if (!isSourceSlotKind(item.slotKind)) throw new Error(THREADS_KIND_ERROR);
     const hourKey = `${item.platform}|${item.hourTw}`;
     if (seenHour.has(hourKey)) {
       throw new Error(`同一整點只能選一個主題:${item.platform} ${formatHourTw(item.hourTw)}`);

@@ -23,6 +23,10 @@ const genSourceLabel: Record<string, string> = {
   threads_workplace: '行業現場', threads_qa: '互動提問', threads_image: '實績畫面',
   threads_game: '匠城出任務',
   daily_theme: '每日主題',
+  source_news: '時事',
+  source_knowledge: '知識問答',
+  source_case: '實戰案例',
+  source_scene: '品牌現場',
   auto_signal: '情報自動', market_signal: '市場情報', meeting_plan: '會議計畫',
 };
 const genCategoryLabel: Record<string, string> = {

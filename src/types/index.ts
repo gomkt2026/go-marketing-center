@@ -565,6 +565,8 @@ export interface Content {
     source?: string;
     category?: string;
     replyBody?: string;
+    why?: string;
+    reviewReason?: string;
   } | null;
   versions: ContentVersion[];
   reviews: ContentReviewAction[];
@@ -800,7 +802,11 @@ export type PostingSlotKind =
   | 'threads_workplace'
   | 'threads_qa'
   | 'threads_image'
-  | 'threads_game';
+  | 'threads_game'
+  | 'source_news'
+  | 'source_knowledge'
+  | 'source_case'
+  | 'source_scene';
 
 export interface PostingSlot {
   id: string;

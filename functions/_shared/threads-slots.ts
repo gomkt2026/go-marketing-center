@@ -14,7 +14,7 @@ import { logActivity } from './activity';
 import { fetchGoogleTrendsTW, fetchTaiwanNews } from './sources';
 import {
   countSlotsByBrand, listBrandThreadHours, sourceForBrandHour, listBrandPostingSlots, listAllPostingSlots,
-  isHourlyFamily, isOfftopicFamily, slotKindLabel,
+  isHourlyFamily, isOfftopicFamily, isRetiredSlotKind, isSourceSlotKind, slotKindLabel,
   type PostingSlotKind,
 } from './posting-slots';
 import { autoPostSlugs, isAutoPostBrand, isDraftOnlyBrand, loadAutomationModes } from './auto-post-brands';
@@ -132,6 +132,12 @@ async function writeTrafficDraft(
   slotKind: PostingSlotKind,
 ): Promise<{ contentId: string; category: string } | null> {
   const sql = getSql(env);
+  if (slotKind === 'source_case') {
+    const assets = await sql`
+      SELECT id FROM brand_assets WHERE brand_id = ${brand.id}::uuid LIMIT 1
+    `.catch(() => []);
+    if (!assets.length) return null;
+  }
   const hourTW = (slotAt.getUTCHours() + 8) % 24;
   let formula = trafficFormulaFor(brand.slug, hourTW, slotAt.getTime());
   const slotMs = slotAt.getTime();
@@ -250,6 +256,9 @@ async function writeTrafficDraft(
       trendAnchor: anchor,
       slotAt: slotAt.toISOString(),
       audienceLane: 'b2c',
+      why: isSourceSlotKind(slotKind)
+        ? `這篇依「${slotKindLabel(slotKind)}」產出，並套用品牌智慧的口吻與規則。`
+        : undefined,
     },
   });
   const placed = await finishOfficeDraft(env, {
@@ -294,7 +303,7 @@ export async function generateThreadsSlot(
     SELECT b.id, b.slug, b.name,
            (SELECT max(c.created_at) FROM contents c
             WHERE c.brand_id = b.id AND c.target_platform = 'threads'
-              AND c.generation_prompt_meta->>'source' LIKE 'threads_%') AS last_at,
+              AND (c.generation_prompt_meta->>'source' LIKE 'threads_%' OR c.generation_prompt_meta->>'source' LIKE 'source_%')) AS last_at,
            (SELECT count(*)::int FROM contents c
             WHERE c.brand_id = b.id AND c.target_platform = 'threads'
               AND c.generation_prompt_meta->>'source' LIKE 'threads_%'
@@ -336,8 +345,8 @@ export async function generateThreadsSlot(
     const slotKind = opts?.slotKind
       ?? brandSlots.find((s) => s.platform === 'threads' && s.enabled && s.hourTw === hourTW)?.slotKind
       ?? 'threads_hourly';
-    if (slotKind === 'threads_game' || isOfftopicFamily(slotKind)) {
-      result.skipped.push({ slug: brand.slug, reason: '這一檔不是跟風文' });
+    if (isRetiredSlotKind(slotKind) || slotKind === 'threads_game' || isOfftopicFamily(slotKind)) {
+      result.skipped.push({ slug: brand.slug, reason: '這一檔沒有可用來源，先不產稿' });
       continue;
     }
     if (await brandHasSlotContent(env, brand.id, 'threads', slotKind, slotAt)

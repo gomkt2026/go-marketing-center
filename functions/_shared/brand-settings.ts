@@ -3,6 +3,13 @@ import { getSql } from './db';
 import type { AuthUser } from './auth';
 import { isSuperAdmin } from './auth';
 import { loadAutomationModes, type AutomationMode } from './auto-post-brands';
+import {
+  grokbotWebhookStatus,
+  loadBrandReviewSettings,
+  saveBrandReviewSettings,
+  saveGrokbotWebhook,
+  buildMuseReviewPrompt,
+} from './review-flow';
 
 export interface ChecklistItem {
   id: string;
@@ -80,7 +87,7 @@ export async function goLiveChecklist(env: Env, brand: { id: string; slug: strin
   ];
 }
 
-export async function getBrandSettings(env: Env, brand: { id: string; slug: string }) {
+export async function getBrandSettings(env: Env, brand: { id: string; slug: string; name?: string }) {
   const sql = getSql(env);
   const [rows, organizations, checklist] = await Promise.all([
     sql`SELECT automation_mode, organization_id, interview_completed_at FROM brands WHERE id = ${brand.id}::uuid`,
@@ -88,12 +95,18 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
     goLiveChecklist(env, brand),
   ]);
   const row = (rows[0] ?? {}) as Record<string, unknown>;
+  const review = await loadBrandReviewSettings(env, brand.id);
+  const webhook = await grokbotWebhookStatus(env, brand.id);
   return {
     automationMode: (String(row.automation_mode ?? 'off') as AutomationMode),
     organizationId: (row.organization_id as string | null) ?? null,
     interviewCompletedAt: (row.interview_completed_at as string | null) ?? null,
     organizations,
     checklist,
+    reviewAgent: review.reviewAgent,
+    museReviewIntervalMin: review.museReviewIntervalMin,
+    museReviewPrompt: buildMuseReviewPrompt(brand.name ?? brand.slug, review.museReviewIntervalMin),
+    grokbotWebhook: webhook,
   };
 }
 
@@ -101,17 +114,21 @@ export async function updateBrandSettings(
   env: Env,
   user: AuthUser,
   brand: { id: string; slug: string },
-  patch: { automationMode?: string; organizationId?: string | null },
+  patch: {
+    automationMode?: string;
+    organizationId?: string | null;
+    reviewAgent?: string;
+    museReviewIntervalMin?: number;
+    grokbotWebhookUrl?: string;
+    grokbotWebhookAuth?: string;
+  },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const sql = getSql(env);
   if (patch.automationMode !== undefined) {
     const mode = patch.automationMode;
     if (!['off', 'draft_only', 'auto'].includes(mode)) return { ok: false, error: '自動化模式不正確' };
     if (mode === 'auto') {
-      const missing = (await goLiveChecklist(env, brand)).filter((c) => c.required && !c.done);
-      if (missing.length && !isSuperAdmin(user)) {
-        return { ok: false, error: `還差：${missing.map((m) => m.label).join('、')}` };
-      }
+      return { ok: false, error: '品牌主審核完成前，先用只產草稿。核准後才會發出。' };
     }
     await sql`UPDATE brands SET automation_mode = ${mode}, updated_at = now() WHERE id = ${brand.id}::uuid`;
     await loadAutomationModes(env, true);
@@ -119,6 +136,15 @@ export async function updateBrandSettings(
   if (patch.organizationId !== undefined) {
     if (!isSuperAdmin(user)) return { ok: false, error: '只有集團管理者可以改品牌所屬組織' };
     await sql`UPDATE brands SET organization_id = ${patch.organizationId || null}, updated_at = now() WHERE id = ${brand.id}::uuid`;
+  }
+  if (patch.reviewAgent !== undefined || patch.museReviewIntervalMin !== undefined) {
+    await saveBrandReviewSettings(env, brand.id, {
+      reviewAgent: patch.reviewAgent,
+      museReviewIntervalMin: patch.museReviewIntervalMin,
+    });
+  }
+  if (patch.grokbotWebhookUrl !== undefined || patch.grokbotWebhookAuth !== undefined) {
+    await saveGrokbotWebhook(env, brand.id, patch.grokbotWebhookUrl ?? '', patch.grokbotWebhookAuth ?? '');
   }
   return { ok: true };
 }

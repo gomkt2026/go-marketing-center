@@ -28,6 +28,7 @@ import { getXAccount, publishTweet, publishTweetThread, refreshXToken } from '..
 import { resolvePublishableMedia, toPublicMediaUrl } from '../../../functions/_shared/media';
 import { processBrandReplyRound } from '../../../functions/_shared/threads-reply-round';
 import { dispatchDueMusePatrols, ensureMusePatrolSchema } from '../../../functions/_shared/threads-muse-replies';
+import { dispatchPendingReviews } from '../../../functions/_shared/review-flow';
 import { encryptToken, decryptToken } from '../../../functions/_shared/crypto';
 import { logActivity } from '../../../functions/_shared/activity';
 import { fetchGoogleNews, fetchTaiwanNews } from '../../../functions/_shared/sources';
@@ -328,10 +329,7 @@ async function findNextMissingThreadsSlot(
   });
   const due = dueSlots.length
     ? dueSlots.map((s) => ({ slug: s.brandSlug, hour: s.hourTw, source: s.slotKind }))
-    : [
-        ...THREADS_POST_HOURS_TW.filter((h) => slotGenerationDue(h, now)).map((hour) => ({ hour, source: 'threads_hourly' as const })),
-        ...THREADS_OFFTOPIC_HOURS_TW.filter((h) => slotGenerationDue(h, now)).map((hour) => ({ hour, source: 'threads_offtopic' as const })),
-      ].flatMap((slot) => slugs.map((slug) => ({ slug, ...slot })));
+    : [];
   const targetSlugs = slugs;
   if (!due.length || !targetSlugs.length) return null;
 
@@ -464,7 +462,7 @@ async function generateDailyTheme(env: Env, slotAt: Date): Promise<boolean> {
   const sql = getSql(env);
   const hour = hourTWFromIso(slotAt.toISOString());
   const configured = await listAllPostingSlots(env, { enabledOnly: true });
-  const dueSlots = configured.filter((s) => s.slotKind === 'daily_theme' && s.hourTw === hour);
+  const dueSlots = configured.filter((s) => (s.slotKind === 'daily_theme' || s.slotKind.startsWith('source_')) && s.hourTw === hour);
   const byBrand = new Map<string, DailyThemeBrand & { platforms: Array<'facebook' | 'instagram'> }>();
 
   if (dueSlots.length) {
@@ -697,7 +695,7 @@ async function fillMissingDailyThemePlatforms(
   const now = new Date();
   const configured = await listAllPostingSlots(env, { enabledOnly: true });
   const due: PostingSlot[] = configured.filter((s) =>
-    s.slotKind === 'daily_theme'
+    (s.slotKind === 'daily_theme' || s.slotKind.startsWith('source_'))
     && slugs.includes(s.brandSlug)
     && (s.platform === 'facebook' || s.platform === 'instagram')
     && slotGenerationDue(s.hourTw, now)
@@ -1231,7 +1229,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
     const needHourly = due.some((s) => isHourlyFamily(s.slotKind)) || (!configured.length && THREADS_POST_HOURS_TW.includes(genHour));
     const needOfftopic = due.some((s) => isOfftopicFamily(s.slotKind)) || (!configured.length && THREADS_OFFTOPIC_HOURS_TW.includes(genHour));
     const needGame = due.some((s) => s.slotKind === 'threads_game') || (!configured.length && genHour === 10);
-    const needTheme = due.some((s) => s.slotKind === 'daily_theme') || (!configured.length && genHour === DAILY_THEME_HOUR_TW);
+    const needTheme = due.some((s) => s.slotKind === 'daily_theme' || s.slotKind.startsWith('source_')) || (!configured.length && genHour === DAILY_THEME_HOUR_TW);
     const autoSlugs = due.length ? [...new Set(due.map((s) => s.brandSlug))] : await listAutoPostSlugs(env);
 
     if (needHourly) {
@@ -1255,7 +1253,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
       }
     }
     if (needTheme) {
-      const themeDue = due.filter((s) => s.slotKind === 'daily_theme' && (s.platform === 'facebook' || s.platform === 'instagram'));
+      const themeDue = due.filter((s) => (s.slotKind === 'daily_theme' || s.slotKind.startsWith('source_')) && (s.platform === 'facebook' || s.platform === 'instagram'));
       const byBrand = new Map<string, { brandId: string; slug: string; platforms: Array<'facebook' | 'instagram'> }>();
       for (const slot of themeDue) {
         const cur = byBrand.get(slot.brandId) ?? { brandId: slot.brandId, slug: slot.brandSlug, platforms: [] };
@@ -1314,6 +1312,12 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
     await dispatchDueMusePatrols(env);
   } catch (e) {
     console.error('[patrol] Muse 海巡派單失敗', e);
+  }
+
+  try {
+    await dispatchPendingReviews(env);
+  } catch (e) {
+    console.error('[review] 待審派單失敗', e);
   }
 
   if (!(twHour >= 2 && twHour < 6) && !isTopOfHour) {

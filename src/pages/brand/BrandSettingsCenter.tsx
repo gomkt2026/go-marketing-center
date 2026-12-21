@@ -18,16 +18,17 @@ import {
 } from '@/lib/api';
 import { PatrolSettingsCard } from '@/pages/brand/PatrolSettingsCard';
 import { ThreadsPostingRulesCard } from '@/pages/brand/ThreadsPostingRulesCard';
+import { ReviewAgentSettingsCard } from '@/pages/brand/ReviewAgentSettingsCard';
 
 const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
   { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
   { id: 'draft_only', label: '只產草稿', hint: '照時段產稿，進待審，人按發布才出去。' },
-  { id: 'auto', label: '全自動', hint: '照時段產稿並自動發布。要先過下方檢查。' },
+  { id: 'auto', label: '全自動', hint: '品牌主審核完成前先不要開。現在請用只產草稿。' },
 ];
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: 'Muse', hint: '代發行程、回報成效。Threads 海巡在下方設定；回覆客人到客服資料庫設定。' },
-  grokbot: { label: 'Grokbot', hint: '可代發、交稿、回留言私訊，適合當品牌小編。' },
+  muse: { label: 'Muse', hint: '代發行程、回報成效。Threads 海巡在下方設定；回覆客人到客服資料庫設定。接上後請在 Muse 裡說：「請呼叫 GO 的 ping_go。」' },
+  grokbot: { label: 'Grokbot', hint: '可代發、交稿、回留言私訊，適合當品牌小編。接上後請在 Grokbot 裡說：「請呼叫 GO 的 ping_go。」' },
 };
 
 const PLATFORMS = [
@@ -153,6 +154,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
       claimTimeoutMin: draft.claimTimeoutMin,
       enabled: draft.enabled,
     });
+    setIssued(null);
     setMessage('已儲存');
     onChanged();
   });
@@ -201,6 +203,11 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
         {connector && <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginLeft: 'auto' }}>本月代發 {connector.postsThisMonth} 篇</span>}
       </div>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>{AGENT_INFO[agent].hint}</p>
+      {connector?.keyPrefix && !connector.lastSeenAt && (
+        <p style={{ fontSize: 13, margin: 0 }}>
+          請在 {AGENT_INFO[agent].label} 裡說：「請呼叫 GO 的 ping_go。」成功後，狀態會變成「已連線」。
+        </p>
+      )}
 
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
         <label><input type="checkbox" checked={draft.canPost ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canPost: e.target.checked })} /> 代發貼文</label>
@@ -397,7 +404,7 @@ export function BrandSettingsCenter() {
         <h3 style={{ fontSize: 16, margin: 0 }}>自動化模式</h3>
         <div style={{ display: 'grid', gap: 8 }}>
           {MODE_OPTIONS.map((m) => {
-            const blocked = m.id === 'auto' && requiredMissing.length > 0 && !isAdmin;
+            const blocked = m.id === 'auto';
             return (
               <label key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14, opacity: blocked ? 0.5 : 1 }}>
                 <input
@@ -468,6 +475,13 @@ export function BrandSettingsCenter() {
           <Link to={`/${slug}/schedule`}>看行程表</Link>
         </div>
       </Card>
+
+      <ReviewAgentSettingsCard
+        slug={slug}
+        settings={settings}
+        canManage={canManage}
+        onChanged={() => void load()}
+      />
 
       <ThreadsPostingRulesCard slug={slug} />
 

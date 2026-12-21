@@ -24,7 +24,14 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
   if (auth.role !== 'super_admin' && auth.role !== 'brand_manager') return error('只有品牌負責人可以改品牌設定', 403);
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('Brand not found', 404);
-  const body = await context.request.json().catch(() => ({})) as { automationMode?: string; organizationId?: string | null };
+  const body = await context.request.json().catch(() => ({})) as {
+    automationMode?: string;
+    organizationId?: string | null;
+    reviewAgent?: string;
+    museReviewIntervalMin?: number;
+    grokbotWebhookUrl?: string;
+    grokbotWebhookAuth?: string;
+  };
   const result = await updateBrandSettings(context.env, auth, brand, body);
   if (!result.ok) return error(result.error, 400);
   invalidateBrandSlugCache(brand.slug, context.env);

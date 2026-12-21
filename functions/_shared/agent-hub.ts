@@ -21,10 +21,11 @@ import {
 } from './threads-muse-replies';
 import { getReplyQuotaState, replyQuotaIssue } from './threads-replies';
 import { getThreadsAccount } from './threads';
+import { submitReviewDecision } from './review-flow';
 
 export type AgentKind = 'muse' | 'grokbot';
-export type TaskKind = 'instruction' | 'post' | 'draft' | 'reply' | 'card' | 'video';
-export const TASK_KINDS: TaskKind[] = ['instruction', 'post', 'draft', 'reply', 'card', 'video'];
+export type TaskKind = 'instruction' | 'post' | 'draft' | 'reply' | 'card' | 'video' | 'review';
+export const TASK_KINDS: TaskKind[] = ['instruction', 'post', 'draft', 'reply', 'card', 'video', 'review'];
 export type ReplyPolicy = 'review_all' | 'review_risky' | 'auto';
 
 export const AGENT_LABEL: Record<AgentKind, string> = { muse: 'Muse', grokbot: 'Grokbot' };
@@ -256,7 +257,7 @@ export function buildConnectorSetupGuide(
     `在 ${agentLabel} 裡新增 MCP 伺服器（遠端 HTTP／自訂連接器都可以，名稱隨意，例如 go-marketing）。`,
     `伺服器網址貼：${mcpUrl}`,
     '自訂 HTTP 標頭新增一組：名稱填 x-api-key（全小寫、中間是連字號），值貼下方「API 金鑰」的整串字（以 gmc_ 開頭，請完整複製，不要只貼前幾個字，也不要加引號或空格）。',
-    `儲存後請 ${agentLabel} 先呼叫 ping_go 測試；這裡狀態會從「等待第一次連線」變成「已連線」。`,
+    `請在 ${agentLabel} 裡說：「請呼叫 GO 的 ping_go。」成功後，這裡狀態會從「等待第一次連線」變成「已連線」。`,
     '把下方「系統指示」整段貼到 Agent 的角色說明或 instructions。',
   ];
   return { mcpUrl, mcpSteps, systemInstructions: buildAgentSystemInstructions(brand, connector) };
@@ -528,6 +529,21 @@ export const AGENT_MCP_TOOLS = [
         caption: { type: 'string' },
       },
       required: ['url'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'submit_review_decision',
+    description: '把品牌主對一篇待審貼文的決定寫回 GO。decision 只能是 approve、reject 或 revise。你不能自己決定發不發。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        content_id: { type: 'string' },
+        task_id: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject', 'revise'] },
+        comment: { type: 'string' },
+      },
+      required: ['decision'],
       additionalProperties: false,
     },
   },
@@ -1112,6 +1128,9 @@ export async function callAgentTool(
       payload: {
         summary: rows.length ? `有 ${rows.length} 個任務` : '目前沒有任務',
         ...(hasMedia ? { hint: 'card／video 任務先 claim_task，回傳的 brief 有品牌色、Logo、產圖風格與貼文內文，照 brief 做。' } : {}),
+        ...((rows as { kind: string }[]).some((r) => r.kind === 'review')
+          ? { reviewHint: 'review 任務先 claim_task，把圖文拿給品牌主看。品牌主決定後呼叫 submit_review_decision，不要自己決定發不發。' }
+          : {}),
         tasks: rows,
       },
     };
@@ -1152,11 +1171,41 @@ export async function callAgentTool(
     if (!/^https?:\/\//.test(url)) return { ok: false, brandSlug, payload: { error: '網址要是 http(s)' } };
     const taskId = str(args.task_id, 40);
     const task = taskId ? await ownTask(env, brandId, taskId) : null;
+    if (task?.content_id) {
+      const versions = await sql`
+        SELECT id FROM content_versions WHERE content_id = ${task.content_id}::uuid ORDER BY version_number DESC LIMIT 1
+      `;
+      const versionId = (versions[0] as { id: string } | undefined)?.id;
+      if (versionId) {
+        const assetType = str(args.kind, 20) === 'video' ? 'video' : 'image';
+        await sql`
+          INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
+          VALUES (${versionId}::uuid, ${assetType}, ${url}, ${JSON.stringify({ source: agent, taskId: task.id })}::jsonb)
+        `;
+      }
+    }
     await logEvent(env, {
       brandId, connectorId: connector.id, agent, taskId: task?.id ?? null, type: 'asset',
       message: str(args.caption, 500) || null, assetUrl: url, payload: { kind: str(args.kind, 20) || 'image' },
     });
     return { ok: true, brandSlug, payload: { summary: '已收到產出' } };
+  }
+
+  if (name === 'submit_review_decision') {
+    const decision = str(args.decision, 20);
+    if (decision !== 'approve' && decision !== 'reject' && decision !== 'revise') {
+      return { ok: false, brandSlug, payload: { error: 'decision 只能是 approve、reject 或 revise' } };
+    }
+    let contentId = str(args.content_id, 40);
+    const taskId = str(args.task_id, 40);
+    if (!contentId && taskId) {
+      const task = await ownTask(env, brandId, taskId);
+      contentId = task?.content_id ?? '';
+    }
+    if (!contentId) return { ok: false, brandSlug, payload: { error: '請提供 content_id 或 review 任務的 task_id' } };
+    const result = await submitReviewDecision(env, brandId, contentId, decision, str(args.comment, 1000) || undefined);
+    if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+    return { ok: true, brandSlug, payload: { summary: decision === 'approve' ? '已記下品牌主核准' : decision === 'revise' ? '已記下修改建議' : '已記下不發' } };
   }
 
   if (name === 'report_message') {
@@ -1400,7 +1449,7 @@ export async function createTasks(env: Env, params: {
   title?: string | null;
   instruction: string;
   contentId?: string | null;
-  createdBy: string;
+  createdBy?: string | null;
 }): Promise<{ created: number; skipped: string[] }> {
   const sql = getSql(env);
   const connectors = await sql`
@@ -1420,7 +1469,7 @@ export async function createTasks(env: Env, params: {
     await sql`
       INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, content_id, created_by)
       VALUES (${brandId}::uuid, ${connector.id}::uuid, ${params.agent}, ${params.kind},
-              ${params.title?.trim() || null}, ${params.instruction.trim()}, ${params.contentId ?? null}, ${params.createdBy}::uuid)
+              ${params.title?.trim() || null}, ${params.instruction.trim()}, ${params.contentId ?? null}, ${params.createdBy ?? null})
     `;
     created += 1;
   }

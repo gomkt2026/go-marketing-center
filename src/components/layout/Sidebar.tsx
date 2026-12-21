@@ -7,7 +7,6 @@ import { useLayout } from '@/context/LayoutContext';
 import { Avatar } from '@/components/ui/Avatar';
 import { Button } from '@/components/ui/Button';
 import {
-  activeStep,
   adjustItem,
   canSeeItem,
   mainItems,
@@ -15,6 +14,7 @@ import {
   otherItems,
   pathMatches,
   resolveTo,
+  sidebarLinks,
   type MenuItem,
 } from './nav';
 
@@ -22,12 +22,10 @@ function SidebarLink({
   item,
   scopedSlug,
   onNavigate,
-  child,
 }: {
   item: MenuItem;
   scopedSlug?: string;
   onNavigate: () => void;
-  child?: boolean;
 }) {
   const to = resolveTo(item, scopedSlug);
   return (
@@ -35,7 +33,7 @@ function SidebarLink({
       to={to}
       end={Boolean(item.end)}
       onClick={onNavigate}
-      className={`app-sidebar-nav-link${child ? ' is-child' : ''}`}
+      className="app-sidebar-nav-link"
       style={({ isActive }) => ({
         fontWeight: isActive ? 700 : 500,
         color: isActive ? 'var(--color-primary-dark)' : 'var(--color-text-muted)',
@@ -69,10 +67,7 @@ export function Sidebar() {
   const scopedBrand = currentBrand ?? brands[0];
   const scopedSlug = scopedBrand?.slug;
 
-  const stepItems = navSteps
-    .map((step) => ({ ...step, items: step.items.filter((item) => canSeeItem(item, isAdmin, scopedSlug)) }))
-    .filter((step) => step.items.length > 0);
-  const currentStep = activeStep(pathname, isAdmin, scopedSlug)?.title;
+  const stepLinks = navSteps.flatMap((step) => sidebarLinks(step, isAdmin, scopedSlug));
   const others = otherItems
     .filter((item) => canSeeItem(item, isAdmin, scopedSlug))
     .map((item) => adjustItem(item, scopedSlug));
@@ -121,20 +116,16 @@ export function Sidebar() {
             })}
           </div>
 
-          {stepItems.map((step) => (
-            <div key={step.title} className="app-sidebar-module">
-              <div className={`app-sidebar-group-title${currentStep === step.title ? ' is-active' : ''}`}>{step.title}</div>
-              {step.items.map((item) => (
-                <SidebarLink
-                  key={item.path}
-                  item={item}
-                  scopedSlug={scopedSlug}
-                  onNavigate={closeSidebar}
-                  child
-                />
-              ))}
-            </div>
-          ))}
+          <div className="app-sidebar-steps">
+            {stepLinks.map((item) => (
+              <SidebarLink
+                key={`${item.path}-${item.label}`}
+                item={item}
+                scopedSlug={scopedSlug}
+                onNavigate={closeSidebar}
+              />
+            ))}
+          </div>
 
           <div className="app-sidebar-more">
             <button

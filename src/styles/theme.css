@@ -222,6 +222,12 @@ a {
   margin-bottom: 10px;
 }
 
+.app-sidebar-steps {
+  display: grid;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
 .app-sidebar-module {
   margin-bottom: 4px;
 }

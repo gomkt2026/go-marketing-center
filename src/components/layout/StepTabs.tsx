@@ -15,7 +15,6 @@ export function StepTabs() {
   if (!step || tabs.length < 2) return null;
   return (
     <nav className="step-tabs" aria-label={step.title}>
-      <span className="step-tabs-title">{step.title}</span>
       {tabs.map((t) => (
         <NavLink
           key={t.path}

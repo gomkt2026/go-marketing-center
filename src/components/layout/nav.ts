@@ -33,7 +33,7 @@ export const navSteps: NavStep[] = [
   },
   {
     title: '② 發文',
-    items: [b('發文工作台', '/contents'), b('行程表', '/schedule')],
+    items: [b('工作台', '/contents'), b('行程表', '/schedule')],
     tabs: [
       b('工作台', '/contents'),
       b('時事產題', '/market'),
@@ -47,7 +47,7 @@ export const navSteps: NavStep[] = [
   },
   {
     title: '③ 圖卡與影片',
-    items: [b('圖卡與影片', '/media')],
+    items: [b('交給 Grokbot', '/media')],
     tabs: [
       b('交給 Grokbot', '/media'),
       b('自己剪短影音', '/shorts'),
@@ -56,12 +56,12 @@ export const navSteps: NavStep[] = [
   },
   {
     title: '④ 官網與 SEO',
-    items: [b('官網工作台', '/website')],
+    items: [b('官網', '/website')],
     tabs: [b('官網工作台', '/website'), b('SEO 長文', '/seo'), b('場域地圖', '/geo')],
   },
   {
     title: '⑤ 客戶與客服',
-    items: [b('客服', '/help'), b('活動報名', '/events')],
+    items: [b('客服', '/help'), b('活動', '/events')],
     tabs: [
       b('客服資料庫', '/help'),
       b('活動報名', '/events'),
@@ -134,4 +134,20 @@ export function activeStep(pathname: string, isAdmin: boolean, scopedSlug?: stri
   return navSteps.find((step) => step.tabs
     .filter((t) => canSeeItem(t, isAdmin, scopedSlug))
     .some((t) => pathMatches(pathname, resolveTo(t, scopedSlug), t.end)));
+}
+
+const STEP_PREFIX = /^([①②③④⑤⑥⑦⑧⑨⑩])\s*/;
+
+/** 側選單只出一行（或多行但不含重複大標）；細項改在頁頂分頁切換。 */
+export function sidebarLinks(step: NavStep, isAdmin: boolean, scopedSlug?: string): MenuItem[] {
+  const items = step.items.filter((item) => canSeeItem(item, isAdmin, scopedSlug));
+  if (!items.length) return [];
+  const prefix = step.title.match(STEP_PREFIX)?.[1] ?? '';
+  if (items.length === 1) {
+    return [{ ...items[0], label: step.title }];
+  }
+  return items.map((item) => ({
+    ...item,
+    label: prefix ? `${prefix} ${item.label}` : item.label,
+  }));
 }

@@ -255,6 +255,46 @@ a {
   padding: 8px 12px 4px;
 }
 
+.app-sidebar-group-title.is-active {
+  color: var(--color-text);
+}
+
+.step-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.step-tabs-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--color-text-muted);
+  margin-right: 8px;
+}
+
+.step-tabs-link {
+  padding: 6px 12px;
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--color-text-muted);
+  text-decoration: none;
+}
+
+.step-tabs-link:hover {
+  color: var(--color-text);
+  background: var(--color-bg-soft, #F6F6F3);
+}
+
+.step-tabs-link.is-active {
+  color: var(--color-primary-dark);
+  background: var(--color-primary-soft);
+  font-weight: 700;
+}
+
 .hub-shortcuts {
   display: flex;
   flex-wrap: wrap;

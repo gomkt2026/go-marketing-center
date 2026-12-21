@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { LayoutProvider } from '@/context/LayoutContext';
 import { prefetchEditorPages } from '@/lib/prefetch-pages';
 import { Sidebar } from './Sidebar';
+import { StepTabs } from './StepTabs';
 import { TopBar } from './TopBar';
 
 function AppShellInner({ children }: { children: ReactNode }) {
@@ -20,7 +21,10 @@ function AppShellInner({ children }: { children: ReactNode }) {
       <Sidebar />
       <div className="app-main-col">
         <TopBar />
-        <main className="app-main">{children}</main>
+        <main className="app-main">
+          <StepTabs />
+          {children}
+        </main>
       </div>
     </div>
   );

@@ -1,0 +1,133 @@
+export interface MenuItem {
+  label: string;
+  path: string;
+  brandScoped?: boolean;
+  end?: boolean;
+  onlySlug?: string;
+  hideFor?: string[];
+  adminOnly?: boolean;
+}
+
+export interface NavStep {
+  title: string;
+  /** 側選單上的入口，每步最多兩個 */
+  items: MenuItem[];
+  /** 進到這一步任一頁時，內容頂端顯示的子分頁 */
+  tabs: MenuItem[];
+}
+
+export const mainItems: MenuItem[] = [
+  { label: '行銷中心', path: '/office', end: true, adminOnly: true },
+  { label: '主控台', path: '/agents', end: true },
+  { label: '儀表板', path: '/workspace', brandScoped: true, end: true },
+];
+
+const b = (label: string, path: string, extra: Partial<MenuItem> = {}): MenuItem => ({ label, path, brandScoped: true, ...extra });
+
+/** 照「品牌 → 發文 → 圖卡影片 → 官網 SEO → 客戶客服」排，再加成效與設定。 */
+export const navSteps: NavStep[] = [
+  {
+    title: '① 品牌',
+    items: [b('品牌智慧', '/intelligence')],
+    tabs: [b('品牌智慧', '/intelligence'), b('品牌設定', '/brand-settings')],
+  },
+  {
+    title: '② 發文',
+    items: [b('發文工作台', '/contents'), b('行程表', '/schedule')],
+    tabs: [
+      b('工作台', '/contents'),
+      b('時事產題', '/market'),
+      b('即時熱門', '/trending'),
+      b('行程表', '/schedule'),
+      b('發布紀錄', '/publishing'),
+      b('Threads', '/threads'),
+      b('Threads 回覆', '/thread-replies'),
+      b('行銷活動', '/campaigns'),
+    ],
+  },
+  {
+    title: '③ 圖卡與影片',
+    items: [b('短影音', '/shorts')],
+    tabs: [b('短影音', '/shorts'), b('教學 Short', '/tutorials', { onlySlug: 'homigo' })],
+  },
+  {
+    title: '④ 官網與 SEO',
+    items: [b('官網工作台', '/website')],
+    tabs: [b('官網工作台', '/website'), b('SEO 長文', '/seo'), b('場域地圖', '/geo')],
+  },
+  {
+    title: '⑤ 客戶與客服',
+    items: [b('客服', '/help'), b('活動報名', '/events')],
+    tabs: [
+      b('客服資料庫', '/help'),
+      b('活動報名', '/events'),
+      b('人脈資料庫', '/network'),
+      { label: '工班客源', path: '/crew-leads', hideFor: ['bbbox'], adminOnly: true },
+      { label: '發文需求', path: '/inquiries', hideFor: ['bbbox'], adminOnly: true },
+    ],
+  },
+  {
+    title: '成效',
+    items: [b('成效分析', '/analytics')],
+    tabs: [b('成效分析', '/analytics'), b('持續學習', '/learning')],
+  },
+  {
+    title: '設定',
+    items: [{ label: '帳號與品牌', path: '/settings', end: true }],
+    tabs: [
+      { label: '帳號與品牌', path: '/settings', end: true },
+      b('發文時段', '/posting-times'),
+      b('GO 直發帳號', '/social'),
+      { label: 'AI 連接器', path: '/settings/mcp' },
+      { label: 'Token 成本', path: '/settings/usage', adminOnly: true },
+    ],
+  },
+];
+
+/** 不在五步驟裡的工具，只給管理員看。 */
+export const otherItems: MenuItem[] = [
+  { label: 'AI 會議室', path: '/meetings', hideFor: ['bbbox'], adminOnly: true },
+  { label: '決策中心', path: '/decisions', hideFor: ['bbbox'], adminOnly: true },
+  { label: 'Podcast 節目', path: '/podcast', adminOnly: true },
+  { label: '小編人設', path: '/personas', hideFor: ['bbbox'], adminOnly: true },
+  { label: '簡報專區', path: '/briefings', adminOnly: true },
+  { label: '品牌合作', path: '/collaborations', hideFor: ['bbbox'], adminOnly: true },
+  { label: '時間軸', path: '/timeline', adminOnly: true },
+  { label: '總覽 Dashboard', path: '/overview', end: true, hideFor: ['bbbox'], adminOnly: true },
+  { label: '工班拍片', path: '/crew-video-requests', hideFor: ['bbbox'], adminOnly: true },
+  { label: '匠城遊戲', path: '/settings/game', hideFor: ['bbbox'], adminOnly: true },
+  { label: 'Threads 申請手冊', path: '/settings/meta-threads', adminOnly: true },
+];
+
+export function resolveTo(item: MenuItem, scopedSlug?: string) {
+  return item.brandScoped && scopedSlug ? `/${scopedSlug}${item.path}` : item.path;
+}
+
+export function pathMatches(pathname: string, to: string, end?: boolean) {
+  if (end || to === '/') return pathname === to;
+  return pathname === to || pathname.startsWith(`${to}/`);
+}
+
+export function canSeeItem(item: MenuItem, isAdmin: boolean, scopedSlug?: string) {
+  if (item.onlySlug && item.onlySlug !== scopedSlug) return false;
+  if (item.hideFor?.includes(scopedSlug ?? '')) return false;
+  if (item.adminOnly && !isAdmin) {
+    if (item.path === '/office' && scopedSlug === 'bbbox') return true;
+    if (item.path === '/podcast' && scopedSlug === 'bbbox') return true;
+    if (item.path === '/briefings' && scopedSlug === 'bbbox') return true;
+    return false;
+  }
+  return true;
+}
+
+/** bbbox 的 Podcast、簡報走品牌專屬頁。 */
+export function adjustItem(item: MenuItem, scopedSlug?: string): MenuItem {
+  if ((item.path === '/podcast' || item.path === '/briefings') && scopedSlug === 'bbbox') return { ...item, brandScoped: true };
+  return item;
+}
+
+export function activeStep(pathname: string, isAdmin: boolean, scopedSlug?: string): NavStep | undefined {
+  return navSteps.find((step) => step.tabs
+    .filter((t) => canSeeItem(t, isAdmin, scopedSlug))
+    .some((t) => pathMatches(pathname, resolveTo(t, scopedSlug), t.end)));
+}

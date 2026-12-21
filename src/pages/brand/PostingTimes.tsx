@@ -15,10 +15,10 @@ const PLATFORMS: Array<{ id: 'facebook' | 'instagram' | 'threads'; label: string
 ];
 
 const SOURCE_OPTIONS: Array<{ value: PostingSlotKind; label: string; hint: string }> = [
-  { value: 'source_news', label: '時事：用最近相關新聞來寫', hint: '適合跟今天正在發生、而且跟這個品牌有關的事。接不上就不要硬寫。' },
-  { value: 'source_knowledge', label: '知識問答：回答客人常問的問題', hint: '適合解釋一個常見疑問，例如怎麼選、要注意什麼。一篇只講一件事。' },
-  { value: 'source_case', label: '實戰案例：用真實做過的事來寫', hint: '適合講一個匿名案例。沒有案例或素材時，這一檔會先不產稿。' },
-  { value: 'source_scene', label: '品牌現場：用照片或現場畫面來寫', hint: '適合有素材庫照片、現場畫面時使用。沒有畫面就改選知識問答。' },
+  { value: 'source_news', label: '時事', hint: '用最近相關新聞來寫。接不上就不要硬寫。' },
+  { value: 'source_knowledge', label: '知識問答', hint: '回答客人常問的問題。一篇只講一件事。' },
+  { value: 'source_case', label: '實戰案例', hint: '用真實做過的事來寫。沒有案例就先不產稿。' },
+  { value: 'source_scene', label: '品牌現場', hint: '用照片或現場畫面來寫。沒有畫面就改選知識問答。' },
 ];
 
 function sourceGuide(slug: string): Array<{ title: string; body: string }> {
@@ -176,26 +176,30 @@ export function PostingTimes() {
               <p style={{ fontSize: 13 }}>尚未設定，這個平台不會自動產稿。</p>
             )}
             <div style={{ display: 'grid', gap: 10 }}>
-              {group.slots.map((slot) => (
+              {group.slots.map((slot) => {
+                const selected = SOURCE_OPTIONS.find((o) => o.value === slot.slotKind);
+                return (
                 <div
                   key={slot.key}
                   style={{
                     display: 'grid',
-                    gap: 6,
+                    gap: 4,
+                    minWidth: 0,
                   }}
                 >
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '88px 1fr auto auto',
+                    gridTemplateColumns: '72px minmax(0, 1fr) auto auto',
                     gap: 8,
                     alignItems: 'center',
+                    minWidth: 0,
                   }}
                 >
                   <select
                     value={slot.hourTw}
                     onChange={(e) => setDraft((prev) => prev.map((s) => s.key === slot.key ? { ...s, hourTw: Number(e.target.value) } : s))}
-                    style={{ padding: '7px 8px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13 }}
+                    style={{ padding: '7px 6px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13, width: '100%', minWidth: 0, boxSizing: 'border-box' }}
                   >
                     {Array.from({ length: 24 }, (_, h) => (
                       <option key={h} value={h}>{`${String(h).padStart(2, '0')}:00`}</option>
@@ -203,15 +207,14 @@ export function PostingTimes() {
                   </select>
                   <select
                     value={slot.slotKind}
-                    title={SOURCE_OPTIONS.find((o) => o.value === slot.slotKind)?.hint}
                     onChange={(e) => setDraft((prev) => prev.map((s) => s.key === slot.key ? { ...s, slotKind: e.target.value as PostingSlotKind } : s))}
-                    style={{ padding: '7px 8px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13 }}
+                    style={{ padding: '7px 8px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13, width: '100%', minWidth: 0, maxWidth: '100%', boxSizing: 'border-box' }}
                   >
                     {SOURCE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
                   </select>
-                  <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4 }}>
+                  <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
                     <input
                       type="checkbox"
                       checked={slot.enabled}
@@ -222,16 +225,17 @@ export function PostingTimes() {
                   <button
                     type="button"
                     onClick={() => setDraft((prev) => prev.filter((s) => s.key !== slot.key))}
-                    style={{ border: 'none', background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer', fontSize: 12 }}
+                    style={{ border: 'none', background: 'transparent', color: 'var(--color-danger)', cursor: 'pointer', fontSize: 12, whiteSpace: 'nowrap' }}
                   >
                     刪除
                   </button>
                 </div>
-                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.5 }}>
-                  {SOURCE_OPTIONS.find((o) => o.value === slot.slotKind)?.hint}
+                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {selected?.hint}
                 </p>
                 </div>
-              ))}
+                );
+              })}
             </div>
           </Card>
         ))}

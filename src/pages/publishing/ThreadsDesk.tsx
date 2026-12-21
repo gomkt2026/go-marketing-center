@@ -53,7 +53,13 @@ const textareaStyle: CSSProperties = {
   fontFamily: 'inherit', resize: 'vertical', lineHeight: 1.6,
 };
 
-export function ThreadsDesk() {
+export function ThreadsDesk({
+  section = 'all',
+  embedded = false,
+}: {
+  section?: 'all' | 'posts' | 'patrol';
+  embedded?: boolean;
+} = {}) {
   const { brand: slug } = useParams();
   const { brandBySlug, brandsLoading } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
@@ -106,64 +112,59 @@ export function ThreadsDesk() {
     }
   }
 
+  const showPosts = section !== 'patrol';
+  const showPatrol = section !== 'posts';
+
   return (
     <div>
-      <PageHeader
-        title={`${brand.name} Threads 工作台`}
-        subtitle={`${todayLabel} · AI 提前寫好,小編在這一頁改字、批准、跳過或現在發。批准後依原時段發出。`}
-        actions={
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <Link to="/settings/meta-threads" style={{ fontSize: 13 }}>
-              申請手冊
-            </Link>
-            <Link to={`/${slug}/thread-replies`} style={{ fontSize: 13 }}>
-              回覆歷史
-            </Link>
-          </div>
-        }
-      />
+      {!embedded && (
+        <PageHeader
+          title={`${brand.name} Threads 工作台`}
+          subtitle={`${todayLabel} · AI 提前寫好,小編在這一頁改字、批准、跳過或現在發。批准後依原時段發出。`}
+          actions={
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
+              <Link to="/settings/meta-threads" style={{ fontSize: 13 }}>
+                申請手冊
+              </Link>
+              <Link to={`/${slug}/thread-replies`} style={{ fontSize: 13 }}>
+                回覆歷史
+              </Link>
+            </div>
+          }
+        />
+      )}
 
       <Card style={{ marginBottom: 14, borderLeft: '4px solid var(--color-primary)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
           <div>
-            <strong style={{ fontSize: 14 }}>帳號狀態</strong>
+            <strong style={{ fontSize: 14 }}>{showPatrol && !showPosts ? '海巡狀態' : '帳號狀態'}</strong>
             <p style={{ fontSize: 13, marginTop: 6 }}>
               {data.hasThreadsAccount
                 ? `已連 ${data.threadsUsername ? `@${data.threadsUsername}` : 'Threads'}`
                 : '尚未連接 Threads'}
-              {' · '}待批准 {data.pendingCount} · 已排程 {data.scheduledCount}
-              {' · '}回覆 {data.replied1h}/{data.replyHourlyCap}（本小時） {data.replied24h}/{data.replyDailyCap}（近 24 時）
+              {showPosts && (
+                <>
+                  {' · '}待批准 {data.pendingCount} · 已排程 {data.scheduledCount}
+                </>
+              )}
+              {showPatrol && (
+                <>
+                  {' · '}回覆 {data.replied1h}/{data.replyHourlyCap}（本小時） {data.replied24h}/{data.replyDailyCap}（近 24 時）
+                </>
+              )}
             </p>
             <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 4 }}>
-              每檔主題在「發文時段」自訂：熱議跟風、生活梗文、感情散文、天氣季節、娛樂影視、行業現場、互動提問、實績畫面。勾選「到期安全網」後,沒人批准到點仍會發。
+              {showPatrol && !showPosts
+                ? '海巡時段、關鍵字與上限在品牌設定。這裡只審 Muse 送回的回覆。'
+                : '每檔主題與到期安全網在品牌設定的發文時段。'}
+              {' '}
+              <Link to={`/${slug}/brand-settings`}>去品牌設定</Link>
             </p>
             {data.blockReason && (
               <p style={{ fontSize: 12.5, color: '#B85454', marginTop: 6 }}>{data.blockReason}</p>
             )}
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button
-              variant={data.autoPublish ? 'primary' : 'ghost'}
-              disabled={busyKey === 'auto-publish' || !data.hasThreadsAccount}
-              onClick={() => void run('auto-publish', async () => {
-                const res = await api.actThreadsDesk(slug, { action: 'set_auto_publish', autoPublish: !data.autoPublish });
-                return res.detail ?? (data.autoPublish ? '已關閉到期安全網' : '已開啟到期安全網');
-              })}
-            >
-              {data.autoPublish ? '到期安全網：開' : '到期安全網：關'}
-            </Button>
-            {!data.musePatrol && (
-              <Button
-                variant={data.autoReply ? 'primary' : 'ghost'}
-                disabled={busyKey === 'auto-reply' || !data.hasThreadsAccount}
-                onClick={() => void run('auto-reply', async () => {
-                  const res = await api.actThreadsDesk(slug, { action: 'set_auto_reply', autoReply: !data.autoReply });
-                  return res.detail ?? (data.autoReply ? '已關閉自動回覆' : '已開啟自動回覆');
-                })}
-              >
-                {data.autoReply ? '自動回覆：開' : '自動回覆：關'}
-              </Button>
-            )}
             {!data.hasThreadsAccount && (
               <Link to={`/${slug}/social`}><Button variant="secondary">去連接 Threads</Button></Link>
             )}
@@ -177,6 +178,8 @@ export function ThreadsDesk() {
         </Card>
       )}
 
+      {showPosts && (
+        <>
       <h2 style={{ fontSize: 16, margin: '6px 0 10px' }}>今日自家發文</h2>
       <div style={{ display: 'grid', gap: 10, marginBottom: 22 }}>
         {data.slots.map((slot) => (
@@ -197,9 +200,13 @@ export function ThreadsDesk() {
           />
         ))}
       </div>
+        </>
+      )}
 
+      {showPatrol && (
+        <>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, marginBottom: 10 }}>
-        <h2 style={{ fontSize: 16, margin: 0 }}>回覆別人</h2>
+        <h2 style={{ fontSize: 16, margin: 0 }}>海巡回覆待審</h2>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
           <Button
             variant="secondary"
@@ -247,6 +254,8 @@ export function ThreadsDesk() {
           />
         ))}
       </div>
+        </>
+      )}
     </div>
   );
 }

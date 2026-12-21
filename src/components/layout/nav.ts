@@ -6,6 +6,8 @@ export interface MenuItem {
   onlySlug?: string;
   hideFor?: string[];
   adminOnly?: boolean;
+  /** 這些路徑也算進這個分頁，例如靈感底下的時事、熱門 */
+  matchPaths?: string[];
 }
 
 export interface NavStep {
@@ -29,19 +31,21 @@ export const navSteps: NavStep[] = [
   {
     title: '① 品牌',
     items: [b('品牌智慧', '/intelligence')],
-    tabs: [b('品牌智慧', '/intelligence'), b('品牌設定', '/brand-settings')],
+    tabs: [
+      b('品牌智慧', '/intelligence'),
+      b('品牌設定', '/brand-settings', { matchPaths: ['/posting-times', '/social'] }),
+      b('發文時段', '/posting-times'),
+      b('直發帳號', '/social'),
+    ],
   },
   {
     title: '② 發文',
     items: [b('工作台', '/contents'), b('行程表', '/schedule')],
     tabs: [
-      b('工作台', '/contents'),
-      b('時事產題', '/market'),
-      b('即時熱門', '/trending'),
+      b('工作台', '/contents', { matchPaths: ['/threads', '/thread-replies'] }),
+      b('靈感', '/inspire', { matchPaths: ['/market', '/trending'] }),
       b('行程表', '/schedule'),
       b('發布紀錄', '/publishing'),
-      b('Threads', '/threads'),
-      b('Threads 回覆', '/thread-replies'),
       b('行銷活動', '/campaigns'),
     ],
   },
@@ -80,8 +84,6 @@ export const navSteps: NavStep[] = [
     items: [{ label: '帳號與品牌', path: '/settings', end: true }],
     tabs: [
       { label: '帳號與品牌', path: '/settings', end: true },
-      b('發文時段', '/posting-times'),
-      b('GO 直發帳號', '/social'),
       { label: 'AI 連接器', path: '/settings/mcp' },
       { label: 'Token 成本', path: '/settings/usage', adminOnly: true },
     ],
@@ -112,6 +114,14 @@ export function pathMatches(pathname: string, to: string, end?: boolean) {
   return pathname === to || pathname.startsWith(`${to}/`);
 }
 
+export function itemMatches(pathname: string, item: MenuItem, scopedSlug?: string) {
+  if (pathMatches(pathname, resolveTo(item, scopedSlug), item.end)) return true;
+  return (item.matchPaths ?? []).some((path) => {
+    const to = item.brandScoped && scopedSlug ? `/${scopedSlug}${path}` : path;
+    return pathMatches(pathname, to);
+  });
+}
+
 export function canSeeItem(item: MenuItem, isAdmin: boolean, scopedSlug?: string) {
   if (item.onlySlug && item.onlySlug !== scopedSlug) return false;
   if (item.hideFor?.includes(scopedSlug ?? '')) return false;
@@ -133,7 +143,7 @@ export function adjustItem(item: MenuItem, scopedSlug?: string): MenuItem {
 export function activeStep(pathname: string, isAdmin: boolean, scopedSlug?: string): NavStep | undefined {
   return navSteps.find((step) => step.tabs
     .filter((t) => canSeeItem(t, isAdmin, scopedSlug))
-    .some((t) => pathMatches(pathname, resolveTo(t, scopedSlug), t.end)));
+    .some((t) => itemMatches(pathname, t, scopedSlug)));
 }
 
 const STEP_PREFIX = /^([①②③④⑤⑥⑦⑧⑨⑩])\s*/;

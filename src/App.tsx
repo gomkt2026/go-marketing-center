@@ -31,7 +31,6 @@ const HomigoTutorials = lazyPage(() => import('@/pages/shorts/HomigoTutorials'),
 const Publishing = lazyPage(() => import('@/pages/publishing/Publishing'), 'Publishing');
 const Schedule = lazyPage(() => import('@/pages/publishing/Schedule'), 'Schedule');
 const ThreadsReplies = lazyPage(() => import('@/pages/publishing/ThreadsReplies'), 'ThreadsReplies');
-const ThreadsDesk = lazyPage(() => import('@/pages/publishing/ThreadsDesk'), 'ThreadsDesk');
 const Analytics = lazyPage(() => import('@/pages/analytics/Analytics'), 'Analytics');
 const Learning = lazyPage(() => import('@/pages/learning/Learning'), 'Learning');
 const Timeline = lazyPage(() => import('@/pages/timeline/Timeline'), 'Timeline');
@@ -76,6 +75,7 @@ const AgentConsole = lazyPage(() => import('@/pages/agents/AgentConsole'), 'Agen
 const BrandSettingsCenter = lazyPage(() => import('@/pages/brand/BrandSettingsCenter'), 'BrandSettingsCenter');
 const WebsiteWorkbench = lazyPage(() => import('@/pages/website/WebsiteWorkbench'), 'WebsiteWorkbench');
 const MediaStudio = lazyPage(() => import('@/pages/media/MediaStudio'), 'MediaStudio');
+const InspirationHub = lazyPage(() => import('@/pages/publishing/InspirationHub'), 'InspirationHub');
 
 /** 未登入看公開首頁；已登入沿用原本的品牌工作台導向。 */
 function RootGate() {
@@ -106,6 +106,11 @@ function RetiredEditor() {
   return <Navigate to={brand ? `/${brand}/workspace` : '/home'} replace />;
 }
 
+function BrandQueueRedirect({ queue }: { queue: 'threads' | 'patrol' }) {
+  const { brand } = useParams();
+  return <Navigate to={brand ? `/${brand}/contents?queue=${queue}` : '/home'} replace />;
+}
+
 function AppRoutes() {
   return (
     <Suspense fallback={<LoadingState />}>
@@ -128,6 +133,7 @@ function AppRoutes() {
         <Route path="/:brand/website" element={<WebsiteWorkbench />} />
         <Route path="/:brand/media" element={<MediaStudio />} />
         <Route path="/:brand/brand-settings" element={<BrandSettingsCenter />} />
+        <Route path="/:brand/inspire" element={<InspirationHub />} />
         <Route path="/:brand/market" element={<MarketIntelligence />} />
         <Route path="/:brand/campaigns" element={<Campaigns />} />
         <Route path="/:brand/events" element={<EventList />} />
@@ -137,7 +143,7 @@ function AppRoutes() {
         <Route path="/:brand/tutorials" element={<HomigoTutorials />} />
         <Route path="/:brand/publishing" element={<Publishing />} />
         <Route path="/:brand/schedule" element={<Schedule />} />
-        <Route path="/:brand/threads" element={<ThreadsDesk />} />
+        <Route path="/:brand/threads" element={<BrandQueueRedirect queue="threads" />} />
         <Route path="/:brand/thread-replies" element={<ThreadsReplies />} />
         <Route path="/:brand/social" element={<SocialAccounts />} />
         <Route path="/:brand/posting-times" element={<PostingTimes />} />

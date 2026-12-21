@@ -101,6 +101,7 @@ export function Schedule() {
   const [saving, setSaving] = useState<Set<string>>(new Set());
   const [unscheduling, setUnscheduling] = useState<Set<string>>(new Set());
   const [actionError, setActionError] = useState<Record<string, string>>({});
+  const [platform, setPlatform] = useState('all');
 
   const weekStart = useMemo(() => {
     const s = startOfWeek(new Date());
@@ -245,7 +246,7 @@ export function Schedule() {
     );
   }
 
-  const items = data.items;
+  const items = platform === 'all' ? data.items : data.items.filter((it) => it.platform === platform);
   const days = Array.from({ length: 7 }, (_, i) => {
     const date = new Date(weekStart);
     date.setDate(date.getDate() + i);
@@ -256,11 +257,11 @@ export function Schedule() {
     <div>
       <PageHeader
         title={`${brand.name} 行程表`}
-        subtitle="點卡片可改文案、標籤與發文時間；也可取消排程拉回工作台重審或重新產圖。"
+        subtitle="一份行程表看所有平台。可用 Facebook、Instagram、Threads、官網篩選。時段規則在品牌設定。"
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Link to={`/${brand.slug}/posting-times`} style={{ textDecoration: 'none' }}>
-              <NavButton onClick={() => undefined}>發文時段</NavButton>
+            <Link to={`/${brand.slug}/brand-settings`} style={{ textDecoration: 'none' }}>
+              <NavButton onClick={() => undefined}>品牌設定</NavButton>
             </Link>
             <NavButton onClick={() => setWeekOffset((n) => n - 1)}>‹ 上一週</NavButton>
             <NavButton onClick={() => setWeekOffset(0)}>本週</NavButton>
@@ -270,6 +271,33 @@ export function Schedule() {
       />
 
       <WeeklyPlanPanel slug={brand.slug} />
+
+      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 12 }}>
+        {[
+          { id: 'all', label: '全部' },
+          { id: 'facebook', label: 'Facebook' },
+          { id: 'instagram', label: 'Instagram' },
+          { id: 'threads', label: 'Threads' },
+          { id: 'website', label: '官網' },
+        ].map((p) => {
+          const active = platform === p.id;
+          return (
+            <button
+              key={p.id}
+              onClick={() => setPlatform(p.id)}
+              style={{
+                border: active ? '1px solid var(--color-primary)' : '1px solid var(--color-border)',
+                background: active ? 'var(--color-primary-soft)' : 'var(--color-bg)',
+                color: active ? 'var(--color-primary-dark)' : 'var(--color-text-muted)',
+                fontWeight: active ? 700 : 500,
+                borderRadius: 999, padding: '4px 14px', fontSize: 12.5, cursor: 'pointer',
+              }}
+            >
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
 
       <div
         style={{

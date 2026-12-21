@@ -128,7 +128,7 @@ export function PostingTimes() {
     <div>
       <PageHeader
         title={`${brand.name} 發文時段`}
-        subtitle="每個平台可設多個台灣時間整點。Threads 每檔可選主題，產稿會照那個角度寫。產稿提前 1 小時；單篇仍可在行程表改實際發文時間。"
+        subtitle="這是品牌設定的一部分。每個平台可設多個台灣時間整點。Threads 每檔可選主題。單篇仍可在行程表改實際發文時間。"
         actions={
           <div style={{ display: 'flex', gap: 8 }}>
             <Link to={`/${brand.slug}/schedule`} style={{ textDecoration: 'none' }}>

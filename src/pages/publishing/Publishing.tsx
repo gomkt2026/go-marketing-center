@@ -61,7 +61,7 @@ const genSourceLabel: Record<string, string> = {
 const PLATFORM_COLUMNS: { id: 'facebook' | 'instagram' | 'threads' | 'website'; label: string; note: string }[] = [
   { id: 'facebook', label: 'Facebook', note: '每天台灣 19:00 一則業者主題;帳號需 API 已連線並開啟自動發布' },
   { id: 'instagram', label: 'Instagram', note: '與 FB 同一主題、每天 19:00 一則;必須有配圖才會自動發' },
-  { id: 'threads', label: 'Threads', note: '主題在發文時段自訂（熱議、天氣、娛樂、運動、生活梗、感情、人際、現場、提問、實績、匠城）;日常請到 Threads 工作台批准後才發' },
+  { id: 'threads', label: 'Threads', note: '主題在品牌設定的發文時段自訂；日常請到工作台的 Threads 今日發文批准後才發' },
   { id: 'website', label: '官網長文', note: '批准後一鍵發到 /blog。Washgo / Homigo / TaskGo 依品牌 ingest。沒有金鑰會發布失敗。' },
 ];
 
@@ -100,7 +100,7 @@ export function Publishing() {
       <HubShortcuts
         items={[
           { to: `/${brand.slug}/schedule`, label: '行程表' },
-          { to: `/${brand.slug}/posting-times`, label: '發文時段' },
+          { to: `/${brand.slug}/brand-settings`, label: '品牌設定' },
         ]}
       />
       <div className="grid-auto" style={{ gap: 14, alignItems: 'start' }}>

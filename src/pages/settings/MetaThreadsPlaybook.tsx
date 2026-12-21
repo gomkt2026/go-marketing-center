@@ -132,7 +132,7 @@ export function MetaThreadsPlaybook() {
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Link to={`/${slug}/social`}><Button variant="secondary">去社群帳號</Button></Link>
-            <Link to={`/${slug}/threads`}><Button variant="ghost">去 Threads 工作台</Button></Link>
+            <Link to={`/${slug}/contents?queue=patrol`}><Button variant="ghost">去工作台海巡</Button></Link>
           </div>
         }
       />
@@ -366,7 +366,7 @@ function BrandTab({ slug }: { slug: string }) {
           <li>在該品牌「<Link to={`/${slug}/social`}>社群帳號</Link>」重新走 Threads 授權視窗。</li>
           <li>權限一定要勾 <code>threads_basic</code>、<code>threads_content_publish</code>、<code>threads_keyword_search</code>、<code>threads_manage_replies</code>。成效再加 <code>threads_manage_insights</code>。</li>
           <li>換成 60 天長效 token，貼回本系統，按「測試連線」。</li>
-          <li>到「<Link to={`/${slug}/threads`}>Threads 工作台</Link>」按「立即掃文」。能看到別人的公開文，回覆佇列才會開始有東西。</li>
+          <li>到「<Link to={`/${slug}/contents?queue=patrol`}>工作台海巡回覆</Link>」按「請 Muse 海巡」。能看到別人的公開文，回覆佇列才會開始有東西。</li>
         </ol>
       </Card>
 

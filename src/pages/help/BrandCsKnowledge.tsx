@@ -556,7 +556,7 @@ function MuseCustomerReplyCard({ slug }: { slug: string }) {
     <Card style={{ marginBottom: 16 }}>
       <strong style={{ fontSize: 14 }}>讓 Muse／Grokbot 回覆客人</strong>
       <p style={{ fontSize: 13, marginTop: 6, color: 'var(--color-text-muted)' }}>
-        這是客服：別人來留言或私訊時，Agent 呼叫 GO 查客服資料庫。答案使用 GO 自己的模型 token。Threads 海巡請到 Threads 回覆頁設定。
+        這是客服：別人來留言或私訊時，Agent 呼叫 GO 查客服資料庫。答案使用 GO 自己的模型 token。Threads 海巡請到品牌設定。
       </p>
       {connectors.length === 0 && <p style={{ fontSize: 13 }}>這個品牌還沒接 Muse 或 Grokbot。</p>}
       {connectors.map((connector) => (

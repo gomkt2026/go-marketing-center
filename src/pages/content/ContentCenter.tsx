@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useParams, Navigate, Link } from 'react-router-dom';
+import { useParams, Navigate, Link, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { HubShortcuts } from '@/components/layout/HubShortcuts';
@@ -11,6 +11,15 @@ import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { Content, ContentListItem, ContentStatus } from '@/types';
+import { ThreadsDesk } from '@/pages/publishing/ThreadsDesk';
+
+const WORK_QUEUES = [
+  { id: 'posts', label: '貼文待審' },
+  { id: 'threads', label: 'Threads 今日發文' },
+  { id: 'patrol', label: '海巡回覆待審' },
+] as const;
+
+type WorkQueue = typeof WORK_QUEUES[number]['id'];
 
 const statusTone: Record<ContentStatus, BadgeTone> = {
   draft: 'default', pending_review: 'accent', approved: 'primary', needs_revision: 'secondary',
@@ -81,6 +90,9 @@ export function ContentCenter() {
   const { brand: slug } = useParams();
   const { brandBySlug, brandsLoading } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
+  const [searchParams, setSearchParams] = useSearchParams();
+  const queueParam = searchParams.get('queue');
+  const queue: WorkQueue = queueParam === 'threads' || queueParam === 'patrol' ? queueParam : 'posts';
   const [tab, setTab] = useState('pending_review');
   const [platform, setPlatform] = useState('all');
   const [items, setItems] = useState<ContentListItem[]>([]);
@@ -98,8 +110,8 @@ export function ContentCenter() {
   const [seoError, setSeoError] = useState<string | null>(null);
 
   const { data, error, reload } = useAsyncData(
-    () => slug ? api.contents(slug, { status: tab, platform }) : Promise.reject(new Error('no slug')),
-    [slug, tab, platform],
+    () => slug && queue === 'posts' ? api.contents(slug, { status: tab, platform }) : Promise.resolve(null),
+    [slug, tab, platform, queue],
   );
 
   useEffect(() => {
@@ -149,7 +161,7 @@ export function ContentCenter() {
   }, [slug]);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
-  if (error && !data && items.length === 0) return <ErrorState message={error} onRetry={reload} />;
+  if (queue === 'posts' && error && !data && items.length === 0) return <ErrorState message={error} onRetry={reload} />;
 
   async function review(action: 'approve' | 'modify' | 'return' | 'postpone' | 'reject' | 'unschedule') {
     if (!selected) return;
@@ -259,23 +271,42 @@ export function ContentCenter() {
     <div>
       <PageHeader
         title={`${brand.name} 工作台`}
-        subtitle="FB / IG / Threads / 官網都在這裡審：批准、修改、退回、重新生成、延期、否決。已排程也可拉回重改。"
+        subtitle="今天要處理的待辦：貼文待審、Threads 今日發文、海巡回覆。時段、帳號與海巡規則在品牌設定。"
         actions={
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Button variant="primary" disabled={seoGenerating} onClick={() => void generateSeo()}>
-              {seoGenerating ? '⏳ 產生官網長文中...' : '產生官網長文'}
-            </Button>
-            <Link to={`/${brand.slug}/seo`} style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary-dark)', textDecoration: 'none' }}>
-              官網 SEO 報告 →
-            </Link>
-          </div>
+          queue === 'posts' ? (
+            <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+              <Button variant="primary" disabled={seoGenerating} onClick={() => void generateSeo()}>
+                {seoGenerating ? '⏳ 產生官網長文中...' : '產生官網長文'}
+              </Button>
+              <Link to={`/${brand.slug}/seo`} style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary-dark)', textDecoration: 'none' }}>
+                官網 SEO 報告 →
+              </Link>
+            </div>
+          ) : undefined
         }
       />
       <HubShortcuts
         items={[
-          { to: `/${brand.slug}/threads`, label: 'Threads' },
+          { to: `/${brand.slug}/inspire`, label: '靈感' },
+          { to: `/${brand.slug}/schedule`, label: '行程表' },
+          { to: `/${brand.slug}/brand-settings`, label: '品牌設定' },
         ]}
       />
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        {WORK_QUEUES.map((item) => (
+          <Button
+            key={item.id}
+            variant={queue === item.id ? 'primary' : 'secondary'}
+            onClick={() => setSearchParams(item.id === 'posts' ? {} : { queue: item.id })}
+          >
+            {item.label}
+          </Button>
+        ))}
+      </div>
+      {queue === 'threads' && <ThreadsDesk section="posts" embedded />}
+      {queue === 'patrol' && <ThreadsDesk section="patrol" embedded />}
+      {queue === 'posts' && (
+        <>
       {(seoGenerating || seoError) && (
         <Card style={{ marginBottom: 12, borderLeft: seoError ? '4px solid #B85454' : '4px solid var(--color-primary)' }}>
           <p style={{ fontSize: 13, color: seoError ? '#B85454' : 'var(--color-text)', margin: 0 }}>
@@ -637,6 +668,8 @@ export function ContentCenter() {
           )}
         </AnimatePresence>
       </div>
+        </>
+      )}
     </div>
   );
 }

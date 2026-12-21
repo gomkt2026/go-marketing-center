@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -29,62 +29,6 @@ function checkTone(ok: boolean | null): BadgeTone {
   return 'default';
 }
 
-function shiftTime(hhmm: string, deltaMin: number): string {
-  const [h, m] = hhmm.split(':').map((n) => Number(n));
-  const total = Math.max(0, Math.min(23 * 60 + 59, h * 60 + m + deltaMin));
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-}
-
-function buildMusePatrolPrompt(params: {
-  brandName: string;
-  times: string[];
-  keywords: string[];
-}): string {
-  const windows = params.times.map((time) => `${shiftTime(time, -10)}–${shiftTime(time, 30)}`).join('、');
-  return [
-    `請建立一個重複任務，名稱：${params.brandName} GO 海巡檢查。`,
-    '',
-    `每 15 分鐘執行一次，時段限台灣時間 ${windows}。`,
-    '每次只做這些事：',
-    '1. 呼叫 GO 的 list_tasks。',
-    '2. 若有「Threads 海巡回覆」任務，就 claim_task，並依任務說明完成。',
-    '3. 搜尋公開貼文時，優先用這些關鍵字：' + (params.keywords.join('、') || '依 get_threads_reply_brief 回傳的關鍵字') + '。',
-    '4. 寫好的回覆用 submit_threads_reply_candidates 送回 GO 待審，不要自己 publish。',
-    '5. 若有已核准待發的回覆，再呼叫 list_approved_threads_replies，逐則 publish_threads_reply。',
-    '6. 沒有任務就安靜結束，不要傳訊息給我，也不要重講一次。',
-    '',
-    '不要搜尋無關內容，不要自己發布未核准的回覆。',
-    '這段檢查用的是 Muse 自己的資源，不是 GO 的模型。',
-  ].join('\n');
-}
-
-async function copyText(text: string, fallbackEl?: HTMLElement | null): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch { /* fallback below */ }
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.style.position = 'fixed';
-  area.style.left = '-9999px';
-  document.body.appendChild(area);
-  area.select();
-  const ok = document.execCommand('copy');
-  area.remove();
-  if (ok) return true;
-  if (fallbackEl) {
-    const range = document.createRange();
-    range.selectNodeContents(fallbackEl);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  }
-  return false;
-}
-
 export function ThreadsReplies() {
   const { brand: slug } = useParams();
   const { brandBySlug, brandsLoading } = useBrand();
@@ -99,44 +43,14 @@ export function ThreadsReplies() {
   const [draftReplies, setDraftReplies] = useState<Record<string, string>>({});
   const [generated, setGenerated] = useState<Record<string, { logic: string; drafts: ThreadsReplyDraft[] }>>({});
   const [generatingId, setGeneratingId] = useState<string | null>(null);
-  const [patrolDraft, setPatrolDraft] = useState({
-    canPatrol: false,
-    times: '10:00, 16:00',
-    dailyCount: 2,
-    keywords: '',
-    dailyCap: 12,
-    hourlyCap: 5,
-  });
-  const [savingPatrol, setSavingPatrol] = useState(false);
-  const [editingPatrol, setEditingPatrol] = useState(false);
-  const [patrolNotice, setPatrolNotice] = useState<string | null>(null);
-  const [copiedPrompt, setCopiedPrompt] = useState(false);
-
   const { data, loading, error, reload } = useAsyncData(
     () => slug ? api.threadReplies(slug, tab) : Promise.reject(new Error('no slug')),
     [slug, tab],
   );
 
-  useEffect(() => {
-    if (!data || editingPatrol) return;
-    setPatrolDraft({
-      canPatrol: !!data.canPatrol,
-      times: (data.patrolTimes ?? ['10:00', '16:00']).join(', '),
-      dailyCount: data.patrolDailyCount ?? 2,
-      keywords: (data.patrolKeywords ?? []).join('、'),
-      dailyCap: data.replyDailyCap,
-      hourlyCap: data.replyHourlyCap,
-    });
-  }, [data, editingPatrol]);
-
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
 
   const capReached = !!data && (data.replied1h >= data.replyHourlyCap || data.replied24h >= data.replyDailyCap);
-  const musePrompt = data ? buildMusePatrolPrompt({
-    brandName: brand.name,
-    times: data.patrolTimes ?? ['10:00', '16:00'],
-    keywords: data.patrolKeywords ?? [],
-  }) : '';
 
   async function scanNow() {
     if (!slug) return;
@@ -154,42 +68,6 @@ export function ThreadsReplies() {
       setMessage(`掃描失敗:${e instanceof Error ? e.message : '未知錯誤'}`);
     } finally {
       setScanning(false);
-    }
-  }
-
-  function fillPatrolDraft() {
-    if (!data) return;
-    setPatrolDraft({
-      canPatrol: !!data.canPatrol,
-      times: (data.patrolTimes ?? ['10:00', '16:00']).join(', '),
-      dailyCount: data.patrolDailyCount ?? 2,
-      keywords: (data.patrolKeywords ?? []).join('、'),
-      dailyCap: data.replyDailyCap,
-      hourlyCap: data.replyHourlyCap,
-    });
-  }
-
-  async function savePatrol() {
-    if (!slug) return;
-    setSavingPatrol(true);
-    setPatrolNotice(null);
-    try {
-      const res = await api.actThreadReply(slug, {
-        action: 'save-patrol',
-        canPatrol: patrolDraft.canPatrol,
-        patrolDailyCount: patrolDraft.dailyCount,
-        patrolTimes: patrolDraft.times.split(/[,，]/).map((s) => s.trim()).filter(Boolean),
-        patrolKeywords: patrolDraft.keywords.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
-        replyDailyCap: patrolDraft.dailyCap,
-        replyHourlyCap: patrolDraft.hourlyCap,
-      });
-      setPatrolNotice(res.detail ?? '已儲存海巡設定');
-      setEditingPatrol(false);
-      reload();
-    } catch (e) {
-      setPatrolNotice(`儲存失敗：${e instanceof Error ? e.message : '未知錯誤'}`);
-    } finally {
-      setSavingPatrol(false);
     }
   }
 
@@ -294,105 +172,13 @@ export function ThreadsReplies() {
     <div>
       <PageHeader
         title={`${brand.name} Threads 回覆歷史`}
-        subtitle="進階佇列:看已回覆 / 已略過 / 失敗。日常審稿請回 Threads 工作台。"
+        subtitle="看已回覆、已略過、失敗。日常核准請回工作台的海巡回覆待審。時段與關鍵字在品牌設定。"
         actions={
-          <Link to={`/${slug}/threads`}>
+          <Link to={`/${slug}/contents?queue=patrol`}>
             <Button variant="secondary">回工作台</Button>
           </Link>
         }
       />
-
-      {data && (
-        <Card style={{ marginBottom: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <div>
-              <strong style={{ fontSize: 14 }}>Threads 海巡</strong>
-              <p style={{ fontSize: 13, marginTop: 6, color: 'var(--color-text-muted)' }}>
-                Muse 依時段去搜公開貼文並寫回覆，全部先回 GO 審核。核准後由 Muse 發出。回覆客人請到客服資料庫設定。
-              </p>
-            </div>
-            {!editingPatrol && (
-              <Button variant="secondary" onClick={() => { fillPatrolDraft(); setPatrolNotice(null); setEditingPatrol(true); }}>
-                編輯
-              </Button>
-            )}
-          </div>
-          {patrolNotice && (
-            <p style={{ fontSize: 13, margin: '10px 0 0', color: patrolNotice.startsWith('儲存失敗') ? '#B85454' : 'var(--color-primary-dark)' }}>
-              {patrolNotice}
-            </p>
-          )}
-          {!editingPatrol ? (
-            <dl style={{ display: 'grid', gridTemplateColumns: '88px 1fr', gap: '6px 10px', fontSize: 13.5, margin: '12px 0 0' }}>
-              <dt style={{ color: 'var(--color-text-muted)' }}>海巡</dt>
-              <dd style={{ margin: 0 }}>{data.canPatrol ? '已開啟' : '已關閉'}</dd>
-              <dt style={{ color: 'var(--color-text-muted)' }}>每天次數</dt>
-              <dd style={{ margin: 0 }}>{data.patrolDailyCount ?? 2} 次</dd>
-              <dt style={{ color: 'var(--color-text-muted)' }}>時段</dt>
-              <dd style={{ margin: 0 }}>{(data.patrolTimes ?? ['10:00', '16:00']).join('、')}（台灣時間）</dd>
-              <dt style={{ color: 'var(--color-text-muted)' }}>關鍵字</dt>
-              <dd style={{ margin: 0 }}>{(data.patrolKeywords ?? []).join('、') || '尚未設定'}</dd>
-              <dt style={{ color: 'var(--color-text-muted)' }}>回覆上限</dt>
-              <dd style={{ margin: 0 }}>每小時 {data.replyHourlyCap} 則 · 每天 {data.replyDailyCap} 則</dd>
-            </dl>
-          ) : null}
-          {!editingPatrol && data.canPatrol && (
-            <div style={{ marginTop: 14, padding: 12, borderRadius: 10, background: 'var(--color-bg-soft)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                <strong style={{ fontSize: 13 }}>給 Muse 的設定文</strong>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    void copyText(musePrompt, document.getElementById('muse-patrol-prompt')).then((ok) => {
-                      setCopiedPrompt(ok);
-                      setPatrolNotice(ok ? '已複製給 Muse 的設定文，請貼到 Muse 對話。' : '複製失敗，已幫你選取設定文，請按 Cmd+C 再貼給 Muse');
-                      window.setTimeout(() => setCopiedPrompt(false), 1600);
-                    });
-                  }}
-                >
-                  {copiedPrompt ? '已複製' : '複製設定文'}
-                </Button>
-              </div>
-              <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '8px 0' }}>
-                依目前海巡時段產生。貼給 Muse 後，它會在這些時段定時來 GO 領任務。改時段並儲存後，這段文字會一起更新。
-              </p>
-              <pre id="muse-patrol-prompt" style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>{musePrompt}</pre>
-            </div>
-          )}
-          {editingPatrol ? (
-            <div style={{ display: 'grid', gap: 10, marginTop: 10, fontSize: 14 }}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={patrolDraft.canPatrol}
-                  onChange={(e) => setPatrolDraft((d) => ({ ...d, canPatrol: e.target.checked }))}
-                /> 開啟 Muse Threads 海巡
-              </label>
-              <label>每天次數
-                <input type="number" min={1} max={6} value={patrolDraft.dailyCount} onChange={(e) => setPatrolDraft((d) => ({ ...d, dailyCount: Number(e.target.value) || 1 }))} style={{ marginLeft: 8, width: 64 }} />
-              </label>
-              <label>海巡時段（台灣時間，逗號分隔，例如 10:00, 16:00）
-                <input value={patrolDraft.times} onChange={(e) => setPatrolDraft((d) => ({ ...d, times: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
-              </label>
-              <label>關鍵字（頓號或逗號分隔）
-                <input value={patrolDraft.keywords} onChange={(e) => setPatrolDraft((d) => ({ ...d, keywords: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
-              </label>
-              <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-                <label>每小時上限 <input type="number" min={1} max={20} value={patrolDraft.hourlyCap} onChange={(e) => setPatrolDraft((d) => ({ ...d, hourlyCap: Number(e.target.value) || 5 }))} style={{ width: 64 }} /></label>
-                <label>每天上限 <input type="number" min={1} max={50} value={patrolDraft.dailyCap} onChange={(e) => setPatrolDraft((d) => ({ ...d, dailyCap: Number(e.target.value) || 12 }))} style={{ width: 64 }} /></label>
-              </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button disabled={savingPatrol} onClick={() => void savePatrol()}>
-                  {savingPatrol ? '儲存中...' : '儲存'}
-                </Button>
-                <Button variant="ghost" disabled={savingPatrol} onClick={() => { fillPatrolDraft(); setEditingPatrol(false); setPatrolNotice(null); }}>
-                  取消
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </Card>
-      )}
 
       {data && !data.canPatrol && (
         <Card style={{ marginBottom: 14, borderLeft: `4px solid ${data.autoReplyReady && data.autoReply ? 'var(--color-primary)' : 'var(--color-border)'}` }}>
@@ -849,7 +635,7 @@ export function ThreadsReplies() {
               <li>Muse 搜到公開貼文並寫好回覆後，會出現在待審核。你核准後，再由 Muse 發出。</li>
               <li>舊的 GO 關鍵字搜尋、AI 產回覆、連結直接回覆已關閉。</li>
               <li>海巡時段到了，排程也會再派一次任務給 Muse。若 Muse 沒有定時檢查，任務會一直停在排隊。</li>
-              <li>海巡時段設定好後，複製上方「給 Muse 的設定文」貼到 Muse。改時段並儲存後，設定文會一起更新。</li>
+              <li>海巡時段與 Muse 設定文在品牌設定。改完後再複製設定文貼給 Muse。</li>
             </>
           ) : (
             <>

@@ -67,7 +67,7 @@ export function BrandWorkspace() {
       <HubShortcuts
         items={[
           { to: `/${brand.slug}/contents`, label: '工作台' },
-          { to: `/${brand.slug}/threads`, label: 'Threads' },
+          { to: `/${brand.slug}/contents?queue=threads`, label: 'Threads 今日' },
           { to: `/${brand.slug}/publishing`, label: '發布' },
           { to: `/${brand.slug}/schedule`, label: '行程表' },
           { to: `/${brand.slug}/analytics`, label: '成果' },

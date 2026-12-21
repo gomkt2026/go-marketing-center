@@ -16,6 +16,8 @@ import {
   type BrandSettings,
   type ConnectorInput,
 } from '@/lib/api';
+import { PatrolSettingsCard } from '@/pages/brand/PatrolSettingsCard';
+import { ThreadsPostingRulesCard } from '@/pages/brand/ThreadsPostingRulesCard';
 
 const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
   { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
@@ -24,7 +26,7 @@ const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
 ];
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: 'Muse', hint: '代發行程、回報成效。Threads 海巡到「Threads 回覆」設定；回覆客人到客服資料庫設定。' },
+  muse: { label: 'Muse', hint: '代發行程、回報成效。Threads 海巡在下方設定；回覆客人到客服資料庫設定。' },
   grokbot: { label: 'Grokbot', hint: '可代發、交稿、回留言私訊，適合當品牌小編。' },
 };
 
@@ -205,7 +207,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
         <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿審核</label>
       </div>
       <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
-        回覆客人請到 <Link to={`/${slug}/help`}>客服資料庫</Link>；Threads 海巡請到 <Link to={`/${slug}/thread-replies`}>Threads 回覆</Link>。
+        回覆客人請到 <Link to={`/${slug}/help`}>客服資料庫</Link>；Threads 海巡規則在本頁下方。
       </p>
 
       {draft.canPost && (
@@ -370,7 +372,7 @@ export function BrandSettingsCenter() {
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      <PageHeader title="品牌設定中心" subtitle={`${brand.name} 的自動化、發文管道與上線檢查都在這裡。`} />
+      <PageHeader title="品牌設定中心" subtitle={`${brand.name} 的自動化、發文管道、時段、帳號與海巡規則都在這裡。日常審稿請回工作台。`} />
 
       <Card style={{ display: 'grid', gap: 12 }}>
         <h3 style={{ fontSize: 16, margin: 0 }}>上線檢查</h3>
@@ -455,11 +457,27 @@ export function BrandSettingsCenter() {
         </div>
       </Card>
 
+      <Card style={{ display: 'grid', gap: 10 }}>
+        <h3 style={{ fontSize: 16, margin: 0 }}>發文規則</h3>
+        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
+          各平台幾點發、Threads 每檔寫什麼主題，在發文時段設定。帳號連線在直發帳號。行程表只負責看已排好的內容。
+        </p>
+        <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14 }}>
+          <Link to={`/${slug}/posting-times`}>發文時段</Link>
+          <Link to={`/${slug}/social`}>直發帳號</Link>
+          <Link to={`/${slug}/schedule`}>看行程表</Link>
+        </div>
+      </Card>
+
+      <ThreadsPostingRulesCard slug={slug} />
+
+      <PatrolSettingsCard slug={slug} brandName={brand.name} />
+
       <Card style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14 }}>
         <Link to={`/${slug}/intelligence`}>品牌智慧</Link>
-        <Link to={`/${slug}/posting-times`}>發文時段</Link>
         <Link to={`/${slug}/help`}>客服資料庫</Link>
         <Link to={`/${slug}/website`}>官網工作台</Link>
+        <Link to={`/${slug}/contents`}>回工作台</Link>
         <Link to="/settings">帳號與品牌</Link>
       </Card>
     </div>

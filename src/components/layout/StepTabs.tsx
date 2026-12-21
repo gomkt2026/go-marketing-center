@@ -1,7 +1,7 @@
 import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
 import { useBrand } from '@/context/BrandContext';
-import { activeStep, canSeeItem, resolveTo } from './nav';
+import { activeStep, canSeeItem, itemMatches, resolveTo } from './nav';
 
 /** 同一步驟的頁面在內容頂端互相切換，側選單只留主入口。 */
 export function StepTabs() {
@@ -20,7 +20,7 @@ export function StepTabs() {
           key={t.path}
           to={resolveTo(t, scopedSlug)}
           end={Boolean(t.end)}
-          className={({ isActive }) => `step-tabs-link${isActive ? ' is-active' : ''}`}
+          className={() => `step-tabs-link${itemMatches(pathname, t, scopedSlug) ? ' is-active' : ''}`}
         >
           {t.label}
         </NavLink>

@@ -117,7 +117,7 @@ export function MarketIntelligence() {
   return (
     <div>
       <PageHeader
-        title={`${brand.name} 市場情報`}
+        title={`${brand.name} 時事產題`}
         subtitle={slug === 'bbbox'
           ? '排程每 3 小時自動蒐集。新聞發 FB／IG；Google 趨勢、PTT、Dcard 發 Threads。不會一次生三個平台。'
           : '排程每 3 小時自動蒐集；也可立即更新。依品牌定位篩新聞／政策／時事，可一鍵生成 FB／IG／Threads 貼文'}

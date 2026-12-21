@@ -269,7 +269,7 @@ export function SocialAccounts() {
     <div>
       <PageHeader
         title={`${brand.name} 社群帳號串接`}
-        subtitle="Threads 用授權視窗一鍵連線;FB／IG 粉專權杖在 Meta 產生、在這一頁貼上。"
+        subtitle="這是品牌設定的一部分。Threads 用授權視窗一鍵連線；FB／IG 粉專權杖在 Meta 產生、在這一頁貼上。"
       />
 
       <Card style={{ marginBottom: 14, borderLeft: '4px solid var(--color-primary)' }}>

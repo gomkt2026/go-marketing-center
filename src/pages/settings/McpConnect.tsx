@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -183,10 +184,34 @@ export function McpConnect() {
     <div>
       <PageHeader
         title="AI 連接器"
-        subtitle="把 Claude、Grok、ChatGPT 或 Gemini 接到 Go Marketing。金鑰只在產生當下看得到。"
+        subtitle="兩種接法：① 品牌 Muse／Grokbot（代發、交稿）在品牌設定；② 下方金鑰給你自己用的 ChatGPT／Grok 查資料。"
       />
 
       <Card style={{ marginBottom: 16 }}>
+        <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Muse · Grokbot（品牌 Agent）</h3>
+        <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--color-text-muted)', lineHeight: 1.7 }}>
+          <strong>Muse</strong> 跟 <strong>Grokbot</strong> 不在這一頁產金鑰。每個品牌各接一次，金鑰會綁該品牌（代發行程、交稿、回覆等），在
+          <strong> ① 品牌 → 品牌設定</strong> 裡開啟、按「產生金鑰」後，整包設定貼進 Muse／Grokbot 即可。進度到 <strong>主控台</strong> 看。
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          {currentBrand ? (
+            <Link to={`/${currentBrand.slug}/brand-settings`}>
+              <Button type="button">去接 {currentBrand.name} 的 Muse／Grokbot</Button>
+            </Link>
+          ) : (
+            <span style={{ fontSize: 13, color: 'var(--color-accent)' }}>請先在左上角選品牌，再進品牌設定接 Muse。</span>
+          )}
+          <Link to="/agents"><Button type="button" variant="secondary">打開主控台</Button></Link>
+        </div>
+        <ul style={{ margin: '14px 0 0', paddingLeft: 18, fontSize: 13, lineHeight: 1.7, color: 'var(--color-text-muted)' }}>
+          <li><strong>Muse</strong>：主要是幫 GO 代發已排好的貼文、回報成效。</li>
+          <li><strong>Grokbot</strong>：還可交稿、回留言私訊、接圖卡／影片任務（③ 圖卡與影片派單）。</li>
+          <li>下面列出的「Homigo bot」等是<strong>個人查資料金鑰</strong>，跟 Muse 不是同一種。</li>
+        </ul>
+      </Card>
+
+      <Card style={{ marginBottom: 16 }}>
+        <h3 style={{ fontSize: 15, margin: '0 0 12px' }}>個人助手金鑰（ChatGPT · Claude · Grok · Gemini）</h3>
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' }}>
           <label style={{ display: 'grid', gap: 6, fontSize: 13, fontWeight: 600, minWidth: 220, flex: 1 }}>
             金鑰名稱

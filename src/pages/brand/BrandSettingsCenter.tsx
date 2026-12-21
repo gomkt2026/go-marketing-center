@@ -1,0 +1,330 @@
+import { useEffect, useState, type CSSProperties } from 'react';
+import { Link, Navigate, useParams } from 'react-router-dom';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Badge } from '@/components/ui/Badge';
+import { useBrand } from '@/context/BrandContext';
+import { useAuth } from '@/context/AuthContext';
+import { LoadingState } from '@/hooks/useAsyncData';
+import {
+  ApiError,
+  brandSettingsApi,
+  type AgentConnector,
+  type AgentKind,
+  type AutomationMode,
+  type BrandSettings,
+  type ConnectorInput,
+  type ReplyPolicy,
+} from '@/lib/api';
+
+const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
+  { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
+  { id: 'draft_only', label: '只產草稿', hint: '照時段產稿，進待審，人按發布才出去。' },
+  { id: 'auto', label: '全自動', hint: '照時段產稿並自動發布。要先過下方檢查。' },
+];
+
+const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
+  muse: { label: 'Muse', hint: '代發 GO 排好的貼文，回報成效。' },
+  grokbot: { label: 'Grokbot', hint: '可代發、交稿、回留言私訊，適合當品牌小編。' },
+};
+
+const POLICY_LABEL: Record<ReplyPolicy, string> = {
+  review_all: '每則都要人確認',
+  review_risky: '一般問題自動回，有風險才給人看',
+  auto: '除了高風險都自動回',
+};
+
+const PLATFORMS = [
+  { id: 'threads', label: 'Threads' },
+  { id: 'facebook', label: 'Facebook' },
+  { id: 'instagram', label: 'Instagram' },
+];
+
+const inputStyle: CSSProperties = {
+  padding: '8px 10px',
+  border: '1px solid var(--color-border)',
+  borderRadius: 8,
+  fontSize: 14,
+  fontFamily: 'inherit',
+};
+
+function connectionState(c: AgentConnector): { label: string; tone: 'success' | 'accent' | 'default' | 'danger' } {
+  if (!c.enabled) return { label: '停用', tone: 'default' };
+  if (c.paused) return { label: '暫停中', tone: 'accent' };
+  if (!c.keyPrefix) return { label: '還沒產金鑰', tone: 'default' };
+  if (!c.lastSeenAt) return { label: '等待第一次連線', tone: 'accent' };
+  return { label: '已連線', tone: 'success' };
+}
+
+function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
+  slug: string;
+  agent: AgentKind;
+  connector: AgentConnector | undefined;
+  canManage: boolean;
+  onChanged: () => void;
+}) {
+  const [draft, setDraft] = useState<ConnectorInput>(() => connector ?? {
+    agent,
+    canPost: true,
+    canDraft: agent === 'grokbot',
+    canReply: agent === 'grokbot',
+    platforms: PLATFORMS.map((p) => p.id),
+    monthlyPostQuota: 0,
+    priority: agent === 'muse' ? 10 : 20,
+    claimTimeoutMin: 30,
+    replyPolicy: 'review_all',
+    enabled: true,
+  });
+  const [busy, setBusy] = useState(false);
+  const [pack, setPack] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => { if (connector) setDraft(connector); }, [connector]);
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setMessage(null);
+    try {
+      await fn();
+    } catch (e) {
+      setMessage(e instanceof ApiError ? e.message : '操作失敗');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const save = () => run(async () => {
+    await brandSettingsApi.saveConnector(slug, { ...draft, agent });
+    setMessage('已儲存');
+    onChanged();
+  });
+
+  const issueKey = () => run(async () => {
+    let target = connector;
+    if (!target) target = (await brandSettingsApi.saveConnector(slug, { ...draft, agent })).connector;
+    const res = await brandSettingsApi.issueKey(slug, target.id);
+    setPack(res.configPack);
+    setMessage('金鑰只會顯示這一次，請複製設定包貼到 Agent。');
+    onChanged();
+  });
+
+  const action = (a: 'pause' | 'resume' | 'delete') => run(async () => {
+    if (!connector) return;
+    if (a === 'delete' && !window.confirm(`確定移除 ${AGENT_INFO[agent].label}？金鑰會失效。`)) return;
+    await brandSettingsApi.connectorAction(slug, connector.id, a);
+    if (a === 'delete') setPack(null);
+    onChanged();
+  });
+
+  const state = connector ? connectionState(connector) : null;
+  const togglePlatform = (id: string) => {
+    const list = draft.platforms ?? [];
+    setDraft({ ...draft, platforms: list.includes(id) ? list.filter((p) => p !== id) : [...list, id] });
+  };
+
+  return (
+    <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, padding: 16, display: 'grid', gap: 12 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <strong style={{ fontSize: 16 }}>{AGENT_INFO[agent].label}</strong>
+        {state ? <Badge tone={state.tone}>{state.label}</Badge> : <Badge>未接</Badge>}
+        {connector && <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginLeft: 'auto' }}>本月代發 {connector.postsThisMonth} 篇</span>}
+      </div>
+      <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>{AGENT_INFO[agent].hint}</p>
+
+      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
+        <label><input type="checkbox" checked={draft.canPost ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canPost: e.target.checked })} /> 代發貼文</label>
+        <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿審核</label>
+        <label><input type="checkbox" checked={draft.canReply ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canReply: e.target.checked })} /> 回覆客人</label>
+      </div>
+
+      {draft.canPost && (
+        <div style={{ display: 'grid', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
+            <span style={{ color: 'var(--color-text-muted)' }}>代發平台：</span>
+            {PLATFORMS.map((p) => (
+              <label key={p.id}>
+                <input type="checkbox" checked={(draft.platforms ?? []).includes(p.id)} disabled={!canManage} onChange={() => togglePlatform(p.id)} /> {p.label}
+              </label>
+            ))}
+          </div>
+          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14, alignItems: 'center' }}>
+            <label>優先順序 <input type="number" min={1} max={99} value={draft.priority ?? 10} disabled={!canManage} onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /></label>
+            <label>每月上限 <input type="number" min={0} value={draft.monthlyPostQuota ?? 0} disabled={!canManage} onChange={(e) => setDraft({ ...draft, monthlyPostQuota: Number(e.target.value) })} style={{ ...inputStyle, width: 80 }} /> 篇（0＝不限）</label>
+            <label>逾時 <input type="number" min={5} value={draft.claimTimeoutMin ?? 30} disabled={!canManage} onChange={(e) => setDraft({ ...draft, claimTimeoutMin: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /> 分鐘沒領就改 GO 直發</label>
+          </div>
+        </div>
+      )}
+
+      {draft.canReply && (
+        <label style={{ fontSize: 14, display: 'grid', gap: 4 }}>
+          回覆規則
+          <select value={draft.replyPolicy ?? 'review_all'} disabled={!canManage} onChange={(e) => setDraft({ ...draft, replyPolicy: e.target.value as ReplyPolicy })} style={inputStyle}>
+            {(Object.keys(POLICY_LABEL) as ReplyPolicy[]).map((p) => <option key={p} value={p}>{POLICY_LABEL[p]}</option>)}
+          </select>
+        </label>
+      )}
+
+      {canManage && (
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <Button disabled={busy} onClick={() => void save()}>儲存</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => void issueKey()}>{connector?.keyPrefix ? '重新產生金鑰與設定包' : '產生金鑰與設定包'}</Button>
+          {connector && (
+            <>
+              <Button variant="ghost" disabled={busy} onClick={() => void action(connector.paused ? 'resume' : 'pause')}>{connector.paused ? '恢復' : '暫停'}</Button>
+              <Button variant="danger" disabled={busy} onClick={() => void action('delete')}>移除</Button>
+            </>
+          )}
+        </div>
+      )}
+      {message && <p style={{ fontSize: 13, margin: 0 }}>{message}</p>}
+      {pack && (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <textarea readOnly value={pack} rows={14} style={{ ...inputStyle, fontFamily: 'ui-monospace, monospace', fontSize: 12 }} />
+          <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(pack)}>複製設定包</Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function BrandSettingsCenter() {
+  const { brand: slug } = useParams();
+  const { brandBySlug, brandsLoading } = useBrand();
+  const { user } = useAuth();
+  const brand = slug ? brandBySlug(slug) : undefined;
+  const canManage = user?.role === 'super_admin' || user?.role === 'brand_manager';
+  const isAdmin = user?.role === 'super_admin';
+  const [settings, setSettings] = useState<BrandSettings | null>(null);
+  const [connectors, setConnectors] = useState<AgentConnector[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const load = async () => {
+    if (!slug) return;
+    try {
+      const [s, c] = await Promise.all([brandSettingsApi.get(slug), brandSettingsApi.connectors(slug)]);
+      setSettings(s);
+      setConnectors(c.connectors);
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : '載入失敗');
+    }
+  };
+
+  useEffect(() => { void load(); }, [slug]);
+
+  if (brandsLoading) return <LoadingState />;
+  if (!brand || !slug) return <Navigate to="/" replace />;
+  if (!settings) return error ? <p style={{ color: '#B85454' }}>{error}</p> : <LoadingState />;
+
+  const update = async (patch: { automationMode?: AutomationMode; organizationId?: string | null }) => {
+    setSaving(true);
+    setError(null);
+    try {
+      setSettings(await brandSettingsApi.update(slug, patch));
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : '儲存失敗');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const requiredMissing = settings.checklist.filter((c) => c.required && !c.done);
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <PageHeader title="品牌設定中心" subtitle={`${brand.name} 的自動化、發文管道與上線檢查都在這裡。`} />
+
+      <Card style={{ display: 'grid', gap: 12 }}>
+        <h3 style={{ fontSize: 16, margin: 0 }}>上線檢查</h3>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {settings.checklist.map((item) => (
+            <div key={item.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14 }}>
+              <span style={{ fontSize: 16, lineHeight: 1.3 }}>{item.done ? '✅' : item.required ? '⬜' : '◻️'}</span>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: 700 }}>
+                  {item.label}
+                  {!item.required && <span style={{ fontWeight: 400, color: 'var(--color-text-muted)', marginLeft: 6 }}>建議</span>}
+                </div>
+                <div style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>{item.hint}</div>
+              </div>
+              {!item.done && <Link to={item.link} style={{ fontSize: 13 }}>去設定</Link>}
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card style={{ display: 'grid', gap: 12 }}>
+        <h3 style={{ fontSize: 16, margin: 0 }}>自動化模式</h3>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {MODE_OPTIONS.map((m) => {
+            const blocked = m.id === 'auto' && requiredMissing.length > 0 && !isAdmin;
+            return (
+              <label key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14, opacity: blocked ? 0.5 : 1 }}>
+                <input
+                  type="radio"
+                  name="automation"
+                  checked={settings.automationMode === m.id}
+                  disabled={!canManage || saving || blocked}
+                  onChange={() => void update({ automationMode: m.id })}
+                />
+                <span>
+                  <strong>{m.label}</strong>
+                  <span style={{ color: 'var(--color-text-muted)', marginLeft: 8 }}>{m.hint}</span>
+                  {blocked && <span style={{ color: 'var(--color-accent)', marginLeft: 8 }}>還差 {requiredMissing.length} 項檢查</span>}
+                </span>
+              </label>
+            );
+          })}
+        </div>
+        {isAdmin && (
+          <label style={{ fontSize: 14, display: 'flex', gap: 8, alignItems: 'center' }}>
+            所屬組織
+            <select
+              value={settings.organizationId ?? ''}
+              disabled={saving}
+              onChange={(e) => void update({ organizationId: e.target.value || null })}
+              style={inputStyle}
+            >
+              <option value="">未指定</option>
+              {settings.organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+            </select>
+            <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>沒填 CTA 時，貼文文末會用組織的聯絡方式。</span>
+          </label>
+        )}
+        {error && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{error}</p>}
+      </Card>
+
+      <Card style={{ display: 'grid', gap: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <h3 style={{ fontSize: 16, margin: 0 }}>發文管道</h3>
+          <Link to={`/${slug}/social`} style={{ fontSize: 13, marginLeft: 'auto' }}>GO 直發帳號（FB／IG／Threads）</Link>
+        </div>
+        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
+          有接 Agent 時，排好的貼文會先交給優先順序最高的 Agent 代發；Agent 逾時沒領，GO 會用直發帳號補發。
+          每個 Agent 有自己的金鑰，只看得到這個品牌。
+        </p>
+        <div className="grid-2" style={{ gap: 12 }}>
+          {(['muse', 'grokbot'] as AgentKind[]).map((agent) => (
+            <ConnectorCard
+              key={agent}
+              slug={slug}
+              agent={agent}
+              connector={connectors.find((c) => c.agent === agent)}
+              canManage={canManage}
+              onChanged={() => void load()}
+            />
+          ))}
+        </div>
+      </Card>
+
+      <Card style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14 }}>
+        <Link to={`/${slug}/intelligence`}>品牌智慧</Link>
+        <Link to={`/${slug}/posting-times`}>發文時段</Link>
+        <Link to={`/${slug}/help`}>客服資料庫</Link>
+        <Link to={`/${slug}/website`}>官網工作台</Link>
+        <Link to="/settings">帳號與品牌</Link>
+      </Card>
+    </div>
+  );
+}

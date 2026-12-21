@@ -28,79 +28,119 @@ interface OtherGroup {
 
 const mainItems: MainItem[] = [
   { label: '行銷中心', path: '/office', end: true, adminOnly: true },
+  { label: '主控台', path: '/agents', end: true },
   { label: '儀表板', path: '/workspace', brandScoped: true, end: true },
-  { label: '簡報專區', path: '/briefings' },
-  {
-    label: '工作台',
-    path: '/contents',
-    brandScoped: true,
-    children: [{ label: 'Threads', path: '/threads', brandScoped: true }],
-  },
-  {
-    label: '發布',
-    path: '/publishing',
-    brandScoped: true,
-    children: [{ label: '行程表', path: '/schedule', brandScoped: true }],
-  },
-  { label: '成果', path: '/analytics', brandScoped: true },
-  { label: '品牌智慧', path: '/intelligence', brandScoped: true },
 ];
 
-const otherGroups: OtherGroup[] = [
+/** 六大模組 + 設定。內部工具收在最下面的「其他」。 */
+const moduleGroups: OtherGroup[] = [
   {
-    title: '產題',
+    title: '品牌智慧',
     items: [
-      { label: '市場情報', path: '/market', brandScoped: true },
-      { label: '即時熱門', path: '/trending', brandScoped: true },
-    ],
-  },
-  {
-    title: '加值內容',
-    items: [
-      { label: 'Podcast 節目', path: '/podcast', adminOnly: true },
-      { label: '短影音', path: '/shorts', brandScoped: true },
-      { label: '教學 Short', path: '/tutorials', brandScoped: true, onlySlug: 'homigo' },
-      { label: '官網 SEO', path: '/seo', brandScoped: true },
-      { label: '行銷活動', path: '/campaigns', brandScoped: true },
-      { label: '活動報名', path: '/events', brandScoped: true },
-    ],
-  },
-  {
-    title: '協作',
-    items: [
-      { label: 'AI 會議室', path: '/meetings', hideFor: ['bbbox'] },
-      { label: '決策中心', path: '/decisions', hideFor: ['bbbox'] },
-      { label: '品牌合作', path: '/collaborations', hideFor: ['bbbox'] },
-    ],
-  },
-  {
-    title: '品牌資產',
-    items: [
+      { label: '品牌智慧', path: '/intelligence', brandScoped: true },
       { label: '品牌客服資料庫', path: '/help', brandScoped: true },
       { label: '人脈資料庫', path: '/network', brandScoped: true },
       { label: '場域地圖', path: '/geo', brandScoped: true },
     ],
   },
   {
-    title: '系統',
+    title: '內容產製',
     items: [
-      { label: '發文需求', path: '/inquiries', hideFor: ['bbbox'], adminOnly: true },
-      { label: '工班客源', path: '/crew-leads', hideFor: ['bbbox'], adminOnly: true },
-      { label: '工班拍片', path: '/crew-video-requests', hideFor: ['bbbox'], adminOnly: true },
-      { label: '總覽 Dashboard', path: '/overview', end: true, hideFor: ['bbbox'], adminOnly: true },
-      { label: '持續學習', path: '/learning', brandScoped: true },
-      { label: '時間軸', path: '/timeline' },
-      { label: '發文時段', path: '/posting-times', brandScoped: true },
-      { label: '社群帳號', path: '/social', brandScoped: true },
+      { label: '工作台', path: '/contents', brandScoped: true },
+      { label: '時事產題', path: '/market', brandScoped: true },
+      { label: '即時熱門', path: '/trending', brandScoped: true },
+      { label: '短影音', path: '/shorts', brandScoped: true },
+      { label: '教學 Short', path: '/tutorials', brandScoped: true, onlySlug: 'homigo' },
+    ],
+  },
+  {
+    title: '排程與發布',
+    items: [
+      { label: '行程表', path: '/schedule', brandScoped: true },
+      { label: '發布紀錄', path: '/publishing', brandScoped: true },
+      { label: 'Threads', path: '/threads', brandScoped: true },
+      { label: 'Threads 回覆', path: '/thread-replies', brandScoped: true },
+    ],
+  },
+  {
+    title: '官網',
+    items: [
+      { label: '官網工作台', path: '/website', brandScoped: true },
+    ],
+  },
+  {
+    title: '活動',
+    items: [
+      { label: '行銷活動', path: '/campaigns', brandScoped: true },
+      { label: '活動報名', path: '/events', brandScoped: true },
+    ],
+  },
+  {
+    title: 'AI 小編',
+    items: [
+      { label: 'AI 會議室', path: '/meetings', hideFor: ['bbbox'] },
+      { label: '決策中心', path: '/decisions', hideFor: ['bbbox'] },
+      { label: 'Podcast 節目', path: '/podcast', adminOnly: true },
       { label: '小編人設', path: '/personas', hideFor: ['bbbox'], adminOnly: true },
-      { label: 'Threads 申請手冊', path: '/settings/meta-threads' },
-      { label: '匠城遊戲', path: '/settings/game', hideFor: ['bbbox'], adminOnly: true },
-      { label: 'Token 成本', path: '/settings/usage', adminOnly: true },
+    ],
+  },
+  {
+    title: '成果',
+    items: [
+      { label: '成效分析', path: '/analytics', brandScoped: true },
+      { label: '持續學習', path: '/learning', brandScoped: true },
+    ],
+  },
+  {
+    title: '設定',
+    items: [
+      { label: '品牌設定中心', path: '/brand-settings', brandScoped: true },
+      { label: '發文時段', path: '/posting-times', brandScoped: true },
+      { label: 'GO 直發帳號', path: '/social', brandScoped: true },
       { label: 'AI 連接器', path: '/settings/mcp' },
-      { label: '設定', path: '/settings', end: true },
+      { label: 'Token 成本', path: '/settings/usage', adminOnly: true },
+      { label: '帳號與品牌', path: '/settings', end: true },
     ],
   },
 ];
+
+const otherGroups: OtherGroup[] = [
+  {
+    title: '內部工具',
+    items: [
+      { label: '簡報專區', path: '/briefings' },
+      { label: '品牌合作', path: '/collaborations', hideFor: ['bbbox'] },
+      { label: '時間軸', path: '/timeline' },
+      { label: '總覽 Dashboard', path: '/overview', end: true, hideFor: ['bbbox'], adminOnly: true },
+      { label: '發文需求', path: '/inquiries', hideFor: ['bbbox'], adminOnly: true },
+      { label: '工班客源', path: '/crew-leads', hideFor: ['bbbox'], adminOnly: true },
+      { label: '工班拍片', path: '/crew-video-requests', hideFor: ['bbbox'], adminOnly: true },
+      { label: '匠城遊戲', path: '/settings/game', hideFor: ['bbbox'], adminOnly: true },
+      { label: 'Threads 申請手冊', path: '/settings/meta-threads' },
+    ],
+  },
+];
+
+const OPEN_MODULES_KEY = 'gmc.sidebar.modules';
+const DEFAULT_OPEN_MODULES = ['內容產製', '排程與發布'];
+
+function readOpenModules(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(OPEN_MODULES_KEY);
+    if (raw) return new Set(JSON.parse(raw) as string[]);
+  } catch {
+    // localStorage 不可用時用預設展開
+  }
+  return new Set(DEFAULT_OPEN_MODULES);
+}
+
+function writeOpenModules(open: Set<string>) {
+  try {
+    window.localStorage.setItem(OPEN_MODULES_KEY, JSON.stringify([...open]));
+  } catch {
+    // 無痕模式寫不進去就算了
+  }
+}
 
 function resolveTo(item: MenuItem, scopedSlug?: string) {
   return item.brandScoped && scopedSlug ? `/${scopedSlug}${item.path}` : item.path;
@@ -173,22 +213,45 @@ export function Sidebar() {
   const scopedBrand = currentBrand ?? brands[0];
   const scopedSlug = scopedBrand?.slug;
 
-  const visibleGroups = otherGroups
+  const visible = (groups: OtherGroup[]) => groups
     .map((group) => ({
       ...group,
       items: group.items
         .filter((item) => canSeeItem(item, isAdmin, scopedSlug))
-        .map((item) => (item.path === '/podcast' && scopedSlug === 'bbbox' ? { ...item, brandScoped: true } : item)),
+        .map((item) => (
+          (item.path === '/podcast' || item.path === '/briefings') && scopedSlug === 'bbbox'
+            ? { ...item, brandScoped: true }
+            : item
+        )),
     }))
     .filter((group) => group.items.length > 0);
-  const otherActive = visibleGroups.some((group) =>
-    group.items.some((item) => pathMatches(pathname, resolveTo(item, scopedSlug), item.end)),
-  );
+  const isGroupActive = (group: OtherGroup) =>
+    group.items.some((item) => pathMatches(pathname, resolveTo(item, scopedSlug), item.end));
+  const visibleModules = visible(moduleGroups);
+  const visibleGroups = visible(otherGroups);
+  const otherActive = visibleGroups.some(isGroupActive);
   const [otherOpen, setOtherOpen] = useState(otherActive);
+  const [openModules, setOpenModules] = useState<Set<string>>(() => readOpenModules());
 
   useEffect(() => {
     if (otherActive) setOtherOpen(true);
   }, [otherActive]);
+
+  const activeModule = visibleModules.find(isGroupActive)?.title;
+  useEffect(() => {
+    if (!activeModule) return;
+    setOpenModules((prev) => (prev.has(activeModule) ? prev : new Set(prev).add(activeModule)));
+  }, [activeModule]);
+
+  const toggleModule = (title: string) => {
+    setOpenModules((prev) => {
+      const next = new Set(prev);
+      if (next.has(title)) next.delete(title);
+      else next.add(title);
+      writeOpenModules(next);
+      return next;
+    });
+  };
 
   return (
     <>
@@ -242,6 +305,32 @@ export function Sidebar() {
               );
             })}
           </div>
+
+          {visibleModules.map((group) => {
+            const open = openModules.has(group.title);
+            return (
+              <div key={group.title} className="app-sidebar-module">
+                <button
+                  type="button"
+                  className={`app-sidebar-module-toggle${isGroupActive(group) ? ' is-active' : ''}`}
+                  aria-expanded={open}
+                  onClick={() => toggleModule(group.title)}
+                >
+                  {group.title}
+                  <span aria-hidden>{open ? '▴' : '▾'}</span>
+                </button>
+                {open && group.items.map((item) => (
+                  <SidebarLink
+                    key={item.path}
+                    item={item}
+                    scopedSlug={scopedSlug}
+                    onNavigate={closeSidebar}
+                    child
+                  />
+                ))}
+              </div>
+            );
+          })}
 
           <div className="app-sidebar-more">
             <button

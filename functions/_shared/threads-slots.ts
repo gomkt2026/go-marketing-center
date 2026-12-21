@@ -17,7 +17,7 @@ import {
   isHourlyFamily, isOfftopicFamily, slotKindLabel,
   type PostingSlotKind,
 } from './posting-slots';
-import { AUTO_POST_BRAND_SLUGS, isAutoPostBrand, isDraftOnlyBrand } from './auto-post-brands';
+import { autoPostSlugs, isAutoPostBrand, isDraftOnlyBrand, loadAutomationModes } from './auto-post-brands';
 import { finishOfficeDraft, loadOfficePack } from './office-directive';
 
 /** 品牌相關跟風文時段(台灣時間)。0 點、6 點先留著，這三天一起觀察。 */
@@ -286,6 +286,7 @@ export async function generateThreadsSlot(
   slotAt: Date,
   opts?: { slugs?: string[]; ignoreInterval?: boolean; onlyMissing?: boolean; slotKind?: PostingSlotKind },
 ): Promise<ThreadsSlotBatchResult> {
+  await loadAutomationModes(env);
   const sql = getSql(env);
   const result: ThreadsSlotBatchResult = { generated: [], skipped: [] };
 
@@ -379,9 +380,10 @@ export async function generateThreadsOfftopicSlot(
   slotAt: Date,
   opts?: { slugs?: string[]; onlyMissing?: boolean; slotKind?: PostingSlotKind },
 ): Promise<ThreadsSlotBatchResult> {
+  await loadAutomationModes(env);
   const sql = getSql(env);
   const result: ThreadsSlotBatchResult = { generated: [], skipped: [] };
-  const targetSlugs = opts?.slugs?.length ? opts.slugs : [...AUTO_POST_BRAND_SLUGS];
+  const targetSlugs = opts?.slugs?.length ? opts.slugs : autoPostSlugs();
   const offtopicCaps = await countSlotsByBrand(env, 'threads');
 
   for (const slug of targetSlugs) {
@@ -447,9 +449,10 @@ export async function generateThreadsGameSlot(
   slotAt: Date,
   opts?: { slugs?: string[]; onlyMissing?: boolean },
 ): Promise<ThreadsSlotBatchResult> {
+  await loadAutomationModes(env);
   const sql = getSql(env);
   const result: ThreadsSlotBatchResult = { generated: [], skipped: [] };
-  const targetSlugs = opts?.slugs?.length ? opts.slugs : [...AUTO_POST_BRAND_SLUGS];
+  const targetSlugs = opts?.slugs?.length ? opts.slugs : autoPostSlugs();
   const hourTW = (slotAt.getUTCHours() + 8) % 24;
 
   for (const slug of targetSlugs) {
@@ -601,6 +604,7 @@ export async function generateThreadsDeskSlot(
  * 小編已跳過(skipped)的不會補。
  */
 export async function promoteDueThreadsSafetyNet(env: Env): Promise<number> {
+  await loadAutomationModes(env);
   const sql = getSql(env);
   await sql`
     UPDATE contents

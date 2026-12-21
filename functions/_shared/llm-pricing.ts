@@ -2,6 +2,7 @@
 const TEXT_USD_PER_MILLION: Record<string, { input: number; output: number }> = {
   'gpt-4o-mini': { input: 0.15, output: 0.6 },
   'claude-haiku-4-5': { input: 1, output: 5 },
+  'claude-sonnet-4-5': { input: 3, output: 15 },
   'gpt-6.1-sol': { input: 1.25, output: 10 },
 };
 

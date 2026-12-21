@@ -15,6 +15,11 @@ export interface McpKeyRow {
 export interface McpPrincipal {
   keyId: string;
   user: AuthUser;
+  /** 品牌 Agent 金鑰只綁一個品牌；個人金鑰為 null。 */
+  brandId: string | null;
+  brandSlug: string | null;
+  agent: 'muse' | 'grokbot' | null;
+  connectorId: string | null;
 }
 
 const RATE_LIMIT = 60;
@@ -101,7 +106,7 @@ export async function listMcpKeys(env: Env, userId: string): Promise<McpKeyRow[]
   const rows = await sql`
     SELECT id, name, key_prefix, last_used_at, revoked_at, created_at
     FROM mcp_api_keys
-    WHERE user_id = ${userId}::uuid
+    WHERE user_id = ${userId}::uuid AND brand_id IS NULL
     ORDER BY created_at DESC
     LIMIT 30
   `;
@@ -118,6 +123,25 @@ export async function createMcpKey(env: Env, userId: string, name: string): Prom
   const rows = await sql`
     INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix)
     VALUES (${userId}::uuid, ${label}, ${keyHash}, ${keyPrefix})
+    RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
+  `;
+  return { token, key: mapKey(rows[0] as Record<string, unknown>) };
+}
+
+export async function createBrandAgentKey(
+  env: Env,
+  userId: string,
+  brandId: string,
+  agent: 'muse' | 'grokbot',
+  name: string,
+): Promise<{ token: string; key: McpKeyRow }> {
+  await ensureMcpTables(env);
+  const token = generateMcpToken();
+  const keyHash = await hashToken(token);
+  const sql = getSql(env);
+  const rows = await sql`
+    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, brand_id, agent)
+    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || agent}, ${keyHash}, ${token.slice(0, 12)}, ${brandId}::uuid, ${agent})
     RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
   `;
   return { token, key: mapKey(rows[0] as Record<string, unknown>) };
@@ -148,15 +172,31 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
   await ensureMcpTables(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT id, user_id FROM mcp_api_keys
-    WHERE key_hash = ${await hashToken(token)} AND revoked_at IS NULL
+    SELECT k.id, k.user_id, k.brand_id, k.agent, b.slug AS brand_slug, c.id AS connector_id
+    FROM mcp_api_keys k
+    LEFT JOIN brands b ON b.id = k.brand_id
+    LEFT JOIN brand_agent_connectors c ON c.mcp_key_id = k.id
+    WHERE k.key_hash = ${await hashToken(token)} AND k.revoked_at IS NULL
     LIMIT 1
   `;
-  const row = rows[0] as { id: string; user_id: string } | undefined;
+  const row = rows[0] as {
+    id: string; user_id: string; brand_id: string | null; agent: string | null;
+    brand_slug: string | null; connector_id: string | null;
+  } | undefined;
   if (!row) return null;
   const user = await getAuthUserById(env, row.user_id);
   if (!user) return null;
-  return { keyId: row.id, user };
+  const agent = row.agent === 'muse' || row.agent === 'grokbot' ? row.agent : null;
+  if (row.brand_id && row.brand_slug) {
+    const scoped: AuthUser = {
+      ...user,
+      role: user.role === 'viewer' ? 'viewer' : 'brand_manager',
+      brandIds: [row.brand_id],
+      brandSlugs: [row.brand_slug],
+    };
+    return { keyId: row.id, user: scoped, brandId: row.brand_id, brandSlug: row.brand_slug, agent, connectorId: row.connector_id };
+  }
+  return { keyId: row.id, user, brandId: null, brandSlug: null, agent, connectorId: null };
 }
 
 export async function touchMcpKey(env: Env, keyId: string): Promise<void> {

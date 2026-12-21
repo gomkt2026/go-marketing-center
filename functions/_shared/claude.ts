@@ -7,6 +7,8 @@ const ANTHROPIC_API = 'https://api.anthropic.com/v1/messages';
 const ANTHROPIC_VERSION = '2023-06-01';
 /** 發文文案用 Haiku：輸入 $1 / 輸出 $5（每百萬 token），夠寫繁中社群貼文 */
 const DEFAULT_MODEL = 'claude-haiku-4-5';
+/** 品牌問答、客服這類要理解上下文的對話用 Sonnet。 */
+export const REASONING_MODEL = 'claude-sonnet-4-5';
 
 type ClaudeBlock =
   | { type: 'text'; text: string }
@@ -43,7 +45,7 @@ export interface ClaudeUsage {
 /** 發文文案。失敗拋 OpenAIError，讓呼叫端可以改走 OpenAI。 */
 export async function claudeChatJson<T>(
   env: Env,
-  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number },
+  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number; model?: string },
 ): Promise<T> {
   const { data } = await claudeChatJsonWithUsage<T>(env, params);
   return data;
@@ -52,8 +54,9 @@ export async function claudeChatJson<T>(
 /** 晨會計費用。模型仍是 Haiku，不改走更貴的模型。 */
 export async function claudeChatJsonWithUsage<T>(
   env: Env,
-  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number; bill?: boolean },
+  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number; bill?: boolean; model?: string },
 ): Promise<{ data: T; usage: ClaudeUsage }> {
+  const model = params.model ?? env.ANTHROPIC_TEXT_MODEL ?? DEFAULT_MODEL;
   if (!env.ANTHROPIC_API_KEY) {
     throw new OpenAIError(500, 'ANTHROPIC_API_KEY 尚未設定');
   }
@@ -74,7 +77,7 @@ export async function claudeChatJsonWithUsage<T>(
       'anthropic-version': ANTHROPIC_VERSION,
     },
     body: JSON.stringify({
-      model: env.ANTHROPIC_TEXT_MODEL ?? DEFAULT_MODEL,
+      model,
       max_tokens: params.maxTokens ?? 4096,
       temperature: params.temperature ?? 0.8,
       ...(system ? { system: `${system}\n\n只回傳一個 JSON 物件，不要 markdown。` } : {}),
@@ -105,7 +108,7 @@ export async function claudeChatJsonWithUsage<T>(
   if (params.bill !== false) {
     await noteLlmCall(env, {
       provider: 'anthropic',
-      model: env.ANTHROPIC_TEXT_MODEL ?? DEFAULT_MODEL,
+      model,
       inputTokens: usage.inputTokens,
       outputTokens: usage.outputTokens,
     });

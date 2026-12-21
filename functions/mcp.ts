@@ -8,6 +8,7 @@ import {
   touchMcpKey,
 } from './_shared/mcp-auth';
 import { MCP_TOOLS, callMcpTool } from './_shared/mcp-tools';
+import { AGENT_MCP_TOOLS, AGENT_TOOL_NAMES, callAgentTool } from './_shared/agent-hub';
 
 const PROTOCOL_VERSIONS = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 
@@ -18,6 +19,7 @@ const INSTRUCTIONS = [
   '影片先呼叫 create_video_upload，上傳成功後用回傳的 asset id 呼叫 attach_post_media。',
   '使用者沒有明確說要發或排程時，不可呼叫 schedule_post 的 mode=publish。',
   '三品牌總覽只用 get_portfolio，範圍是 TaskGo、Homigo、Washgo。寫入時必須指名品牌。',
+  '品牌 Agent 金鑰（Muse、Grokbot）只看得到綁定的品牌：代發用 list_ready_posts → claim_post → report_publish_result；回覆客人先呼叫 answer_customer，action=hold 時不要自己回；任務用 list_tasks、claim_task、report_progress 回報進度。',
 ].join('');
 
 function cors(response: Response): Response {
@@ -108,7 +110,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         continue;
       }
       if (method === 'tools/list') {
-        if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: { tools: MCP_TOOLS } });
+        const tools = principal.connectorId ? [...MCP_TOOLS, ...AGENT_MCP_TOOLS] : MCP_TOOLS;
+        if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: { tools } });
         continue;
       }
       if (method === 'resources/list' || method === 'prompts/list') {
@@ -139,7 +142,9 @@ export const onRequest: PagesFunction<Env> = async (context) => {
           continue;
         }
         await touchMcpKey(env, principal.keyId);
-        const outcome = await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);
+        const outcome = AGENT_TOOL_NAMES.has(toolName)
+          ? await callAgentTool(env, principal, toolName, toolArgs)
+          : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);
         await logMcpCall(env, principal.keyId, toolName, outcome.brandSlug, outcome.ok);
         if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: toolResponse(outcome.payload, !outcome.ok) });
         continue;

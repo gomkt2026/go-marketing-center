@@ -222,6 +222,31 @@ a {
   margin-bottom: 10px;
 }
 
+.app-sidebar-module {
+  margin-bottom: 4px;
+}
+
+.app-sidebar-module-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: var(--color-text-muted);
+  cursor: pointer;
+}
+
+.app-sidebar-module-toggle:hover,
+.app-sidebar-module-toggle.is-active {
+  color: var(--color-text);
+}
+
 .app-sidebar-group-title {
   font-size: 11px;
   font-weight: 700;

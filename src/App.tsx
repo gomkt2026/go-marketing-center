@@ -72,6 +72,9 @@ const CrewLeads = lazyPage(() => import('@/pages/crews/CrewLeads'), 'CrewLeads')
 const CrewVideoRequests = lazyPage(() => import('@/pages/crews/CrewVideoRequests'), 'CrewVideoRequests');
 const Office = lazyPage(() => import('@/pages/office/Office'), 'Office');
 const OfficeLive = lazyPage(() => import('@/pages/office/Office'), 'OfficeLive');
+const AgentConsole = lazyPage(() => import('@/pages/agents/AgentConsole'), 'AgentConsole');
+const BrandSettingsCenter = lazyPage(() => import('@/pages/brand/BrandSettingsCenter'), 'BrandSettingsCenter');
+const WebsiteWorkbench = lazyPage(() => import('@/pages/website/WebsiteWorkbench'), 'WebsiteWorkbench');
 
 /** 未登入看公開首頁；已登入沿用原本的品牌工作台導向。 */
 function RootGate() {
@@ -109,6 +112,7 @@ function AppRoutes() {
         <Route path="/home" element={<HomeRedirect />} />
         <Route path="/office" element={<AdminOnly><Office /></AdminOnly>} />
         <Route path="/overview" element={<AdminOnly><Dashboard /></AdminOnly>} />
+        <Route path="/agents" element={<AgentConsole />} />
         <Route path="/trending" element={<Trending />} />
         <Route path="/:brand/trending" element={<Trending />} />
 
@@ -120,6 +124,8 @@ function AppRoutes() {
         <Route path="/:brand/network" element={<BrandNetwork />} />
         <Route path="/:brand/geo" element={<BrandGeo />} />
         <Route path="/:brand/seo" element={<BrandSeo />} />
+        <Route path="/:brand/website" element={<WebsiteWorkbench />} />
+        <Route path="/:brand/brand-settings" element={<BrandSettingsCenter />} />
         <Route path="/:brand/market" element={<MarketIntelligence />} />
         <Route path="/:brand/campaigns" element={<Campaigns />} />
         <Route path="/:brand/events" element={<EventList />} />

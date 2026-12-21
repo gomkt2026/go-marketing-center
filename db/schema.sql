@@ -1394,3 +1394,16 @@ CREATE INDEX IF NOT EXISTS idx_llm_usage_brand_time
   ON llm_usage (brand_id, occurred_at DESC);
 CREATE INDEX IF NOT EXISTS idx_llm_usage_time
   ON llm_usage (occurred_at DESC);
+
+-- ============================================================================
+-- 行銷中心重整（2026-12）：組織、automation_mode、Muse／Grokbot、品牌問答、Website Studio
+-- 完整定義見 db/migrations/078_marketing_center_restructure.sql
+--   organizations / organization_members
+--   brands.organization_id / automation_mode / interview_completed_at
+--   mcp_api_keys.brand_id / agent
+--   brand_agent_connectors / agent_tasks / agent_task_events / agent_inbox
+--   publishing_jobs.provider / connector_id / external_url / provider_error / claimed_at / assigned_at
+--   contents.source_agent
+--   brand_interviews
+--   websites / website_pages / website_sections / website_versions / website_domains / website_posts / website_redirects
+-- ============================================================================

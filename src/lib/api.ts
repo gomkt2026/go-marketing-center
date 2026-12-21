@@ -112,6 +112,7 @@ export const api = {
     cta?: string;
     editorNickname?: string;
     voiceGender?: 'male' | 'female';
+    organizationId?: string;
   }) =>
     request<{
       brand: import('@/types').Brand;
@@ -1737,4 +1738,347 @@ export const crewVideoRequestsApi = {
   list: () => request<{ requests: CrewVideoRequest[] }>('/api/crew-video-requests'),
   update: (id: string, body: { status?: CrewVideoStatus; staffNote?: string }) =>
     request<{ ok: boolean }>(`/api/crew-video-requests/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+};
+
+// ============================================================================
+// 品牌問答
+// ============================================================================
+
+export interface InterviewService { name: string; description?: string; price?: string }
+export interface InterviewAudience { name: string; painPoints?: string[]; lane?: 'b2b' | 'b2c' }
+
+export interface BrandProfile {
+  name?: string;
+  tagline?: string;
+  industry?: string;
+  story?: string;
+  services?: InterviewService[];
+  priceRange?: string;
+  serviceArea?: string;
+  businessHours?: string;
+  contact?: string;
+  audiences?: InterviewAudience[];
+  personality?: string;
+  bannedTopics?: string[];
+  facts?: string[];
+  colors?: string[];
+  logoUrl?: string;
+  websiteUrl?: string;
+  contentPillars?: { title: string; weight?: number }[];
+  hashtags?: string[];
+}
+
+export type InterviewMode = 'create' | 'backfill' | 'tune';
+
+export interface InterviewMessage { role: 'assistant' | 'user'; content: string; imageUrl?: string; at: string }
+
+export interface BrandInterview {
+  id: string;
+  mode: InterviewMode;
+  status: 'active' | 'committed' | 'abandoned';
+  messages: InterviewMessage[];
+  collected: BrandProfile;
+  quickReplies: string[];
+  progress: number;
+  missing: string[];
+  ready: boolean;
+}
+
+export interface InterviewField { key: keyof BrandProfile; label: string; required: boolean }
+
+const INTERVIEW_TIMEOUT_MS = 70_000;
+
+export const interviewApi = {
+  load: (slug: string) => request<{
+    fields: InterviewField[];
+    interview: BrandInterview | null;
+    existing: BrandProfile;
+    existingProgress: number;
+    existingMissing: string[];
+  }>(`/api/brands/${slug}/interview`),
+  start: (slug: string, mode: InterviewMode) =>
+    request<{ interview: BrandInterview }>(`/api/brands/${slug}/interview`, {
+      method: 'POST', body: JSON.stringify({ action: 'start', mode }), timeoutMs: INTERVIEW_TIMEOUT_MS,
+    }),
+  reply: (slug: string, interviewId: string, message: string, imageDataUrl?: string) =>
+    request<{ interview: BrandInterview }>(`/api/brands/${slug}/interview`, {
+      method: 'POST', body: JSON.stringify({ action: 'reply', interviewId, message, imageDataUrl }), timeoutMs: INTERVIEW_TIMEOUT_MS,
+    }),
+  commit: (slug: string, interviewId: string, profile?: BrandProfile) =>
+    request<{ ok: boolean; versionNumber: number; imagePromptsUpdated: boolean; faqDocumentId: string | null }>(
+      `/api/brands/${slug}/interview`,
+      { method: 'POST', body: JSON.stringify({ action: 'commit', interviewId, profile }), timeoutMs: 120_000 },
+    ),
+  abandon: (slug: string, interviewId: string) =>
+    request<{ ok: boolean }>(`/api/brands/${slug}/interview`, {
+      method: 'POST', body: JSON.stringify({ action: 'abandon', interviewId }),
+    }),
+};
+
+// ============================================================================
+// 品牌設定中心、外部 Agent（Muse／Grokbot）、主控台
+// ============================================================================
+
+export type AutomationMode = 'off' | 'draft_only' | 'auto';
+export type AgentKind = 'muse' | 'grokbot';
+export type ReplyPolicy = 'review_all' | 'review_risky' | 'auto';
+
+export interface Organization { id: string; slug: string; name: string; defaultCta: string | null }
+
+export interface ChecklistItem { id: string; label: string; done: boolean; required: boolean; hint: string; link: string }
+
+export interface BrandSettings {
+  automationMode: AutomationMode;
+  organizationId: string | null;
+  interviewCompletedAt: string | null;
+  organizations: Organization[];
+  checklist: ChecklistItem[];
+}
+
+export interface AgentConnector {
+  id: string;
+  brandId: string;
+  agent: AgentKind;
+  label: string | null;
+  externalAgentId: string | null;
+  canPost: boolean;
+  canDraft: boolean;
+  canReply: boolean;
+  platforms: string[];
+  monthlyPostQuota: number;
+  priority: number;
+  claimTimeoutMin: number;
+  replyPolicy: ReplyPolicy;
+  enabled: boolean;
+  paused: boolean;
+  lastSeenAt: string | null;
+  keyPrefix: string | null;
+  postsThisMonth: number;
+}
+
+export type ConnectorInput = Partial<Omit<AgentConnector, 'id' | 'brandId' | 'lastSeenAt' | 'keyPrefix' | 'postsThisMonth'>> & { agent: AgentKind };
+
+export interface AgentBrandSummary {
+  id: string;
+  slug: string;
+  name: string;
+  primaryColor: string | null;
+  automationMode: AutomationMode;
+  interviewDone: boolean;
+  inboxOpen: number;
+  inboxHigh: number;
+  tasksActive: number;
+  tasksReview: number;
+  pendingReview: number;
+  published7d: number;
+  failed7d: number;
+}
+
+export interface AgentEvent {
+  id: string;
+  brandSlug?: string;
+  brandName?: string;
+  agent?: string;
+  type: string;
+  step?: string | null;
+  status: string | null;
+  message: string | null;
+  assetUrl: string | null;
+  taskId?: string | null;
+  createdAt: string;
+}
+
+export interface InboxItem {
+  id: string;
+  brandId: string;
+  brandSlug: string;
+  brandName: string;
+  agent: string | null;
+  channel: string;
+  author: string | null;
+  body: string;
+  riskLevel: 'low' | 'medium' | 'high';
+  riskReason: string | null;
+  status: string;
+  draftReply: string | null;
+  finalReply: string | null;
+  ticketId: string | null;
+  createdAt: string;
+}
+
+export interface AgentTask {
+  id: string;
+  brandId: string;
+  brandSlug: string;
+  brandName: string;
+  agent: AgentKind;
+  kind: string;
+  title: string | null;
+  instruction: string;
+  status: string;
+  step: string | null;
+  contentId: string | null;
+  createdAt: string;
+  updatedAt: string;
+  events: AgentEvent[];
+}
+
+export const brandSettingsApi = {
+  organizations: () => request<{ organizations: Organization[] }>('/api/organizations'),
+  get: (slug: string) => request<BrandSettings>(`/api/brands/${slug}/settings`),
+  update: (slug: string, body: { automationMode?: AutomationMode; organizationId?: string | null }) =>
+    request<BrandSettings>(`/api/brands/${slug}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
+  connectors: (slug: string) => request<{ connectors: AgentConnector[] }>(`/api/brands/${slug}/connectors`),
+  saveConnector: (slug: string, connector: ConnectorInput) =>
+    request<{ connector: AgentConnector }>(`/api/brands/${slug}/connectors`, {
+      method: 'POST', body: JSON.stringify({ action: 'save', connector }),
+    }),
+  issueKey: (slug: string, connectorId: string) =>
+    request<{ connector: AgentConnector; token: string; configPack: string }>(`/api/brands/${slug}/connectors`, {
+      method: 'POST', body: JSON.stringify({ action: 'issue_key', connectorId }),
+    }),
+  connectorAction: (slug: string, connectorId: string, action: 'pause' | 'resume' | 'delete') =>
+    request<{ ok?: boolean; connector?: AgentConnector }>(`/api/brands/${slug}/connectors`, {
+      method: 'POST', body: JSON.stringify({ action, connectorId }),
+    }),
+};
+
+export const agentsApi = {
+  overview: () => request<{ brands: AgentBrandSummary[]; connectors: AgentConnector[]; events: AgentEvent[] }>('/api/agents/overview'),
+  inbox: (status: 'pending' | 'all' = 'pending') => request<{ items: InboxItem[] }>(`/api/agents/inbox?status=${status}`),
+  inboxAction: (id: string, action: 'approve' | 'takeover' | 'resolve' | 'save_knowledge', reply?: string) =>
+    request<{ ok: boolean; message: string }>('/api/agents/inbox', { method: 'POST', body: JSON.stringify({ id, action, reply }) }),
+  tasks: () => request<{ tasks: AgentTask[] }>('/api/agents/tasks'),
+  createTasks: (body: { brandIds: string[]; agent: AgentKind; kind?: string; title?: string; instruction: string }) =>
+    request<{ created: number; skipped: string[] }>('/api/agents/tasks', { method: 'POST', body: JSON.stringify({ action: 'create', ...body }) }),
+  taskAction: (taskId: string, action: 'cancel' | 'done' | 'retry') =>
+    request<{ ok: boolean }>('/api/agents/tasks', { method: 'POST', body: JSON.stringify({ action, taskId }) }),
+  connectorPause: (connectorId: string, paused: boolean) =>
+    request<{ ok: boolean }>('/api/agents/tasks', {
+      method: 'POST', body: JSON.stringify({ action: paused ? 'pause_connector' : 'resume_connector', connectorId }),
+    }),
+};
+
+// ============================================================================
+// 官網工作台（Website Studio）
+// ============================================================================
+
+export type ExternalLevel = 'L0' | 'L1' | 'L2' | 'L3';
+
+export interface SiteTheme { primary?: string; accent?: string; background?: string; text?: string; font?: string; logoUrl?: string }
+
+export interface WebsiteSite {
+  id: string;
+  brandId: string;
+  name: string;
+  kind: 'studio' | 'external';
+  externalLevel: ExternalLevel | null;
+  externalUrl: string | null;
+  template: string;
+  theme: SiteTheme;
+  status: 'draft' | 'published' | 'archived';
+  publishedVersionId: string | null;
+  updatedAt: string;
+}
+
+export interface WebsiteSection { id?: string; type: string; props: Record<string, unknown>; hidden: boolean }
+
+export interface WebsitePage {
+  id: string;
+  path: string;
+  title: string;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  sortOrder: number;
+  sections: WebsiteSection[];
+}
+
+export interface WebsiteDomain {
+  id: string;
+  hostname: string;
+  isPrimary: boolean;
+  verifyStatus: string;
+  sslStatus: string;
+  dnsRecords: { type: string; name: string; value: string }[];
+  lastError: string | null;
+  lastSyncedAt: string | null;
+}
+
+export interface WebsitePost {
+  id: string;
+  slug: string;
+  title: string;
+  excerpt: string | null;
+  bodyMarkdown: string;
+  seoTitle: string | null;
+  seoDescription: string | null;
+  coverUrl: string | null;
+  contentId: string | null;
+  status: string;
+  publishedAt: string | null;
+}
+
+export interface SeoCheck { id: string; label: string; ok: boolean; detail: string; level: 'error' | 'warn' | 'info' }
+
+export interface WebsiteWorkbench {
+  studio: WebsiteSite | null;
+  external: WebsiteSite | null;
+  pages: WebsitePage[];
+  domains: WebsiteDomain[];
+  posts: WebsitePost[];
+  versions: { id: string; versionNumber: number; note: string | null; publishedAt: string; publishedBy: string | null }[];
+  previewUrl: string;
+  publicUrl: string;
+  cnameTarget: string | null;
+  cloudflareReady: boolean;
+  sectionTypes: { type: string; label: string }[];
+  externalLevels: Record<ExternalLevel, { label: string; detail: string }>;
+  published?: number;
+}
+
+const websitePost = <T = WebsiteWorkbench>(slug: string, body: Record<string, unknown>) =>
+  request<T>(`/api/brands/${slug}/website`, { method: 'POST', body: JSON.stringify(body), timeoutMs: 60_000 });
+
+export const websiteApi = {
+  load: (slug: string) => request<WebsiteWorkbench>(`/api/brands/${slug}/website`),
+  createStudio: (slug: string) => websitePost(slug, { action: 'create_studio' }),
+  setExternal: (slug: string, url: string, level: ExternalLevel) => websitePost(slug, { action: 'set_external', url, level }),
+  updateSite: (slug: string, websiteId: string, patch: { name?: string; theme?: SiteTheme }) =>
+    websitePost(slug, { action: 'update_site', websiteId, ...patch }),
+  savePage: (slug: string, websiteId: string, page: Omit<WebsitePage, 'id' | 'sortOrder'> & { id?: string | null }) =>
+    websitePost(slug, { action: 'save_page', websiteId, page }),
+  deletePage: (slug: string, websiteId: string, pageId: string) => websitePost(slug, { action: 'delete_page', websiteId, pageId }),
+  publish: (slug: string, websiteId: string, note?: string) => websitePost(slug, { action: 'publish', websiteId, note }),
+  restoreVersion: (slug: string, websiteId: string, versionId: string) => websitePost(slug, { action: 'restore_version', websiteId, versionId }),
+  addDomain: (slug: string, websiteId: string, hostname: string) => websitePost(slug, { action: 'add_domain', websiteId, hostname }),
+  syncDomain: (slug: string, websiteId: string, domainId: string) => websitePost(slug, { action: 'sync_domain', websiteId, domainId }),
+  removeDomain: (slug: string, websiteId: string, domainId: string) => websitePost(slug, { action: 'remove_domain', websiteId, domainId }),
+  primaryDomain: (slug: string, websiteId: string, domainId: string) => websitePost(slug, { action: 'primary_domain', websiteId, domainId }),
+  savePost: (slug: string, websiteId: string, post: Partial<WebsitePost> & { title: string; bodyMarkdown: string }) =>
+    websitePost(slug, { action: 'save_post', websiteId, post }),
+  deletePost: (slug: string, websiteId: string, postId: string) => websitePost(slug, { action: 'delete_post', websiteId, postId }),
+  seoCheck: (slug: string, websiteId: string) => websitePost<{ checks: SeoCheck[] }>(slug, { action: 'seo_check', websiteId }),
+  seoCheckExternal: (slug: string, url: string) => websitePost<{ checks: SeoCheck[] }>(slug, { action: 'seo_check_external', url }),
+};
+
+export interface WeeklyPlanItem {
+  day: string;
+  time: string;
+  platform: 'threads' | 'facebook' | 'instagram';
+  pillar: string;
+  format: string;
+  topic: string;
+  hook: string;
+  cta: string;
+  why: string;
+}
+
+export interface WeeklyPlan {
+  summary: string;
+  outliers: { title: string; platform: string; multiple: number }[];
+  items: WeeklyPlanItem[];
+}
+
+export const weeklyPlanApi = {
+  generate: (slug: string) => request<WeeklyPlan>(`/api/brands/${slug}/weekly-plan`, { method: 'POST', timeoutMs: 90_000 }),
 };

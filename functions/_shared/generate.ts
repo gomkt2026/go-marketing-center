@@ -558,7 +558,7 @@ export async function generatePlatformPost(
   // 修正模型偶發輸出的字面 \n(否則會原樣出現在貼文上)
   post.body = normalizeMultilineText(post.body);
   post.hashtags = clampHashtags(post.hashtags, platform);
-  post.cta = ctaForBrand(brandCtx.slug);
+  post.cta = brandCtx.cta ?? ctaForBrand(brandCtx.slug);
 
   // 字數硬限制:FB 1000 字;IG 依品牌(預設 220);Threads 依品牌設定(如 Washgo 150 字短文策略)
   const brandVoice = getBrandVoice(brandCtx.slug);
@@ -589,7 +589,7 @@ export async function generatePlatformPost(
     post.hashtags = clampHashtags(post.hashtags, platform);
     if (platform === 'instagram') igCraft = refreshInstagramCopy(post, brandCtx.slug, params.topic).igCraft;
   }
-  post.cta = ctaForBrand(brandCtx.slug);
+  post.cta = brandCtx.cta ?? ctaForBrand(brandCtx.slug);
   post.hashtags = clampHashtags(post.hashtags, platform);
   if (platform === 'instagram') igCraft = refreshInstagramCopy(post, brandCtx.slug, params.topic).igCraft;
 
@@ -1069,7 +1069,7 @@ export async function generatePostFromImage(
   post.body = normalizeMultilineText(post.body);
   post.imagePrompt = undefined;
   post.hashtags = clampHashtags(post.hashtags, platform);
-  post.cta = ctaForBrand(brandCtx.slug);
+  post.cta = brandCtx.cta ?? ctaForBrand(brandCtx.slug);
 
   const brandVoice = getBrandVoice(brandCtx.slug);
   const hardLimit = platform === 'facebook' ? 1000
@@ -1099,7 +1099,7 @@ export async function generatePostFromImage(
     post.hashtags = clampHashtags(post.hashtags, platform);
     if (platform === 'instagram') igCraft = refreshInstagramCopy(post, brandCtx.slug, imageTopic).igCraft;
   }
-  post.cta = ctaForBrand(brandCtx.slug);
+  post.cta = brandCtx.cta ?? ctaForBrand(brandCtx.slug);
   post.hashtags = clampHashtags(post.hashtags, platform);
   if (platform === 'instagram') igCraft = refreshInstagramCopy(post, brandCtx.slug, imageTopic).igCraft;
 

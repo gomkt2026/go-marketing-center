@@ -262,6 +262,40 @@ export function ctaRuleForBrand(slug: string): string {
   return slug === 'bbbox' ? BBBOX_CTA_RULE : SHARED_BRAND_CTA_RULE;
 }
 
+const LEGACY_CTA_SLUGS = new Set(['homigo', 'taskgo', 'washgo', 'bbbox']);
+
+/** 新品牌的 CTA 依序取：品牌自己的 cta 關鍵字 → 組織預設 CTA。舊四品牌沿用寫好的規則。 */
+export async function loadBrandCta(env: Env, brandId: string, slug: string): Promise<{ cta: string; rule: string }> {
+  if (LEGACY_CTA_SLUGS.has(slug)) return { cta: ctaForBrand(slug), rule: ctaRuleForBrand(slug) };
+  const sql = getSql(env);
+  let cta = '';
+  try {
+    const rows = await sql`
+      SELECT
+        (SELECT value FROM brand_keywords WHERE brand_id = b.id AND category = 'cta' ORDER BY created_at DESC LIMIT 1) AS brand_cta,
+        o.default_cta AS org_cta
+      FROM brands b
+      LEFT JOIN organizations o ON o.id = b.organization_id
+      WHERE b.id = ${brandId}::uuid
+      LIMIT 1
+    `;
+    const row = rows[0] as { brand_cta: string | null; org_cta: string | null } | undefined;
+    cta = (row?.brand_cta || row?.org_cta || '').trim();
+  } catch (e) {
+    console.error('[cta] 讀取品牌 CTA 失敗', e);
+  }
+  if (!cta) {
+    return {
+      cta: '',
+      rule: '文末行動呼籲只能用品牌智慧裡寫的聯絡方式；沒有就請讀者私訊或留言，不可自行編造電話、信箱或網址，也不可導向其他品牌。',
+    };
+  }
+  return {
+    cta,
+    rule: `主 CTA 用「${cta}」。不可導向其他品牌的電話、信箱或 LINE。cta 欄位請寫「${cta}」。`,
+  };
+}
+
 const B2B_LANE_INSTRUCTIONS: Record<string, string> = {
   washgo:
     '【本篇受眾車道:B 端】只寫給洗衣業者(店主/連鎖/想加盟者),不要寫成媽媽加班或上班族送洗故事。' +
@@ -462,6 +496,7 @@ export interface BrandContext {
   slug: string;
   name: string;
   systemPrompt: string;
+  cta?: string;
 }
 
 function formatApprovedLearning(row: { insight: string; supporting_data: unknown }): string {
@@ -482,15 +517,15 @@ export async function buildBrandContext(env: Env, brandId: string): Promise<Bran
     sql`SELECT platform, tone_of_voice, length_guideline, format_guideline, hashtag_count_min, hashtag_count_max FROM brand_channels WHERE brand_id = ${brandId}::uuid`,
     sql`SELECT category, value FROM brand_keywords WHERE brand_id = ${brandId}::uuid LIMIT 40`,
   ]);
-  const [learningRows, coverages, collaterals, website] = await Promise.all([
+  if (!brandRows.length) throw new Error('Brand not found');
+  const brand = brandRows[0] as { id: string; slug: string; name: string; tagline: string | null };
+  const [learningRows, coverages, collaterals, website, brandCta] = await Promise.all([
     sql`SELECT insight, supporting_data FROM learning_records WHERE brand_id = ${brandId}::uuid AND status = 'approved' ORDER BY created_at DESC LIMIT 8`,
     loadPublishedPrimaryCoverages(env, brandId, 4),
     loadBrandCollaterals(env, brandId, 8),
     loadBrandWebsite(env, brandId),
+    loadBrandCta(env, brandId, brand.slug),
   ]);
-  if (!brandRows.length) throw new Error('Brand not found');
-
-  const brand = brandRows[0] as { id: string; slug: string; name: string; tagline: string | null };
   const voice = getBrandVoice(brand.slug);
 
   const personas = (personaRows as { name: string; age_range: string | null; profile: string | null; pain_points: unknown; appeal_angle: string | null }[])
@@ -529,11 +564,11 @@ export async function buildBrandContext(env: Env, brandId: string): Promise<Bran
     collateralPrompt(collaterals),
     officialWebsitePrompt(website.websiteUrl, website.websiteNote),
     '',
-    ctaRuleForBrand(brand.slug),
+    brandCta.rule,
     ANTI_AI_RULES,
   ].filter(Boolean).join('\n');
 
-  return { brandId: brand.id, slug: brand.slug, name: brand.name, systemPrompt };
+  return { brandId: brand.id, slug: brand.slug, name: brand.name, systemPrompt, cta: brandCta.cta };
 }
 
 // ============================================================================
@@ -789,8 +824,16 @@ export function defaultCopyImageSpec(slug: string): string {
   return DESIGN_IMAGE_PROMPT_SPEC;
 }
 
+/** 還沒做品牌問答的新品牌用這段，不可借用其他品牌的色票與場景。 */
+export const GENERIC_DESIGN_IMAGE_STYLE = [
+  'Clean editorial social poster for a Taiwanese small business.',
+  'Calm neutral background with generous negative space for a later Traditional Chinese headline.',
+  'One clear real-life scene that shows the customer problem; natural light, honest expressions, no stock-photo smiles.',
+  'Use the brand primary color only as accent blocks. No logos, no letters, no fake UI text, no watermarks.',
+].join(' ');
+
 export function defaultDesignImageStyle(slug: string): string {
-  return BRAND_DESIGN_IMAGE_STYLE[slug] ?? BRAND_DESIGN_IMAGE_STYLE.homigo;
+  return BRAND_DESIGN_IMAGE_STYLE[slug] ?? GENERIC_DESIGN_IMAGE_STYLE;
 }
 
 /** TaskGo FB／IG 生圖輪流換場面，避免九宮格都是同一張匠城或同一張工地海報。 */

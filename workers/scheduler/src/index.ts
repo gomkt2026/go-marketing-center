@@ -36,7 +36,8 @@ import { slugifyStoryKey } from '../../../functions/_shared/press';
 import { syncPerformanceInsights, syncRecentPerformanceInsights } from '../../../functions/_shared/insights';
 import { analyzeAllBrandPerformance } from '../../../functions/_shared/performance-learn';
 import { notifyPendingReviewDigest, notifyPublishFailed } from '../../../functions/_shared/line-ops';
-import { AUTO_POST_BRAND_SLUGS, isAutoPostBrand } from '../../../functions/_shared/auto-post-brands';
+import { autoPostSlugs, isAutoPostBrand, loadAutomationModes } from '../../../functions/_shared/auto-post-brands';
+import { routePublishingJobs } from '../../../functions/_shared/agent-hub';
 import { finishOfficeDraft, notePublisherBlocked } from '../../../functions/_shared/office-directive';
 import { runOfficeStandup } from '../../../functions/_shared/office-standup';
 import { runSeoAutoPublish } from '../../../functions/_shared/seo-autopublish';
@@ -161,7 +162,7 @@ async function generateSignalDrafts(env: Env): Promise<void> {
       AND ms.relevance_score >= ${AUTO_DRAFT_THRESHOLD}
       AND ms.status = 'new'
       AND ms.discovered_at > now() - interval '48 hours'
-      AND b.slug = ANY(${[...AUTO_POST_BRAND_SLUGS]}::text[])
+      AND b.slug = ANY(${autoPostSlugs()}::text[])
       AND NOT EXISTS (SELECT 1 FROM contents c WHERE c.source_market_signal_id = ms.id)
     ORDER BY ms.relevance_score DESC, ms.discovered_at DESC
     LIMIT 1
@@ -225,7 +226,7 @@ const CATCHUP_GENERATIONS_PER_TICK = 1; // 每 tick 只補 1 則,避開 Workers 
 async function listAutoPostSlugs(env: Env): Promise<string[]> {
   const slots = await listAllPostingSlots(env, { enabledOnly: true });
   const slugs = [...new Set(slots.map((s) => s.brandSlug))].filter(isAutoPostBrand);
-  return slugs.length ? slugs : [...AUTO_POST_BRAND_SLUGS];
+  return slugs.length ? slugs : autoPostSlugs();
 }
 
 async function brandHasSlotJob(
@@ -1313,7 +1314,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
       SELECT b.id, b.slug, b.name
       FROM brands b
       WHERE b.is_active = true
-        AND b.slug = ANY(${[...AUTO_POST_BRAND_SLUGS]}::text[])
+        AND b.slug = ANY(${autoPostSlugs()}::text[])
       ORDER BY b.slug
     `;
     for (const brand of brands as { id: string; slug: string; name: string }[]) {
@@ -1426,6 +1427,14 @@ async function rehostBrokenMedia(env: Env): Promise<void> {
 
 async function publishDueJobs(env: Env): Promise<void> {
   await rehostBrokenMedia(env);
+  try {
+    const routed = await routePublishingJobs(env);
+    if (routed.assigned || routed.fallback) {
+      console.log(`[publish] 分派給外部 Agent ${routed.assigned} 篇，逾時退回 GO 直發 ${routed.fallback} 篇`);
+    }
+  } catch (e) {
+    console.error('[publish] Agent 分流失敗，照常由 GO 直發', e);
+  }
   const sql = getSql(env);
   const rows = await sql`
     SELECT pj.id AS job_id, pj.content_id, pj.content_version_id, pj.platform,
@@ -1447,6 +1456,7 @@ async function publishDueJobs(env: Env): Promise<void> {
       SELECT file_url, metadata FROM content_assets WHERE content_version_id = cv.id AND asset_type = 'video' LIMIT 1
     ) v ON true
     WHERE pj.status = 'scheduled' AND pj.scheduled_at <= now()
+      AND coalesce(to_jsonb(pj)->>'provider', 'go_direct') = 'go_direct'
     ORDER BY pj.scheduled_at ASC
     LIMIT 10
   `;
@@ -1669,6 +1679,7 @@ async function cleanupOldMedia(env: Env): Promise<void> {
 
 export default {
   async queue(batch: MessageBatch<BrandJobMessage>, env: Env): Promise<void> {
+    await loadAutomationModes(env);
     for (const msg of batch.messages) {
       try {
         await handleBrandJob(env, msg.body);
@@ -1681,6 +1692,7 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
+    await loadAutomationModes(env);
     switch (controller.cron) {
       case '0 0,6,12,18 * * *':
         ctx.waitUntil(runOfficeStandup(env).catch((e) => console.error('[office] 晨會失敗', e)));

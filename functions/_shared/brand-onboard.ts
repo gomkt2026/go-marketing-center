@@ -7,7 +7,6 @@ import {
   fallbackSeoTopics, replaceBrandSeoTopics,
 } from './seo-topics';
 import type { SeoTopicSeed } from './prompts';
-import { SHARED_BRAND_CTA } from './prompts';
 import { defaultPromptForSlot, IMAGE_PROMPT_SLOTS, ensureImagePromptTable } from './image-prompts';
 
 const RESERVED_SLUGS = new Set([
@@ -36,6 +35,7 @@ export interface OnboardBrandInput {
   cta?: string;
   editorNickname?: string;
   voiceGender?: VoiceGender;
+  organizationId?: string;
 }
 
 export interface OnboardBrandResult {
@@ -71,9 +71,10 @@ export function validateOnboardInput(input: OnboardBrandInput): OnboardBrandInpu
     websiteUrl: input.websiteUrl?.trim() || '',
     blogBaseUrl: input.blogBaseUrl?.trim() || input.websiteUrl?.trim() || '',
     ingestBaseUrl: input.ingestBaseUrl?.trim() || '',
-    cta: input.cta?.trim() || SHARED_BRAND_CTA,
+    cta: input.cta?.trim() || '',
     editorNickname: input.editorNickname?.trim() || '小編',
     voiceGender: input.voiceGender === 'male' ? 'male' : 'female',
+    organizationId: input.organizationId?.trim() || undefined,
   };
 }
 
@@ -116,15 +117,22 @@ export async function onboardBrand(env: Env, raw: OnboardBrandInput, actorUserId
   const exists = await sql`SELECT id FROM brands WHERE slug = ${input.slug} LIMIT 1`;
   if (exists.length) throw new Error(`品牌代碼 ${input.slug} 已存在`);
 
+  const orgRows = input.organizationId
+    ? await sql`SELECT id FROM organizations WHERE id = ${input.organizationId}::uuid LIMIT 1`
+    : await sql`SELECT id FROM organizations WHERE slug = 'go-group' LIMIT 1`;
+  const organizationId = (orgRows[0] as { id: string } | undefined)?.id ?? null;
+
+  // 新品牌預設不自動發文，做完品牌問答並通過上線檢查後才在設定打開。
   const brandRows = await sql`
     INSERT INTO brands (
       slug, name, tagline, primary_color, website_url, website_note,
-      blog_base_url, ingest_base_url, is_active
+      blog_base_url, ingest_base_url, is_active, organization_id, automation_mode
     )
     VALUES (
       ${input.slug}, ${input.name}, ${input.tagline}, ${input.primaryColor},
       ${input.websiteUrl || null}, ${input.industry},
-      ${input.blogBaseUrl || null}, ${input.ingestBaseUrl || null}, true
+      ${input.blogBaseUrl || null}, ${input.ingestBaseUrl || null}, true,
+      ${organizationId}, 'off'
     )
     RETURNING id
   `;
@@ -137,22 +145,21 @@ export async function onboardBrand(env: Env, raw: OnboardBrandInput, actorUserId
     )
     VALUES (
       ${brandId}::uuid, 1, 'published',
-      ${`首版：${input.name} 加入 Go 行銷中心`},
+      ${`首版骨架：${input.name} 加入 Go 行銷中心，待品牌問答補齊`},
       ${`# ${input.name}\n\n${input.tagline}\n\n${input.industry}\n\n受眾：${input.audience || '待補'}`},
-      0.7, ${actorUserId}::uuid, now()
+      0.3, ${actorUserId}::uuid, now()
     )
     RETURNING id
   `;
   const versionId = String((versionRows[0] as { id: string }).id);
   await sql`UPDATE brands SET current_version_id = ${versionId}::uuid WHERE id = ${brandId}::uuid`;
 
-  const audienceName = input.audience || `${input.name} 主要客戶`;
-  await sql`
-    INSERT INTO brand_audiences (brand_id, brand_version_id, name, pain_points, appeal_angle, sort_order, lane)
-    VALUES
-      (${brandId}::uuid, ${versionId}::uuid, ${audienceName}, ${JSON.stringify(['日常作業散落在 LINE 與 Excel'])}::jsonb, ${'把流程收回同一個地方'}, 1, 'b2b'),
-      (${brandId}::uuid, ${versionId}::uuid, ${`${input.name} 使用者`}, ${JSON.stringify(['不知道下一步怎麼做'])}::jsonb, ${'步驟清楚、語氣像現場的人'}, 2, 'b2c')
-  `;
+  if (input.audience) {
+    await sql`
+      INSERT INTO brand_audiences (brand_id, brand_version_id, name, pain_points, appeal_angle, sort_order, lane)
+      VALUES (${brandId}::uuid, ${versionId}::uuid, ${input.audience}, '[]'::jsonb, NULL, 1, 'b2c')
+    `;
+  }
 
   await sql`
     INSERT INTO brand_rules (brand_id, brand_version_id, rule_type, statement, verification, sort_order)
@@ -160,7 +167,7 @@ export async function onboardBrand(env: Env, raw: OnboardBrandInput, actorUserId
       (${brandId}::uuid, ${versionId}::uuid, 'can_claim', ${input.industry}, 'claimed', 1),
       (${brandId}::uuid, ${versionId}::uuid, 'cannot_claim', '不可發明客戶數、市佔、營收、滿意度或保證成效', 'verified', 2),
       (${brandId}::uuid, ${versionId}::uuid, 'negative_rule', '不可寫成保證成功、全台第一，或與產品無關的誇大承諾', 'verified', 3),
-      (${brandId}::uuid, ${versionId}::uuid, 'marketing_rule', ${`社群主 CTA 用匠管窗口；官網長文可用品牌指定行動呼籲：${input.cta}`}, 'verified', 4)
+      (${brandId}::uuid, ${versionId}::uuid, 'marketing_rule', ${input.cta ? `行動呼籲用：${input.cta}` : '行動呼籲只用品牌智慧裡寫的聯絡方式，不可導向其他品牌。'}, 'verified', 4)
   `;
 
   const voiceLabel = VOICE_PRESETS[voiceGender].label;
@@ -190,10 +197,16 @@ export async function onboardBrand(env: Env, raw: OnboardBrandInput, actorUserId
     VALUES
       (${brandId}::uuid, ${versionId}::uuid, 'hashtag', ${hashtags[0]}),
       (${brandId}::uuid, ${versionId}::uuid, 'hashtag', ${hashtags[1]}),
-      (${brandId}::uuid, ${versionId}::uuid, 'key_message', ${input.tagline}),
-      (${brandId}::uuid, ${versionId}::uuid, 'cta', ${SHARED_BRAND_CTA}),
-      (${brandId}::uuid, ${versionId}::uuid, 'website_cta', ${input.cta})
+      (${brandId}::uuid, ${versionId}::uuid, 'key_message', ${input.tagline})
   `;
+  if (input.cta) {
+    await sql`
+      INSERT INTO brand_keywords (brand_id, brand_version_id, category, value)
+      VALUES
+        (${brandId}::uuid, ${versionId}::uuid, 'cta', ${input.cta}),
+        (${brandId}::uuid, ${versionId}::uuid, 'website_cta', ${input.cta})
+    `;
+  }
 
   await sql`
     INSERT INTO brand_visuals (brand_id, brand_version_id, label, value, category, sort_order)

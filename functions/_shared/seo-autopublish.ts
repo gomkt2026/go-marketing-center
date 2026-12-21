@@ -1,8 +1,10 @@
 import type { Env } from './env';
+import { mirrorArticleToStudio, resolveByBrandSlug, slugifyPost } from './website-studio';
+import { DEFAULT_PUBLIC_BASE } from './media';
 import { getSql } from './db';
 import { chatCompleteJson } from './openai';
 import { logActivity } from './activity';
-import { AUTO_POST_BRAND_SLUGS } from './auto-post-brands';
+import { autoPostSlugs, loadAutomationModes } from './auto-post-brands';
 import { brandSeoFacts, type BrandContext, type SeoTopicSeed } from './prompts';
 import { findBrandAgent, generateSeoArticle, saveSeoArticle, type SeoArticleResult } from './generate';
 import { loadBrandCollaterals } from './documents';
@@ -23,9 +25,14 @@ import {
   type WebsiteSeoMeta,
 } from './website-articles';
 
-/** 三品牌輪流，成功發布後至少隔 3 個台灣日曆日再寫下一篇。 */
+/** 自動化品牌輪流（Homigo、TaskGo、Washgo 優先），成功發布後至少隔 3 個台灣日曆日再寫下一篇。 */
 const SEO_AUTO_GAP_DAYS = 3;
-const BRAND_ORDER = [...AUTO_POST_BRAND_SLUGS];
+const LEGACY_ORDER = ['homigo', 'taskgo', 'washgo'];
+
+function brandOrder(): string[] {
+  const slugs = autoPostSlugs();
+  return [...LEGACY_ORDER.filter((s) => slugs.includes(s)), ...slugs.filter((s) => !LEGACY_ORDER.includes(s)).sort()];
+}
 
 export interface SeoAutoResult {
   ok: boolean;
@@ -87,7 +94,7 @@ function clip(text: string, max: number): string {
 }
 
 function nextSlug(last: string | null, available: string[]): string {
-  const order = BRAND_ORDER.filter((slug) => available.includes(slug));
+  const order = brandOrder().filter((slug) => available.includes(slug));
   if (!order.length) return available[0] ?? 'homigo';
   if (!last) return order[0];
   const index = order.indexOf(last as typeof order[number]);
@@ -397,8 +404,8 @@ async function publishNow(
   article: SeoArticleResult,
 ): Promise<string> {
   const dest = await loadWebsiteDestination(env, brand.id);
-  if (!dest?.ingestBaseUrl || !dest.hasIngestKey) throw new Error('官網 ingest 尚未設定，不能直接發布');
   const sql = getSql(env);
+  if (!dest?.ingestBaseUrl || !dest.hasIngestKey) return publishToStudio(env, brand, contentId, versionId, article);
   let seoMeta: WebsiteSeoMeta = article.seoMeta;
   const bodyMd = ensureWebsiteBody(article.body, {
     slug: brand.slug,
@@ -455,11 +462,49 @@ async function publishNow(
   return published.article.public_url;
 }
 
+/** 沒有外部 ingest、但有已發布的 Studio 官網時，長文直接上 Studio 的 /blog。 */
+async function publishToStudio(
+  env: Env,
+  brand: { id: string; slug: string },
+  contentId: string,
+  versionId: string,
+  article: SeoArticleResult,
+): Promise<string> {
+  const resolved = await resolveByBrandSlug(env, brand.slug);
+  if (!resolved || resolved.site.status !== 'published') throw new Error('官網 ingest 尚未設定，不能直接發布');
+  const slug = article.seoMeta.slug || slugifyPost(article.title);
+  await mirrorArticleToStudio(env, brand.id, {
+    title: article.title,
+    slug,
+    excerpt: article.answer_box ?? null,
+    bodyMarkdown: article.body,
+    seoTitle: article.seoMeta.seo_title || null,
+    seoDescription: article.seoMeta.seo_description || null,
+    coverUrl: article.seoMeta.cover_image_url ?? null,
+    contentId,
+  });
+  const base = resolved.canonicalBase ?? `${(env.PUBLIC_BASE_URL ?? DEFAULT_PUBLIC_BASE).replace(/\/$/, '')}/s/${brand.slug}`;
+  const publicUrl = `${base}/blog/${slug}`;
+  const sql = getSql(env);
+  const jobRows = await sql`
+    INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, published_at, external_post_id, external_url)
+    VALUES (${contentId}::uuid, ${versionId}::uuid, 'website', 'published', now(), ${publicUrl}, ${publicUrl})
+    RETURNING id
+  `;
+  await sql`
+    INSERT INTO publishing_logs (publishing_job_id, event, detail)
+    VALUES (${(jobRows[0] as { id: string }).id}::uuid, 'published', ${`官網長文已發布到 Studio ${publicUrl}`})
+  `;
+  await sql`UPDATE contents SET status = 'published', updated_at = now() WHERE id = ${contentId}::uuid`;
+  return publicUrl;
+}
+
 export async function runSeoAutoPublish(env: Env): Promise<SeoAutoResult> {
+  await loadAutomationModes(env);
   const sql = getSql(env);
   const brands = await sql`
     SELECT id, slug, name FROM brands
-    WHERE is_active = true AND slug = ANY(${BRAND_ORDER}::text[])
+    WHERE is_active = true AND slug = ANY(${brandOrder()}::text[])
   `;
   const available = brands as { id: string; slug: string; name: string }[];
   if (!available.length) return { ok: false, skipped: '沒有可發文的品牌' };
@@ -520,7 +565,8 @@ async function publishBrandSeo(
 ): Promise<SeoAutoResult> {
   const sql = getSql(env);
   const dest = await loadWebsiteDestination(env, brand.id);
-  if (!dest?.hasIngestKey || !dest.ingestBaseUrl) {
+  const studio = !dest?.hasIngestKey || !dest.ingestBaseUrl ? await resolveByBrandSlug(env, brand.slug) : null;
+  if ((!dest?.hasIngestKey || !dest.ingestBaseUrl) && studio?.site.status !== 'published') {
     const error = `${brand.name} 尚未設定官網 ingest，這次不發布`;
     await logActivity(env, {
       brandId: brand.id,

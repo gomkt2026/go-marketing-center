@@ -34,6 +34,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     cta?: string;
     editorNickname?: string;
     voiceGender?: 'male' | 'female';
+    organizationId?: string;
   };
 
   try {
@@ -50,6 +51,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       cta: body.cta,
       editorNickname: body.editorNickname,
       voiceGender: body.voiceGender,
+      organizationId: body.organizationId,
     }, auth.id);
     const brand = await getBrandBySlug(context.env, created.slug);
     return json({ brand, ...created }, 201);

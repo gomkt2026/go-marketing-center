@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
+import { WeeklyPlanPanel } from '@/pages/publishing/WeeklyPlanPanel';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { PublishingJobStatus, ScheduleItem } from '@/types';
 
@@ -267,6 +268,8 @@ export function Schedule() {
           </div>
         }
       />
+
+      <WeeklyPlanPanel slug={brand.slug} />
 
       <div
         style={{

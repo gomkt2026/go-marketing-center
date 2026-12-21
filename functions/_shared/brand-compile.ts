@@ -3,7 +3,7 @@ import { getSql } from './db';
 import { chatCompleteJson } from './openai';
 import { runWithUsage } from './llm-usage';
 import { VOICE_PRESETS, type VoiceGender } from './brand-onboard';
-import { SHARED_BRAND_CTA } from './prompts';
+import { loadBrandCta } from './prompts';
 
 interface CompilePersona {
   name?: string;
@@ -205,7 +205,7 @@ export async function compileBrandIntelligence(env: Env, brandId: string, actorU
 
   const audienceRows = audiences.length
     ? audiences
-    : [{ name: `${brand.name} 主要客戶`, painPoints: ['日常作業分散'], appealAngle: '把事情收回同一個地方', lane: 'b2b' }];
+    : [{ name: `${brand.name} 主要客戶`, painPoints: [], appealAngle: '', lane: 'b2c' }];
   for (let i = 0; i < audienceRows.length; i += 1) {
     const audience = audienceRows[i];
     await sql`
@@ -243,7 +243,7 @@ export async function compileBrandIntelligence(env: Env, brandId: string, actorU
   const fixedRules: CompileRule[] = [
     { ruleType: 'cannot_claim', statement: '不可發明客戶數、市佔、營收、滿意度或保證成效' },
     { ruleType: 'negative_rule', statement: '不可寫成保證成功、全台第一，或與產品無關的誇大承諾' },
-    { ruleType: 'marketing_rule', statement: `社群主 CTA 用匠管窗口。聲音：${voiceLabel}` },
+    { ruleType: 'marketing_rule', statement: `聲音：${voiceLabel}` },
   ];
   const seen = new Set(fixedRules.map((rule) => rule.statement));
   const ruleRows = [
@@ -271,13 +271,16 @@ export async function compileBrandIntelligence(env: Env, brandId: string, actorU
       VALUES (${brandId}::uuid, ${versionId}::uuid, ${item.category}, ${item.value!.trim()})
     `;
   }
-  await sql`
-    INSERT INTO brand_keywords (brand_id, brand_version_id, category, value)
-    SELECT ${brandId}::uuid, ${versionId}::uuid, 'cta', ${SHARED_BRAND_CTA}
-    WHERE NOT EXISTS (
-      SELECT 1 FROM brand_keywords WHERE brand_id = ${brandId}::uuid AND category = 'cta'
-    )
-  `;
+  const { cta } = await loadBrandCta(env, brandId, brand.slug);
+  if (cta) {
+    await sql`
+      INSERT INTO brand_keywords (brand_id, brand_version_id, category, value)
+      SELECT ${brandId}::uuid, ${versionId}::uuid, 'cta', ${cta}
+      WHERE NOT EXISTS (
+        SELECT 1 FROM brand_keywords WHERE brand_id = ${brandId}::uuid AND category = 'cta'
+      )
+    `;
+  }
 
   for (const channel of channels) {
     const tone = channel.toneOfVoice!.includes('聲音：')

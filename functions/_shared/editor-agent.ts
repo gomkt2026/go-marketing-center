@@ -4,7 +4,7 @@ import { getSql } from './db';
 import { rowToCamel } from './case';
 import { chatCompleteJson } from './openai';
 import { runWithUsage, usageActive } from './llm-usage';
-import { ANTI_AI_RULES, ctaRuleForBrand, getBrandVoice, type BrandContext } from './prompts';
+import { ANTI_AI_RULES, getBrandVoice, loadBrandCta, type BrandContext } from './prompts';
 import {
   generatePlatformPost, saveGeneratedContent,
   SUPPORTED_PLATFORMS, type SocialPlatform,
@@ -216,13 +216,14 @@ async function buildEditorBrandContext(
   brandName: string,
 ): Promise<BrandContext> {
   const sql = getSql(env);
-  const [ruleRows, coverages] = await Promise.all([
+  const [ruleRows, coverages, brandCta] = await Promise.all([
     sql`
       SELECT rule_type, statement, condition_note FROM brand_rules
       WHERE brand_id = ${brandId}::uuid
       ORDER BY sort_order LIMIT 20
     `.catch(() => []),
     loadPublishedPrimaryCoverages(env, brandId, 4),
+    loadBrandCta(env, brandId, slug),
   ]);
   const voice = getBrandVoice(slug);
   const rules = (ruleRows as { rule_type: string; statement: string; condition_note: string | null }[])
@@ -236,10 +237,10 @@ async function buildEditorBrandContext(
     editorGroundingRules(brandName, slug),
     rules ? `品牌規則:\n${rules}` : '',
     publishedCoveragePrompt(coverages),
-    ctaRuleForBrand(slug),
+    brandCta.rule,
     ANTI_AI_RULES,
   ].filter(Boolean).join('\n');
-  return { brandId, slug, name: brandName, systemPrompt };
+  return { brandId, slug, name: brandName, systemPrompt, cta: brandCta.cta };
 }
 
 export async function loadEditorContext(env: Env, brandId: string): Promise<EditorDeskContext> {

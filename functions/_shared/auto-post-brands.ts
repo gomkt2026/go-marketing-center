@@ -1,18 +1,65 @@
-/** 會自動發到平台的品牌。Fixercowork 不排程、不補檔、不自動回覆。 */
-export const AUTO_POST_BRAND_SLUGS = ['homigo', 'taskgo', 'washgo'] as const;
+import type { Env } from './env';
+import { getSql } from './db';
 
-/** 跟三品牌同一套時段產稿，但只進待審，不建發布單、不打平台 API。 */
-export const DRAFT_ONLY_BRAND_SLUGS = ['bbbox'] as const;
+export type AutomationMode = 'off' | 'draft_only' | 'auto';
+
+/** 資料庫讀不到時的後備：三品牌自動發，和居家居只產稿。 */
+const FALLBACK_AUTO = ['homigo', 'taskgo', 'washgo'];
+const FALLBACK_DRAFT_ONLY = ['bbbox'];
+
+/** 舊程式直接引用的常數，只在還沒讀過資料庫時當預設值。 */
+export const AUTO_POST_BRAND_SLUGS = FALLBACK_AUTO as readonly string[];
+export const DRAFT_ONLY_BRAND_SLUGS = FALLBACK_DRAFT_ONLY as readonly string[];
+
+const CACHE_MS = 60_000;
+let modes: Map<string, AutomationMode> | null = null;
+let loadedAt = 0;
+
+/** 每個 cron tick / API 入口先呼叫一次；60 秒內重複呼叫直接用快取。 */
+export async function loadAutomationModes(env: Env, force = false): Promise<void> {
+  if (!force && modes && Date.now() - loadedAt < CACHE_MS) return;
+  try {
+    const sql = getSql(env);
+    const rows = await sql`SELECT slug, automation_mode FROM brands WHERE is_active = true`;
+    const next = new Map<string, AutomationMode>();
+    for (const row of rows as { slug: string; automation_mode: string | null }[]) {
+      const mode = row.automation_mode;
+      next.set(String(row.slug), mode === 'auto' || mode === 'draft_only' ? mode : 'off');
+    }
+    modes = next;
+    loadedAt = Date.now();
+  } catch (e) {
+    console.error('[automation] 讀取品牌自動化模式失敗，沿用後備清單', e);
+  }
+}
+
+export function automationModeOf(slug: string): AutomationMode {
+  if (modes) return modes.get(slug) ?? 'off';
+  if (FALLBACK_AUTO.includes(slug)) return 'auto';
+  if (FALLBACK_DRAFT_ONLY.includes(slug)) return 'draft_only';
+  return 'off';
+}
+
+/** 目前設定為自動發文的品牌 slug。 */
+export function autoPostSlugs(): string[] {
+  if (!modes) return [...FALLBACK_AUTO];
+  return [...modes.entries()].filter(([, mode]) => mode === 'auto').map(([slug]) => slug);
+}
+
+export function draftOnlySlugs(): string[] {
+  if (!modes) return [...FALLBACK_DRAFT_ONLY];
+  return [...modes.entries()].filter(([, mode]) => mode === 'draft_only').map(([slug]) => slug);
+}
 
 export function isAutoPostBrand(slug: string): boolean {
-  return (AUTO_POST_BRAND_SLUGS as readonly string[]).includes(slug);
+  return automationModeOf(slug) === 'auto';
 }
 
 export function isDraftOnlyBrand(slug: string): boolean {
-  return (DRAFT_ONLY_BRAND_SLUGS as readonly string[]).includes(slug);
+  return automationModeOf(slug) === 'draft_only';
 }
 
-/** 排程會產稿的品牌：三品牌發出去，和居家居留在工作台。 */
+/** 排程會產稿的品牌：auto 會發出去，draft_only 留在工作台。 */
 export function isScheduledBrand(slug: string): boolean {
-  return isAutoPostBrand(slug) || isDraftOnlyBrand(slug);
+  return automationModeOf(slug) !== 'off';
 }

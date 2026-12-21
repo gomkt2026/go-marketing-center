@@ -2,12 +2,13 @@
 export const RESERVED_APP_PATHS = new Set([
   'settings', 'trending', 'meetings', 'personas', 'decisions',
   'collaborations', 'podcast', 'timeline', 'login', 'e', 'checkin', 'privacy',
-  'overview', 'briefings', 'crews', 'crew-leads', 'crew-video-requests',
+  'overview', 'briefings', 'crews', 'crew-leads', 'crew-video-requests', 'agents', 's',
 ]);
 
 export const BRAND_SCOPED_PREFIXES = [
   'workspace', 'center', 'editor', 'intelligence', 'help', 'network', 'geo', 'seo', 'market', 'trending', 'briefings', 'campaigns', 'events', 'contents',
   'shorts', 'tutorials', 'podcast', 'publishing', 'schedule', 'threads', 'thread-replies', 'social', 'posting-times', 'analytics', 'learning',
+  'website', 'brand-settings',
 ];
 
 export function brandSlugFromPath(pathname: string): string | null {

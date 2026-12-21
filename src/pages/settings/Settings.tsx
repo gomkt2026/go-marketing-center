@@ -10,7 +10,7 @@ import { useBrand } from '@/context/BrandContext';
 import { useMeta } from '@/context/MetaContext';
 import { useAuth } from '@/context/AuthContext';
 import { ROLE_LABELS } from '@/lib/constants';
-import { api, ApiError } from '@/lib/api';
+import { api, ApiError, brandSettingsApi, type Organization } from '@/lib/api';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import type { User, UserRole } from '@/types';
 
@@ -59,7 +59,8 @@ export function Settings() {
     { id: 'permissions', label: '權限管理' },
     ...(isAdmin ? [{ id: 'brands', label: '品牌' }, { id: 'accounts', label: '品牌帳號' }] : []),
   ];
-  const [tab, setTab] = useState('agents');
+  const requestedTab = new URLSearchParams(window.location.search).get('tab');
+  const [tab, setTab] = useState(requestedTab && tabs.some((t) => t.id === requestedTab) ? requestedTab : 'agents');
   const { brandById } = useBrand();
   const { agents, users } = useMeta();
 
@@ -441,6 +442,18 @@ function BrandsOnboardPanel() {
   const [createdBrandId, setCreatedBrandId] = useState<string | null>(null);
   const [seoTopicCount, setSeoTopicCount] = useState(0);
   const [finishNote, setFinishNote] = useState('');
+  const [organizations, setOrganizations] = useState<Organization[]>([]);
+  const [organizationId, setOrganizationId] = useState('');
+
+  useEffect(() => {
+    brandSettingsApi.organizations()
+      .then(({ organizations: list }) => {
+        setOrganizations(list);
+        const fallback = list.find((o) => o.slug === 'go-group') ?? list[0];
+        if (fallback) setOrganizationId((prev) => prev || fallback.id);
+      })
+      .catch(() => undefined);
+  }, []);
 
   function guessSlug(value: string) {
     return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32);
@@ -463,6 +476,7 @@ function BrandsOnboardPanel() {
         cta: cta || undefined,
         editorNickname: editorNickname || undefined,
         voiceGender,
+        organizationId: organizationId || undefined,
       });
       setCreatedSlug(res.slug);
       setCreatedBrandId(res.brandId);
@@ -525,8 +539,8 @@ function BrandsOnboardPanel() {
       <Card>
         <h3 style={{ fontSize: 15, marginBottom: 6 }}>新增品牌</h3>
         <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 14, lineHeight: 1.7 }}>
-          建完會自動帶 FB／IG／Threads 發文時段、小編 Agent 與 SEO 主題庫，之後排程會跟 Homigo／TaskGo／Washgo 一樣產社群稿。
-          官網長文可到該品牌「官網 SEO」從主題庫產文。品牌智慧補完後，口吻會更準。
+          建完會自動帶發文時段、小編 Agent 與 SEO 主題庫。接著跟 AI 品牌問答補齊資料，
+          再到「品牌設定中心」接 Muse／Grokbot、開自動發文。
         </p>
         <form onSubmit={(e) => void handleSubmit(e)} style={{ display: 'grid', gap: 12, maxWidth: 640 }}>
           <div className="grid-2" style={{ gap: 12 }}>
@@ -587,10 +601,18 @@ function BrandsOnboardPanel() {
               <option value="male">男生</option>
             </select>
           </label>
-          <label style={labelStyle}>
-            <span>官網長文文末 CTA</span>
-            <input value={cta} onChange={(e) => setCta(e.target.value)} style={inputStyle} placeholder="空白則用匠管信箱與電話" />
-          </label>
+          <div className="grid-2" style={{ gap: 12 }}>
+            <label style={labelStyle}>
+              <span>所屬組織</span>
+              <select value={organizationId} onChange={(e) => setOrganizationId(e.target.value)} style={inputStyle}>
+                {organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </select>
+            </label>
+            <label style={labelStyle}>
+              <span>文末聯絡方式（CTA）</span>
+              <input value={cta} onChange={(e) => setCta(e.target.value)} style={inputStyle} placeholder="空白則用組織預設；組織也沒有就不放" />
+            </label>
+          </div>
           {error && (
             <div style={{ fontSize: 13, color: '#B85454', background: '#FDF0F0', padding: '8px 12px', borderRadius: 8 }}>
               {error}
@@ -598,7 +620,16 @@ function BrandsOnboardPanel() {
           )}
           {createdSlug && (
             <div style={{ fontSize: 13, lineHeight: 1.7, background: 'var(--color-bg-soft)', padding: '12px', borderRadius: 8, display: 'grid', gap: 10 }}>
-              <div>已建立 {createdSlug}，並產出 {seoTopicCount} 則 SEO 主題。上傳簡報或照片後，系統會整理進品牌智慧。</div>
+              <div>
+                已建立 {createdSlug}，並產出 {seoTopicCount} 則 SEO 主題。新品牌預設「自動化關閉」，
+                下一步跟 AI 聊 5 分鐘把品牌資料補齊，再到品牌設定中心決定要不要開自動發文。
+              </div>
+              <div>
+                <Link to={`/${createdSlug}/intelligence`}>
+                  <Button type="button" variant="primary">下一步：開始品牌問答</Button>
+                </Link>
+              </div>
+              <div style={{ fontWeight: 700 }}>也可以先上傳簡報、照片（選填）</div>
               <label style={labelStyle}>
                 <span>簡報（PDF／PPT／PPTX，可多檔）</span>
                 <input type="file" multiple accept=".pdf,.ppt,.pptx,application/pdf" onChange={(e) => setDecks(Array.from(e.target.files ?? []))} />
@@ -638,6 +669,7 @@ function BrandsOnboardPanel() {
                   {finishing ? '整理中…' : '上傳並整理進品牌智慧'}
                 </Button>
                 <Link to={`/${createdSlug}/intelligence`}>品牌智慧</Link>
+                <Link to={`/${createdSlug}/brand-settings`}>品牌設定中心</Link>
                 <Link to={`/${createdSlug}/posting-times`}>發文時段</Link>
                 <Link to={`/${createdSlug}/seo`}>官網 SEO</Link>
                 <Link to={`/${createdSlug}/social`}>社群帳號</Link>

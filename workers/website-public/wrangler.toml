@@ -1,0 +1,12 @@
+# 官網 Studio 自訂網域入口（Cloudflare for SaaS 的 fallback origin 指到這支）
+# 只轉送 host 與 path 給主站 /api/public/site，不需要資料庫 secret。
+# 部署:cd workers/website-public && wrangler deploy
+name = "go-marketing-website-public"
+main = "src/index.ts"
+compatibility_date = "2026-09-22"
+
+[vars]
+APP_ORIGIN = "https://go-marketing-center.pages.dev"
+
+[observability]
+enabled = true

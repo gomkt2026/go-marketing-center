@@ -163,6 +163,26 @@ export function Analytics() {
     return list.filter((p) => p.job.platform === platform);
   }, [data, platform]);
 
+  /** 爆款倍數 = 這篇觀看 ÷ 同平台貼文觀看中位數（instagram-agent-skill 的 outlier 算法）。 */
+  const medianByPlatform = useMemo(() => {
+    const groups = new Map<string, number[]>();
+    for (const p of data?.posts ?? []) {
+      const views = Number(p.perf?.impressions ?? 0);
+      if (views <= 0) continue;
+      const list = groups.get(p.job.platform) ?? [];
+      list.push(views);
+      groups.set(p.job.platform, list);
+    }
+    const out = new Map<string, number>();
+    for (const [key, list] of groups) {
+      if (list.length < 3) continue;
+      const sorted = [...list].sort((a, b) => a - b);
+      const mid = Math.floor(sorted.length / 2);
+      out.set(key, sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2);
+    }
+    return out;
+  }, [data]);
+
   useEffect(() => {
     if (!slug || !data || autoSyncRef.current) return;
     if (data.syncedCount >= data.publishedCount) return;
@@ -373,7 +393,13 @@ export function Analytics() {
                   </div>
                 </div>
                 {perf ? (
-                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary-dark)' }}>
+                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary-dark)', display: 'flex', gap: 8, alignItems: 'center' }}>
+                    {(() => {
+                      const median = medianByPlatform.get(post.job.platform);
+                      const multiple = median ? Number(perf.impressions) / median : 0;
+                      if (!median || multiple < 1.5) return null;
+                      return <Badge tone={multiple >= 3 ? 'danger' : 'accent'}>爆款 {multiple.toFixed(1)} 倍</Badge>;
+                    })()}
                     互動率 {formatRate(perf.engagementRate)}
                   </span>
                 ) : (

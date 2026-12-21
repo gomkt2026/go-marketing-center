@@ -13,6 +13,7 @@ import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import { HelpTip } from '@/components/ui/HelpTip';
 import { VersionHistoryList } from '@/pages/brand/knowledge-version-ui';
 import { BrandAssetLibrary } from '@/pages/brand/BrandAssetLibrary';
+import { BrandInterviewPanel } from '@/pages/brand/BrandInterview';
 import type {
   BrandRule, BrandAudience, BrandPersona, BrandChannel, BrandVisual,
   BrandKeyword, BrandExample, BrandDocument, BrandVersion, VerificationStatus,
@@ -21,6 +22,7 @@ import type {
 } from '@/types';
 
 const TABS = [
+  { id: 'interview', label: 'AI 問答', hint: '用聊天建立或補齊品牌資料。聊完會自動整理成下方各分頁、產圖風格與客服常見問題。' },
   { id: 'core', label: '品牌核心', hint: '品牌怎麼介紹自己、最近想聊什麼、常用句子與 Hashtag。小編改完按各區塊儲存即可。' },
   { id: 'audience', label: '受眾', hint: '這品牌在對誰說話。B 端是業者、C 端是一般使用者。產文會照這裡的痛點寫。' },
   { id: 'channel', label: '平台調性', hint: 'FB、IG、Threads 各平台語氣、字數，以及一篇要帶幾則 Hashtag。' },
@@ -63,13 +65,15 @@ const ruleTypeLabel: Record<string, { label: string; tone: BadgeTone }> = {
 
 export function BrandIntelligence() {
   const { brand: slug } = useParams();
-  const { brandBySlug, brandsLoading } = useBrand();
+  const { brandBySlug, brandsLoading, reloadBrands } = useBrand();
   const { user } = useAuth();
   const canEdit = user?.role !== 'viewer';
   const canPublish = user?.role === 'super_admin' || user?.role === 'brand_manager' || user?.role === 'brand_editor';
   const brand = slug ? brandBySlug(slug) : undefined;
   const [searchParams, setSearchParams] = useSearchParams();
-  const initialTab = TABS.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab')! : 'core';
+  const isAdmin = user?.role === 'super_admin';
+  const visibleTabs = TABS.filter((t) => isAdmin || (t.id !== 'image-prompt' && t.id !== 'raw'));
+  const initialTab = visibleTabs.some((t) => t.id === searchParams.get('tab')) ? searchParams.get('tab')! : 'interview';
   const [tab, setTab] = useState(initialTab);
   const [rules, setRules] = useState<BrandRule[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -722,9 +726,9 @@ export function BrandIntelligence() {
 
       <Card style={{ padding: 0 }}>
         <div style={{ padding: '4px 16px 0' }}>
-          <Tabs tabs={TABS} active={tab} onChange={(next) => {
+          <Tabs tabs={visibleTabs} active={tab} onChange={(next) => {
             setTab(next);
-            setSearchParams(next === 'core' ? {} : { tab: next }, { replace: true });
+            setSearchParams(next === 'interview' ? {} : { tab: next }, { replace: true });
           }} />
         </div>
         <div style={{ padding: 20 }}>
@@ -736,6 +740,15 @@ export function BrandIntelligence() {
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.15 }}
             >
+              {tab === 'interview' && brand && (
+                <BrandInterviewPanel
+                  slug={brand.slug}
+                  canEdit={canEdit}
+                  canPublish={canPublish}
+                  onCommitted={() => { brandQuery.reload(); intelQuery.reload(); void reloadBrands(); }}
+                />
+              )}
+
               {tab === 'core' && (
                 <div style={{ display: 'grid', gap: 14 }}>
                   <Field label="這品牌一句話怎麼說" hint="給第一次聽到這品牌的人看。之後貼文、官網、SEO 都會用這句當定位。">

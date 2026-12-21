@@ -47,8 +47,12 @@ export const navSteps: NavStep[] = [
   },
   {
     title: '③ 圖卡與影片',
-    items: [b('短影音', '/shorts')],
-    tabs: [b('短影音', '/shorts'), b('教學 Short', '/tutorials', { onlySlug: 'homigo' })],
+    items: [b('圖卡與影片', '/media')],
+    tabs: [
+      b('交給 Grokbot', '/media'),
+      b('自己剪短影音', '/shorts'),
+      b('教學 Short', '/tutorials', { onlySlug: 'homigo' }),
+    ],
   },
   {
     title: '④ 官網與 SEO',

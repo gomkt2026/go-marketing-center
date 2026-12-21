@@ -10,8 +10,11 @@ import {
   withProductHelp,
 } from './product-help';
 import { lintCaption } from './caption-lint';
+import { loadExistingProfile } from './brand-interview';
 
 export type AgentKind = 'muse' | 'grokbot';
+export type TaskKind = 'instruction' | 'post' | 'draft' | 'reply' | 'card' | 'video';
+export const TASK_KINDS: TaskKind[] = ['instruction', 'post', 'draft', 'reply', 'card', 'video'];
 export type ReplyPolicy = 'review_all' | 'review_risky' | 'auto';
 
 export const AGENT_LABEL: Record<AgentKind, string> = { muse: 'Muse', grokbot: 'Grokbot' };
@@ -191,6 +194,7 @@ export function buildConfigPack(origin: string, brand: { slug: string; name: str
     connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
     '接 GO 主控台派的任務（list_tasks → claim_task → report_progress / report_asset）',
+    '做圖卡與短影音：kind 是 card 或 video 的任務，claim_task 會給 brief（品牌色、Logo、產圖風格、貼文內文），照 brief 做，交件用 report_asset，再 report_progress status=needs_review',
   ].filter(Boolean);
   const mcpJson = JSON.stringify({
     mcpServers: {
@@ -524,8 +528,67 @@ async function logEvent(env: Env, params: {
 async function ownTask(env: Env, brandId: string, taskId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(taskId)) return null;
   const sql = getSql(env);
-  const rows = await sql`SELECT id, status FROM agent_tasks WHERE id = ${taskId}::uuid AND brand_id = ${brandId}::uuid`;
-  return (rows[0] as { id: string; status: string } | undefined) ?? null;
+  const rows = await sql`SELECT id, status, kind, content_id FROM agent_tasks WHERE id = ${taskId}::uuid AND brand_id = ${brandId}::uuid`;
+  return (rows[0] as { id: string; status: string; kind: string; content_id: string | null } | undefined) ?? null;
+}
+
+const MEDIA_RULES: Record<'card' | 'video', string[]> = {
+  card: [
+    '做 1080×1350 的社群圖卡，主色用 visual.colors，有 Logo 就放角落。',
+    '圖上的字只放一句大標加一句短說明，繁體中文，不要塞整段內文。',
+    '圖上不可出現品牌資料裡沒有的數字、價格、優惠或保證。',
+  ],
+  video: [
+    '做 9:16、15 到 45 秒的短影音，前 2 秒就要講出重點。',
+    '字幕用繁體中文，配色跟 visual.colors 一致，片尾放 contact。',
+    '不可出現品牌資料裡沒有的數字、價格、優惠或保證。',
+  ],
+};
+
+/**
+ * Agent 領圖卡／影片任務時附上的品牌規範，讓它不用自己猜品牌長什麼樣。
+ * 有連到貼文時一併附內文，做完要掛回那篇。
+ */
+export async function buildMediaBrief(env: Env, brandId: string, kind: 'card' | 'video', contentId: string | null) {
+  const sql = getSql(env);
+  const [profile, prompts, posts] = await Promise.all([
+    loadExistingProfile(env, brandId),
+    sql`SELECT slot, prompt FROM brand_image_prompts WHERE brand_id = ${brandId}::uuid ORDER BY slot`,
+    contentId
+      ? sql`
+          SELECT c.id, c.title, c.target_platform::text AS platform,
+            (SELECT body FROM content_versions v WHERE v.content_id = c.id ORDER BY version_number DESC LIMIT 1) AS body
+          FROM contents c WHERE c.id = ${contentId}::uuid AND c.brand_id = ${brandId}::uuid
+        `
+      : Promise.resolve([]),
+  ]);
+  const post = posts[0] as { id: string; title: string | null; platform: string; body: string | null } | undefined;
+  return {
+    brand: {
+      name: profile.name,
+      tagline: profile.tagline,
+      industry: profile.industry,
+      personality: profile.personality,
+      services: profile.services?.map((s) => s.name),
+      audiences: profile.audiences?.map((a) => ({ name: a.name, painPoints: a.painPoints })),
+      contact: profile.contact,
+      bannedTopics: profile.bannedTopics,
+      facts: profile.facts,
+    },
+    visual: {
+      colors: profile.colors ?? [],
+      logoUrl: profile.logoUrl ?? null,
+      imageStyles: (prompts as { slot: string; prompt: string }[]).map((p) => ({ slot: p.slot, prompt: p.prompt })),
+    },
+    post: post ? { contentId: post.id, title: post.title, platform: post.platform, body: post.body } : null,
+    rules: [
+      ...MEDIA_RULES[kind],
+      post
+        ? `做好後用 attach_post_media 掛到 content_id ${post.id}（圖片給 image_base64；影片先 create_video_upload），再 report_asset 回報網址。`
+        : '做好後 report_asset 回報網址；要存進素材庫就用 save_image_asset 或 create_video_upload。',
+      '交件時 report_progress 用 status=needs_review，GO 確認後才算完成。',
+    ],
+  };
 }
 
 async function ownJob(env: Env, connectorId: string, jobId: string) {
@@ -836,26 +899,37 @@ export async function callAgentTool(
 
   if (name === 'list_tasks') {
     const rows = await sql`
-      SELECT id, kind, title, instruction, status, step, created_at
+      SELECT id, kind, title, instruction, status, step, content_id, created_at
       FROM agent_tasks
       WHERE brand_id = ${brandId}::uuid AND agent = ${agent}
         AND status IN ('queued', 'claimed', 'in_progress')
       ORDER BY created_at ASC
       LIMIT 20
     `;
-    return { ok: true, brandSlug, payload: { summary: rows.length ? `有 ${rows.length} 個任務` : '目前沒有任務', tasks: rows } };
+    const hasMedia = (rows as { kind: string }[]).some((r) => r.kind === 'card' || r.kind === 'video');
+    return {
+      ok: true,
+      brandSlug,
+      payload: {
+        summary: rows.length ? `有 ${rows.length} 個任務` : '目前沒有任務',
+        ...(hasMedia ? { hint: 'card／video 任務先 claim_task，回傳的 brief 有品牌色、Logo、產圖風格與貼文內文，照 brief 做。' } : {}),
+        tasks: rows,
+      },
+    };
   }
 
   if (name === 'claim_task') {
     const task = await ownTask(env, brandId, str(args.task_id, 40));
     if (!task) return { ok: false, brandSlug, payload: { error: '找不到這個任務' } };
-    if (task.status !== 'queued') return { ok: true, brandSlug, payload: { summary: `任務狀態是 ${task.status}` } };
+    const isMedia = task.kind === 'card' || task.kind === 'video';
+    const brief = isMedia ? await buildMediaBrief(env, brandId, task.kind as 'card' | 'video', task.content_id) : undefined;
+    if (task.status !== 'queued') return { ok: true, brandSlug, payload: { summary: `任務狀態是 ${task.status}`, brief } };
     await sql`
       UPDATE agent_tasks SET status = 'claimed', connector_id = ${connector.id}::uuid, claimed_at = now(), updated_at = now()
       WHERE id = ${task.id}::uuid
     `;
     await logEvent(env, { brandId, connectorId: connector.id, agent, taskId: task.id, type: 'progress', status: 'claimed', message: '已領取任務' });
-    return { ok: true, brandSlug, payload: { summary: '已領取，開始做吧' } };
+    return { ok: true, brandSlug, payload: { summary: isMedia ? '已領取，照 brief 做' : '已領取，開始做吧', brief } };
   }
 
   if (name === 'report_progress') {
@@ -1123,9 +1197,10 @@ export async function listRecentEvents(env: Env, brandIds: string[], limit = 60)
 export async function createTasks(env: Env, params: {
   brandIds: string[];
   agent: AgentKind;
-  kind: 'instruction' | 'post' | 'draft' | 'reply';
+  kind: TaskKind;
   title?: string | null;
   instruction: string;
+  contentId?: string | null;
   createdBy: string;
 }): Promise<{ created: number; skipped: string[] }> {
   const sql = getSql(env);
@@ -1144,9 +1219,9 @@ export async function createTasks(env: Env, params: {
       continue;
     }
     await sql`
-      INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, created_by)
+      INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, content_id, created_by)
       VALUES (${brandId}::uuid, ${connector.id}::uuid, ${params.agent}, ${params.kind},
-              ${params.title?.trim() || null}, ${params.instruction.trim()}, ${params.createdBy}::uuid)
+              ${params.title?.trim() || null}, ${params.instruction.trim()}, ${params.contentId ?? null}, ${params.createdBy}::uuid)
     `;
     created += 1;
   }

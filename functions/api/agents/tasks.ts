@@ -2,7 +2,7 @@ import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../_shared/env';
 import { requireAuth } from '../../_shared/auth';
 import { json, error, failLoad } from '../../_shared/response';
-import { createTasks, listTasks, setConnectorPaused, getConnector, updateTaskStatus } from '../../_shared/agent-hub';
+import { TASK_KINDS, createTasks, listTasks, setConnectorPaused, getConnector, updateTaskStatus } from '../../_shared/agent-hub';
 import { visibleBrandIds } from '../../_shared/brand-settings';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -37,7 +37,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       if (body.agent !== 'muse' && body.agent !== 'grokbot') return error('請選 Muse 或 Grokbot', 400);
       const instruction = (body.instruction ?? '').trim();
       if (instruction.length < 2) return error('請寫要 Agent 做什麼', 400);
-      const kind = ['instruction', 'post', 'draft', 'reply'].includes(body.kind ?? '') ? body.kind as 'instruction' : 'instruction';
+      const kind = TASK_KINDS.find((k) => k === body.kind) ?? 'instruction';
       const result = await createTasks(context.env, {
         brandIds, agent: body.agent, kind, title: body.title, instruction: instruction.slice(0, 4000), createdBy: auth.id,
       });

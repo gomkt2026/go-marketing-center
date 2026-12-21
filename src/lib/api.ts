@@ -1959,6 +1959,30 @@ export const agentsApi = {
     }),
 };
 
+export interface MediaPostOption {
+  id: string;
+  title: string | null;
+  platform: string;
+  status: string;
+  scheduledAt: string | null;
+}
+
+export interface MediaAgentOption {
+  agent: AgentKind;
+  paused: boolean;
+  connected: boolean;
+  lastSeenAt: string | null;
+}
+
+export const mediaApi = {
+  load: (slug: string) =>
+    request<{ tasks: AgentTask[]; agents: MediaAgentOption[]; posts: MediaPostOption[] }>(`/api/brands/${slug}/media`),
+  create: (slug: string, body: { kind: 'card' | 'video'; agent: AgentKind; instruction: string; contentId: string | null; count: number }) =>
+    request<{ created: number }>(`/api/brands/${slug}/media`, { method: 'POST', body: JSON.stringify({ action: 'create', ...body }) }),
+  action: (slug: string, taskId: string, action: 'done' | 'retry' | 'cancel') =>
+    request<{ ok: boolean }>(`/api/brands/${slug}/media`, { method: 'POST', body: JSON.stringify({ action, taskId }) }),
+};
+
 // ============================================================================
 // 官網工作台（Website Studio）
 // ============================================================================

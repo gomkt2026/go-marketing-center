@@ -75,6 +75,7 @@ const OfficeLive = lazyPage(() => import('@/pages/office/Office'), 'OfficeLive')
 const AgentConsole = lazyPage(() => import('@/pages/agents/AgentConsole'), 'AgentConsole');
 const BrandSettingsCenter = lazyPage(() => import('@/pages/brand/BrandSettingsCenter'), 'BrandSettingsCenter');
 const WebsiteWorkbench = lazyPage(() => import('@/pages/website/WebsiteWorkbench'), 'WebsiteWorkbench');
+const MediaStudio = lazyPage(() => import('@/pages/media/MediaStudio'), 'MediaStudio');
 
 /** 未登入看公開首頁；已登入沿用原本的品牌工作台導向。 */
 function RootGate() {
@@ -125,6 +126,7 @@ function AppRoutes() {
         <Route path="/:brand/geo" element={<BrandGeo />} />
         <Route path="/:brand/seo" element={<BrandSeo />} />
         <Route path="/:brand/website" element={<WebsiteWorkbench />} />
+        <Route path="/:brand/media" element={<MediaStudio />} />
         <Route path="/:brand/brand-settings" element={<BrandSettingsCenter />} />
         <Route path="/:brand/market" element={<MarketIntelligence />} />
         <Route path="/:brand/campaigns" element={<Campaigns />} />

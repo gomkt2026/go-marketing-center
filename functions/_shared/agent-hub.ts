@@ -193,9 +193,8 @@ export async function issueConnectorKey(
   return token;
 }
 
-export function buildConfigPack(origin: string, brand: { slug: string; name: string }, connector: AgentConnector, token: string | null): string {
-  const tokenText = token ?? '<請到品牌設定中心重新產生金鑰>';
-  const abilities = [
+function connectorAbilityLines(connector: AgentConnector): string[] {
+  return [
     connector.canPost ? '代發 GO 排好的貼文（list_ready_posts → claim_post → report_publish_result）' : '',
     connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
@@ -205,32 +204,61 @@ export function buildConfigPack(origin: string, brand: { slug: string; name: str
     '接 GO 主控台派的任務（list_tasks → claim_task → report_progress / report_asset）',
     '做圖卡與短影音：kind 是 card 或 video 的任務，claim_task 會給 brief（品牌色、Logo、產圖風格、貼文內文），照 brief 做，交件用 report_asset，再 report_progress status=needs_review',
   ].filter(Boolean);
-  const mcpJson = JSON.stringify({
-    mcpServers: {
-      'go-marketing': {
-        url: `${origin}/mcp`,
-        headers: { 'x-api-key': tokenText },
-      },
-    },
-  }, null, 2);
+}
+
+export function buildAgentSystemInstructions(brand: { name: string }, connector: AgentConnector): string {
+  const abilities = connectorAbilityLines(connector);
   return [
-    `# ${brand.name} × ${AGENT_LABEL[connector.agent]} 連線設定`,
-    '',
-    '## 1. MCP 連線',
-    '```json',
-    mcpJson,
-    '```',
-    '',
-    '## 2. 給 Agent 的系統指示（貼到 Agent 的 instructions）',
     `你是「${brand.name}」的社群小編，透過 go-marketing MCP 和 GO 行銷中心協作。`,
     '- 開工先呼叫 get_brand_context 讀品牌語氣，不要自己編品牌資料、數字或優惠。',
     ...abilities.map((a) => `- ${a}`),
     '- 每做完一步就 report_progress，讓 GO 主控台看得到進度。',
-    `- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。`,
+    '- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。',
     '- 發完文一定要 report_publish_result，之後每天回報一次 report_metrics。',
+  ].join('\n');
+}
+
+export interface ConnectorSetupGuide {
+  mcpUrl: string;
+  mcpSteps: string[];
+  systemInstructions: string;
+}
+
+export function buildConnectorSetupGuide(
+  origin: string,
+  brand: { name: string },
+  connector: AgentConnector,
+): ConnectorSetupGuide {
+  const agentLabel = AGENT_LABEL[connector.agent];
+  const mcpUrl = `${origin}/mcp`;
+  const mcpSteps = [
+    `在 ${agentLabel} 裡新增 MCP 伺服器（遠端 HTTP／自訂連接器都可以，名稱隨意，例如 go-marketing）。`,
+    `伺服器網址貼：${mcpUrl}`,
+    '自訂 HTTP 標頭新增一組：名稱填 x-api-key（全小寫、中間是連字號），值貼下方「API 金鑰」的整串字（以 gmc_ 開頭，請完整複製，不要只貼前幾個字，也不要加引號或空格）。',
+    `儲存後請 ${agentLabel} 先呼叫 ping_go 測試；這裡狀態會從「等待第一次連線」變成「已連線」。`,
+    '把下方「系統指示」整段貼到 Agent 的角色說明或 instructions。',
+  ];
+  return { mcpUrl, mcpSteps, systemInstructions: buildAgentSystemInstructions(brand, connector) };
+}
+
+/** 純文字備份（給需要整包存檔的人）；畫面上請用 buildConnectorSetupGuide。 */
+export function buildConfigPack(origin: string, brand: { slug: string; name: string }, connector: AgentConnector, token: string | null): string {
+  const guide = buildConnectorSetupGuide(origin, brand, connector);
+  const tokenText = token ?? '<請到品牌設定中心重新產生金鑰>';
+  return [
+    `# ${brand.name} × ${AGENT_LABEL[connector.agent]} 連線設定`,
     '',
-    '## 3. 測試',
-    '設定好後，請 Agent 呼叫 `ping_go`，回到品牌設定中心看到「已連線」即完成。',
+    '## MCP 怎麼填',
+    ...guide.mcpSteps.map((step, index) => `${index + 1}. ${step}`),
+    '',
+    '## API 金鑰',
+    tokenText,
+    '',
+    '## 系統指示（貼到 Agent instructions）',
+    guide.systemInstructions,
+    '',
+    '## 測試',
+    '設定好後請 Agent 呼叫 ping_go，品牌設定中心顯示「已連線」即完成。',
   ].join('\n');
 }
 

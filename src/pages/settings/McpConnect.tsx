@@ -191,7 +191,7 @@ export function McpConnect() {
         <h3 style={{ fontSize: 15, margin: '0 0 8px' }}>Muse · Grokbot（品牌 Agent）</h3>
         <p style={{ margin: '0 0 12px', fontSize: 13, color: 'var(--color-text-muted)', lineHeight: 1.7 }}>
           <strong>Muse</strong> 跟 <strong>Grokbot</strong> 不在這一頁產金鑰。每個品牌各接一次，金鑰會綁該品牌（代發行程、交稿、回覆等），在
-          <strong> ① 品牌 → 品牌設定</strong> 裡開啟、按「產生金鑰」後，整包設定貼進 Muse／Grokbot 即可。進度到 <strong>主控台</strong> 看。
+          <strong> ① 品牌 → 品牌設定</strong> 裡開啟、按「產生金鑰」後，依白話步驟複製網址、金鑰與系統指示貼進 Muse／Grokbot。進度到 <strong>主控台</strong> 看。
         </p>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           {currentBrand ? (

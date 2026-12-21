@@ -5,6 +5,7 @@ import { getBrandBySlug } from '../../../_shared/queries';
 import { json, error } from '../../../_shared/response';
 import {
   buildConfigPack,
+  buildConnectorSetupGuide,
   deleteConnector,
   getConnector,
   issueConnectorKey,
@@ -51,7 +52,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (body.action === 'issue_key') {
       const token = await issueConnectorKey(context.env, auth.id, brand, connector);
       const fresh = (await getConnector(context.env, connector.id))!;
-      return json({ connector: fresh, token, configPack: buildConfigPack(origin, brand, fresh, token) });
+      const setup = buildConnectorSetupGuide(origin, brand, fresh);
+      return json({
+        connector: fresh,
+        token,
+        setup,
+        configPack: buildConfigPack(origin, brand, fresh, token),
+      });
     }
     if (body.action === 'pause' || body.action === 'resume') {
       await setConnectorPaused(context.env, connector.id, body.action === 'pause');

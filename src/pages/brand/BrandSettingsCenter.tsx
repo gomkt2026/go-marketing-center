@@ -57,6 +57,36 @@ function connectionState(c: AgentConnector): { label: string; tone: 'success' | 
   return { label: '已連線', tone: 'success' };
 }
 
+type IssuedConnectorSetup = {
+  token: string;
+  mcpUrl: string;
+  mcpSteps: string[];
+  systemInstructions: string;
+};
+
+async function copyText(id: string, text: string, onCopied: (id: string) => void, onError: (msg: string) => void) {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.position = 'fixed';
+      area.style.left = '-9999px';
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand('copy');
+      area.remove();
+      if (!ok) throw new Error('copy failed');
+    }
+    onCopied(id);
+    window.setTimeout(() => onCopied(''), 1600);
+  } catch {
+    onError('複製失敗，請手動選取文字');
+  }
+}
+
 function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
   slug: string;
   agent: AgentKind;
@@ -77,7 +107,8 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
     enabled: true,
   });
   const [busy, setBusy] = useState(false);
-  const [pack, setPack] = useState<string | null>(null);
+  const [issued, setIssued] = useState<IssuedConnectorSetup | null>(null);
+  const [copied, setCopied] = useState('');
   const [message, setMessage] = useState<string | null>(null);
 
   useEffect(() => { if (connector) setDraft(connector); }, [connector]);
@@ -104,8 +135,14 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
     let target = connector;
     if (!target) target = (await brandSettingsApi.saveConnector(slug, { ...draft, agent })).connector;
     const res = await brandSettingsApi.issueKey(slug, target.id);
-    setPack(res.configPack);
-    setMessage('金鑰只會顯示這一次，請複製設定包貼到 Agent。');
+    setIssued({
+      token: res.token,
+      mcpUrl: res.setup.mcpUrl,
+      mcpSteps: res.setup.mcpSteps,
+      systemInstructions: res.setup.systemInstructions,
+    });
+    setMessage('金鑰只會顯示這一次，請依下方步驟貼到 Agent。');
+    await copyText('token', res.token, setCopied, setMessage);
     onChanged();
   });
 
@@ -113,7 +150,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
     if (!connector) return;
     if (a === 'delete' && !window.confirm(`確定移除 ${AGENT_INFO[agent].label}？金鑰會失效。`)) return;
     await brandSettingsApi.connectorAction(slug, connector.id, a);
-    if (a === 'delete') setPack(null);
+    if (a === 'delete') setIssued(null);
     onChanged();
   });
 
@@ -168,7 +205,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
       {canManage && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <Button disabled={busy} onClick={() => void save()}>儲存</Button>
-          <Button variant="secondary" disabled={busy} onClick={() => void issueKey()}>{connector?.keyPrefix ? '重新產生金鑰與設定包' : '產生金鑰與設定包'}</Button>
+          <Button variant="secondary" disabled={busy} onClick={() => void issueKey()}>{connector?.keyPrefix ? '重新產生金鑰' : '產生金鑰'}</Button>
           {connector && (
             <>
               <Button variant="ghost" disabled={busy} onClick={() => void action(connector.paused ? 'resume' : 'pause')}>{connector.paused ? '恢復' : '暫停'}</Button>
@@ -178,12 +215,83 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
         </div>
       )}
       {message && <p style={{ fontSize: 13, margin: 0 }}>{message}</p>}
-      {pack && (
-        <div style={{ display: 'grid', gap: 6 }}>
-          <textarea readOnly value={pack} rows={14} style={{ ...inputStyle, fontFamily: 'ui-monospace, monospace', fontSize: 12 }} />
-          <Button variant="secondary" onClick={() => void navigator.clipboard.writeText(pack)}>複製設定包</Button>
+      {issued && (
+        <div style={{ display: 'grid', gap: 12, padding: 14, borderRadius: 12, background: 'var(--color-bg-soft)' }}>
+          <div style={{ fontSize: 13, fontWeight: 700 }}>連到 GO 行銷中心（金鑰只顯示這一次）</div>
+          <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, lineHeight: 1.75 }}>
+            {issued.mcpSteps.map((step) => <li key={step}>{step}</li>)}
+          </ol>
+
+          <CopyField
+            label="API 金鑰（貼到標頭 x-api-key）"
+            value={issued.token}
+            mono
+            copied={copied === 'token'}
+            onCopy={() => void copyText('token', issued.token, setCopied, setMessage)}
+          />
+          <CopyField
+            label="MCP 網址"
+            value={issued.mcpUrl}
+            mono
+            copied={copied === 'url'}
+            onCopy={() => void copyText('url', issued.mcpUrl, setCopied, setMessage)}
+          />
+          <CopyField
+            label="系統指示（貼到 Agent 的 instructions）"
+            value={issued.systemInstructions}
+            copied={copied === 'instructions'}
+            onCopy={() => void copyText('instructions', issued.systemInstructions, setCopied, setMessage)}
+          />
         </div>
       )}
+    </div>
+  );
+}
+
+function CopyField({
+  label,
+  value,
+  mono,
+  copied,
+  onCopy,
+}: {
+  label: string;
+  value: string;
+  mono?: boolean;
+  copied: boolean;
+  onCopy: () => void;
+}) {
+  return (
+    <div style={{ display: 'grid', gap: 6 }}>
+      <span style={{ fontSize: 13, fontWeight: 700 }}>{label}</span>
+      <code
+        style={{
+          display: 'block',
+          fontSize: mono ? 12.5 : 13,
+          lineHeight: 1.65,
+          wordBreak: 'break-all',
+          whiteSpace: mono ? 'pre-wrap' : 'pre-wrap',
+          fontFamily: mono ? 'ui-monospace, monospace' : 'inherit',
+        }}
+      >
+        {value}
+      </code>
+      <button
+        type="button"
+        onClick={onCopy}
+        style={{
+          justifySelf: 'start',
+          background: 'none',
+          border: 'none',
+          color: 'var(--color-primary-dark)',
+          fontWeight: 700,
+          cursor: 'pointer',
+          padding: 0,
+          fontSize: 13,
+        }}
+      >
+        {copied ? '已複製' : '複製'}
+      </button>
     </div>
   );
 }

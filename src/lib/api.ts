@@ -1935,7 +1935,12 @@ export const brandSettingsApi = {
       method: 'POST', body: JSON.stringify({ action: 'save', connector }),
     }),
   issueKey: (slug: string, connectorId: string) =>
-    request<{ connector: AgentConnector; token: string; configPack: string }>(`/api/brands/${slug}/connectors`, {
+    request<{
+      connector: AgentConnector;
+      token: string;
+      setup: { mcpUrl: string; mcpSteps: string[]; systemInstructions: string };
+      configPack: string;
+    }>(`/api/brands/${slug}/connectors`, {
       method: 'POST', body: JSON.stringify({ action: 'issue_key', connectorId }),
     }),
   connectorAction: (slug: string, connectorId: string, action: 'pause' | 'resume' | 'delete') =>

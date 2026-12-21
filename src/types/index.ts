@@ -757,6 +757,7 @@ export interface ThreadsDeskData {
   blockReason: string | null;
   pendingCount: number;
   scheduledCount: number;
+  musePatrol?: boolean;
 }
 
 export type PublishingJobStatus = 'queued' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled';

@@ -308,7 +308,7 @@ export function ThreadsReplies() {
         </Card>
       )}
 
-      {data && (
+      {data && !data.canPatrol && (
         <Card style={{ marginBottom: 14, borderLeft: `4px solid ${data.autoReplyReady && data.autoReply ? 'var(--color-primary)' : 'var(--color-border)'}` }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
             <div>
@@ -401,7 +401,7 @@ export function ThreadsReplies() {
           </span>
         )}
         <Button variant="secondary" disabled={scanning} onClick={() => void scanNow()}>
-          {scanning ? '掃文中...' : data?.museReplyReady && !data?.canSearchPublic
+          {scanning ? '派單中...' : data?.canPatrol
             ? '請 Muse 海巡'
             : data?.autoReply ? '立即掃文並自動發' : '立即掃文入庫'}
         </Button>
@@ -423,7 +423,7 @@ export function ThreadsReplies() {
         </Card>
       )}
 
-      {!loading && data && (data.searchHits?.length || data.lastScan?.hits?.length) ? (
+      {!loading && data && !data.canPatrol && (data.searchHits?.length || data.lastScan?.hits?.length) ? (
         <div style={{ marginBottom: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
             <strong style={{ fontSize: 14 }}>本輪關鍵字搜尋結果</strong>
@@ -594,14 +594,16 @@ export function ThreadsReplies() {
             <Card>
               <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
                 {tab === 'pending'
-                  ? (data.canSearchPublic === false
+                  ? (data.canPatrol
+                    ? '目前沒有待審核的回覆。按「請 Muse 海巡」會在 GO 建立任務，等 Muse 來領取後才會搜尋並寫回覆。'
+                    : data.canSearchPublic === false
                     ? '待審核是空的，因為過審前只能搜到自己的文，系統不會拿自家帳號去自動回。請先看上方「本輪關鍵字搜尋結果」。'
                     : data.hasThreadsAccount
                       ? '目前沒有待審核的回覆。按「立即掃文入庫」立刻跑一輪搜尋與 AI 生成,不必等半點排程。'
                       : '目前沒有待審核的回覆。請先到社群帳號連接 Threads,再回來掃文。')
                   : '這個分類目前沒有項目'}
               </p>
-              {data.lastScan?.detail && (
+              {!data.canPatrol && data.lastScan?.detail && (
                 <p style={{ fontSize: 12.5, marginTop: 8, color: 'var(--color-text)' }}>
                   最近一次掃描({new Date(data.lastScan.at).toLocaleString('zh-TW')}):{data.lastScan.detail}
                 </p>
@@ -724,19 +726,21 @@ export function ThreadsReplies() {
                         >
                           編輯
                         </Button>
-                        <Button
-                          variant="secondary"
-                          disabled={generatingId === t.id || !t.targetText}
-                          onClick={() => void generateReply({
-                            key: t.id,
-                            text: t.targetText ?? '',
-                            username: t.targetUsername,
-                            keyword: t.sourceKeyword,
-                            applyToEdit: true,
-                          })}
-                        >
-                          {generatingId === t.id ? 'AI 產稿中...' : 'AI 重產'}
-                        </Button>
+                        {!data.canPatrol && (
+                          <Button
+                            variant="secondary"
+                            disabled={generatingId === t.id || !t.targetText}
+                            onClick={() => void generateReply({
+                              key: t.id,
+                              text: t.targetText ?? '',
+                              username: t.targetUsername,
+                              keyword: t.sourceKeyword,
+                              applyToEdit: true,
+                            })}
+                          >
+                            {generatingId === t.id ? 'AI 產稿中...' : 'AI 重產'}
+                          </Button>
+                        )}
                         <Button variant="danger" disabled={busy} onClick={() => void act(t, 'skip')}>略過</Button>
                       </>
                     )}
@@ -749,13 +753,24 @@ export function ThreadsReplies() {
       )}
 
       <Card style={{ marginTop: 16, background: 'var(--color-bg-soft)' }}>
-        <strong style={{ fontSize: 13 }}>Washgo 自動回覆怎麼開</strong>
+        <strong style={{ fontSize: 13 }}>{data?.canPatrol ? 'Muse 海巡怎麼跑' : '舊的 Threads 回覆怎麼開'}</strong>
         <ul style={{ fontSize: 12.5, color: 'var(--color-text-muted)', lineHeight: 1.9, paddingLeft: 18, marginTop: 6 }}>
-          <li>先確認 Threads 已連線,再按「立即掃文入庫」。這一輪會真的搜尋、AI 寫稿、入待審;自動回覆開著才會直接發。</li>
-          <li>若掃描結果是「只能搜到自己的文」,代表 <code>threads_keyword_search</code> 還沒過 App Review。上方仍會列出搜到的貼文；待審核不會有別人的文。</li>
-          <li>回覆前看上方「品牌邏輯」。按「AI 產回覆」會生親切／KUSO 兩則，預設帶 KUSO，小編改完再發。</li>
-          <li>回覆走品牌第一線人設、不放連結、不促銷;發布失敗會暫停該品牌 12 小時。</li>
-          <li>排程每 30 分鐘掃一輪(台灣凌晨 2–6 點靜默);不想等就按這一頁的立即掃文。</li>
+          {data?.canPatrol ? (
+            <>
+              <li>按「請 Muse 海巡」只會在 GO 建立任務，不會立刻搜尋。Muse 要自己來領任務才會開始。</li>
+              <li>Muse 搜到公開貼文並寫好回覆後，會出現在待審核。你核准後，再由 Muse 發出。</li>
+              <li>舊的 GO 關鍵字搜尋、AI 產回覆、連結直接回覆已關閉。</li>
+              <li>海巡時段到了，排程也會再派一次任務給 Muse。</li>
+            </>
+          ) : (
+            <>
+              <li>先確認 Threads 已連線,再按「立即掃文入庫」。這一輪會真的搜尋、AI 寫稿、入待審;自動回覆開著才會直接發。</li>
+              <li>若掃描結果是「只能搜到自己的文」,代表 <code>threads_keyword_search</code> 還沒過 App Review。上方仍會列出搜到的貼文；待審核不會有別人的文。</li>
+              <li>回覆前看上方「品牌邏輯」。按「AI 產回覆」會生親切／KUSO 兩則，預設帶 KUSO，小編改完再發。</li>
+              <li>回覆走品牌第一線人設、不放連結、不促銷;發布失敗會暫停該品牌 12 小時。</li>
+              <li>排程每 30 分鐘掃一輪(台灣凌晨 2–6 點靜默);不想等就按這一頁的立即掃文。</li>
+            </>
+          )}
         </ul>
       </Card>
     </div>

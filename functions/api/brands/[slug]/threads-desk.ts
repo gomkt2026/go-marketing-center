@@ -241,6 +241,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       failedRecent: quota.failedRecent,
     });
 
+    const { getMuseReplyConnector } = await import('../../../_shared/threads-muse-replies');
+    const musePatrol = Boolean(await getMuseReplyConnector(context.env, brand.id));
     const pendingCount = slots.filter((s) => s.contentId && !s.skipped && (s.status === 'pending_review' || s.status === 'approved')).length;
     const scheduledCount = slots.filter((s) => s.jobStatus === 'scheduled').length;
 
@@ -262,6 +264,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       blockReason,
       pendingCount,
       scheduledCount,
+      musePatrol,
     };
     await cacheSet(context.env, cacheKeys.desk(slug), payload, 15);
     return json(payload);
@@ -312,6 +315,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   if (action === 'set_auto_reply') {
     if (typeof body.autoReply !== 'boolean') return error('需要 autoReply: true / false', 400);
+    const { getMuseReplyConnector } = await import('../../../_shared/threads-muse-replies');
+    if (body.autoReply && await getMuseReplyConnector(context.env, brand.id)) {
+      return error('這個品牌已改由 Muse 海巡，舊的自動回覆先關閉', 400);
+    }
     const accRows = await sql`
       SELECT id, access_token_enc FROM brand_social_accounts
       WHERE brand_id = ${brand.id}::uuid AND platform = 'threads' AND is_primary LIMIT 1
@@ -363,6 +370,20 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   if (action === 'scan') {
+    const { getMuseReplyConnector, dispatchMuseThreadsScan } = await import('../../../_shared/threads-muse-replies');
+    const muse = await getMuseReplyConnector(context.env, brand.id);
+    if (muse) {
+      const dispatched = await dispatchMuseThreadsScan(context.env, {
+        brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,
+      });
+      return ok({
+        ok: dispatched.dispatched,
+        status: 'muse_scan',
+        detail: `${dispatched.detail}。任務已排進 GO，要等 Muse 來領取後才會開始搜尋。`,
+        queued: 0,
+        published: 0,
+      });
+    }
     const result = await processBrandReplyRound(context.env, {
       brandId: brand.id,
       brandSlug: brand.slug,

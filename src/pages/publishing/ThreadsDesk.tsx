@@ -152,16 +152,18 @@ export function ThreadsDesk() {
             >
               {data.autoPublish ? '到期安全網：開' : '到期安全網：關'}
             </Button>
-            <Button
-              variant={data.autoReply ? 'primary' : 'ghost'}
-              disabled={busyKey === 'auto-reply' || !data.hasThreadsAccount}
-              onClick={() => void run('auto-reply', async () => {
-                const res = await api.actThreadsDesk(slug, { action: 'set_auto_reply', autoReply: !data.autoReply });
-                return res.detail ?? (data.autoReply ? '已關閉自動回覆' : '已開啟自動回覆');
-              })}
-            >
-              {data.autoReply ? '自動回覆：開' : '自動回覆：關'}
-            </Button>
+            {!data.musePatrol && (
+              <Button
+                variant={data.autoReply ? 'primary' : 'ghost'}
+                disabled={busyKey === 'auto-reply' || !data.hasThreadsAccount}
+                onClick={() => void run('auto-reply', async () => {
+                  const res = await api.actThreadsDesk(slug, { action: 'set_auto_reply', autoReply: !data.autoReply });
+                  return res.detail ?? (data.autoReply ? '已關閉自動回覆' : '已開啟自動回覆');
+                })}
+              >
+                {data.autoReply ? '自動回覆：開' : '自動回覆：關'}
+              </Button>
+            )}
             {!data.hasThreadsAccount && (
               <Link to={`/${slug}/social`}><Button variant="secondary">去連接 Threads</Button></Link>
             )}
@@ -210,7 +212,7 @@ export function ThreadsDesk() {
               return bits.filter(Boolean).join(' · ') || '掃描完成';
             })}
           >
-            {busyKey === 'scan' ? '掃文中…' : '立即掃文'}
+            {busyKey === 'scan' ? '派單中…' : data.musePatrol ? '請 Muse 海巡' : '立即掃文'}
           </Button>
           <Link to={`/${slug}/thread-replies`} style={{ fontSize: 13 }}>看歷史佇列</Link>
         </div>
@@ -219,7 +221,9 @@ export function ThreadsDesk() {
       {pendingReplies.length === 0 && (
         <Card>
           <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
-            目前沒有待回覆。按「立即掃文」抓熱門公開文;若關鍵字搜尋還沒過審,這裡會一直是空的。
+            {data.musePatrol
+              ? '目前沒有待回覆。按「請 Muse 海巡」會建立任務，等 Muse 領取後才會搜尋並寫回覆。'
+              : '目前沒有待回覆。按「立即掃文」抓熱門公開文;若關鍵字搜尋還沒過審,這裡會一直是空的。'}
           </p>
         </Card>
       )}
@@ -239,6 +243,7 @@ export function ThreadsDesk() {
             }}
             onDraftChange={(text) => setReplyEdits((prev) => ({ ...prev, [reply.id]: text }))}
             onAction={(key, fn) => void run(key, fn)}
+            musePatrol={!!data.musePatrol}
           />
         ))}
       </div>
@@ -486,7 +491,7 @@ function SlotCard({
 }
 
 function ReplyCard({
-  reply, slug, busy, editing, draft, onToggleEdit, onDraftChange, onAction,
+  reply, slug, busy, editing, draft, onToggleEdit, onDraftChange, onAction, musePatrol,
 }: {
   reply: ThreadsReplyTarget;
   slug: string;
@@ -496,6 +501,7 @@ function ReplyCard({
   onToggleEdit: () => void;
   onDraftChange: (text: string) => void;
   onAction: (key: string, fn: () => Promise<string | void>) => void;
+  musePatrol?: boolean;
 }) {
   const key = `reply-${reply.id}`;
   return (
@@ -532,7 +538,7 @@ function ReplyCard({
             return res.detail ?? (res.permalink ? `已回覆:${res.permalink}` : '已發布回覆');
           })}
         >
-          發
+          {musePatrol ? '核准' : '發'}
         </Button>
         <Button variant="ghost" disabled={busy} onClick={onToggleEdit}>{editing ? '收起' : '改'}</Button>
         <Button

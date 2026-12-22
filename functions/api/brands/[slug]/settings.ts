@@ -28,6 +28,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     automationMode?: string;
     organizationId?: string | null;
     reviewAgent?: string;
+    mediaAgent?: string;
     museReviewIntervalMin?: number;
     grokbotWebhookUrl?: string;
     grokbotWebhookAuth?: string;

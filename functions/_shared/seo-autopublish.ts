@@ -4,7 +4,7 @@ import { DEFAULT_PUBLIC_BASE } from './media';
 import { getSql } from './db';
 import { chatCompleteJson } from './openai';
 import { logActivity } from './activity';
-import { autoPostSlugs, loadAutomationModes } from './auto-post-brands';
+import { loadAutomationModes, scheduledBrandSlugs } from './auto-post-brands';
 import { brandSeoFacts, type BrandContext, type SeoTopicSeed } from './prompts';
 import { findBrandAgent, generateSeoArticle, saveSeoArticle, type SeoArticleResult } from './generate';
 import { loadBrandCollaterals } from './documents';
@@ -30,7 +30,7 @@ const SEO_AUTO_GAP_DAYS = 3;
 const LEGACY_ORDER = ['homigo', 'taskgo', 'washgo'];
 
 function brandOrder(): string[] {
-  const slugs = autoPostSlugs();
+  const slugs = scheduledBrandSlugs();
   return [...LEGACY_ORDER.filter((s) => slugs.includes(s)), ...slugs.filter((s) => !LEGACY_ORDER.includes(s)).sort()];
 }
 
@@ -551,9 +551,9 @@ export async function runSeoAutoPublish(env: Env): Promise<SeoAutoResult> {
     const brand = available.find((item) => item.slug === slug);
     if (!brand) continue;
     const result = await publishBrandSeo(env, brand, last?.generation_prompt_meta?.sourceKind ?? null);
-    if (result.url) return result;
+    if (result.ok) return result;
     lastError = result.error || lastError;
-    console.error(`[seo-auto] ${brand.slug} 這輪未發出，改試下一個品牌`, lastError);
+    console.error(`[seo-auto] ${brand.slug} 這輪未產稿，改試下一個品牌`, lastError);
   }
   return { ok: false, error: lastError.slice(0, 300) };
 }
@@ -564,20 +564,6 @@ async function publishBrandSeo(
   lastKind: string | null,
 ): Promise<SeoAutoResult> {
   const sql = getSql(env);
-  const dest = await loadWebsiteDestination(env, brand.id);
-  const studio = !dest?.hasIngestKey || !dest.ingestBaseUrl ? await resolveByBrandSlug(env, brand.slug) : null;
-  if ((!dest?.hasIngestKey || !dest.ingestBaseUrl) && studio?.site.status !== 'published') {
-    const error = `${brand.name} 尚未設定官網 ingest，這次不發布`;
-    await logActivity(env, {
-      brandId: brand.id,
-      actorType: 'ai_agent',
-      action: 'seo.auto_failed',
-      entityType: 'content',
-      afterState: { error },
-    });
-    return { ok: false, brand: brand.slug, error };
-  }
-
   const titles = await loadSeoContentTitles(env, brand.id);
   const covered = [...titles.published, ...titles.drafts];
   const failed = await sql`
@@ -615,7 +601,7 @@ async function publishBrandSeo(
       brandCtx,
       article,
       generatedByAgentId: agentId,
-      status: 'draft',
+      status: 'pending_review',
       sourceMarketSignalId: pick.candidate.marketSignalId ?? null,
       promptMeta: {
         source: 'seo_auto',
@@ -625,35 +611,28 @@ async function publishBrandSeo(
         sourceUrl: pick.candidate.sourceUrl ?? null,
       },
     });
-    try {
-      const url = await publishNow(env, brand, contentId, versionId, article);
-      if (pick.candidate.marketSignalId) {
-        await sql`
-          UPDATE market_signals SET status = 'used'
-          WHERE id = ${pick.candidate.marketSignalId}::uuid AND status IN ('new', 'discussed')
-        `;
-      }
-      await logActivity(env, {
-        brandId: brand.id,
-        actorType: 'ai_agent',
-        actorAgentId: agentId,
-        action: 'seo.auto_published',
-        entityType: 'content',
-        entityId: contentId,
-        afterState: {
-          title: article.title,
-          url,
-          sourceKind: pick.candidate.kind,
-          topic: pick.topic,
-          reason: pick.reason,
-        },
-      });
-      console.log(`[seo-auto] ${brand.slug} 已發布 ${url}`);
-      return { ok: true, brand: brand.slug, title: article.title, url };
-    } catch (err) {
-      await sql`DELETE FROM contents WHERE id = ${contentId}::uuid`;
-      throw err;
+    if (pick.candidate.marketSignalId) {
+      await sql`
+        UPDATE market_signals SET status = 'used'
+        WHERE id = ${pick.candidate.marketSignalId}::uuid AND status IN ('new', 'discussed')
+      `;
     }
+    await logActivity(env, {
+      brandId: brand.id,
+      actorType: 'ai_agent',
+      actorAgentId: agentId,
+      action: 'seo.auto_drafted',
+      entityType: 'content',
+      entityId: contentId,
+      afterState: {
+        title: article.title,
+        sourceKind: pick.candidate.kind,
+        topic: pick.topic,
+        reason: pick.reason,
+      },
+    });
+    console.log(`[seo-auto] ${brand.slug} 已產待審長文 ${article.title}`);
+    return { ok: true, brand: brand.slug, title: article.title };
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     console.error(`[seo-auto] ${brand.slug} 未發布`, error);

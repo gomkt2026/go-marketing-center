@@ -3,6 +3,7 @@ import { getSql } from './db';
 import { cacheGet, cacheSet, cacheDelete, cacheKeys, invalidateBrandHotCache } from './cache';
 
 export type PostingSlotPlatform = 'facebook' | 'instagram' | 'threads';
+export type PostingMediaKind = 'text' | 'image' | 'video';
 export type PostingSlotKind =
   | 'daily_theme'
   | 'threads_hourly'
@@ -116,6 +117,7 @@ export interface PostingSlot {
   platform: PostingSlotPlatform;
   hourTw: number;
   slotKind: PostingSlotKind;
+  mediaKind: PostingMediaKind;
   enabled: boolean;
 }
 
@@ -208,6 +210,7 @@ export async function ensurePostingOpsTables(env: Env): Promise<void> {
     )
   `;
   await sql`CREATE INDEX IF NOT EXISTS idx_brand_posting_slots_brand ON brand_posting_slots(brand_id, platform, enabled)`;
+  await sql`ALTER TABLE brand_posting_slots ADD COLUMN IF NOT EXISTS media_kind TEXT NOT NULL DEFAULT 'image'`;
   await sql`DROP TRIGGER IF EXISTS trg_brand_posting_slots_updated_at ON brand_posting_slots`;
   await sql`
     CREATE TRIGGER trg_brand_posting_slots_updated_at BEFORE UPDATE ON brand_posting_slots
@@ -316,6 +319,7 @@ function mapSlotRow(row: Record<string, unknown>): PostingSlot {
     platform: row.platform as PostingSlotPlatform,
     hourTw: Number(row.hour_tw),
     slotKind: row.slot_kind as PostingSlotKind,
+    mediaKind: row.media_kind === 'text' || row.media_kind === 'video' ? row.media_kind : (row.platform === 'threads' ? 'text' : 'image'),
     enabled: Boolean(row.enabled),
   };
 }
@@ -331,6 +335,7 @@ function fallbackSlots(brands: Array<{ id: string; slug: string }>): PostingSlot
         platform: def.platform,
         hourTw: def.hourTw,
         slotKind: def.slotKind,
+        mediaKind: def.platform === 'threads' ? 'text' : 'image',
         enabled: brand.slug === 'bbbox'
           ? (def.platform !== 'threads' && def.hourTw === 19)
             || (def.slotKind === 'threads_hourly' && [0, 6, 12, 18].includes(def.hourTw))
@@ -391,14 +396,14 @@ export async function listAllPostingSlots(env: Env, opts?: { enabledOnly?: boole
   try {
     const rows = opts?.enabledOnly
       ? await sql`
-          SELECT s.id, s.brand_id, b.slug AS brand_slug, s.platform, s.hour_tw, s.slot_kind, s.enabled
+          SELECT s.id, s.brand_id, b.slug AS brand_slug, s.platform, s.hour_tw, s.slot_kind, s.media_kind, s.enabled
           FROM brand_posting_slots s
           JOIN brands b ON b.id = s.brand_id
           WHERE s.enabled = true AND b.is_active = true
           ORDER BY b.slug, s.platform, s.hour_tw
         `
       : await sql`
-          SELECT s.id, s.brand_id, b.slug AS brand_slug, s.platform, s.hour_tw, s.slot_kind, s.enabled
+          SELECT s.id, s.brand_id, b.slug AS brand_slug, s.platform, s.hour_tw, s.slot_kind, s.media_kind, s.enabled
           FROM brand_posting_slots s
           JOIN brands b ON b.id = s.brand_id
           WHERE b.is_active = true
@@ -427,7 +432,7 @@ export async function listBrandPostingSlots(env: Env, brandId: string): Promise<
   const sql = getSql(env);
   try {
     const rows = await sql`
-      SELECT s.id, s.brand_id, b.slug AS brand_slug, s.platform, s.hour_tw, s.slot_kind, s.enabled
+      SELECT s.id, s.brand_id, b.slug AS brand_slug, s.platform, s.hour_tw, s.slot_kind, s.media_kind, s.enabled
       FROM brand_posting_slots s
       JOIN brands b ON b.id = s.brand_id
       WHERE s.brand_id = ${brandId}::uuid
@@ -501,35 +506,39 @@ export async function countSlotsByBrand(
 async function insertBrandSlots(
   env: Env,
   brandId: string,
-  incoming: Array<{ platform: PostingSlotPlatform; hourTw: number; slotKind: PostingSlotKind; enabled?: boolean }>,
+  incoming: Array<{ platform: PostingSlotPlatform; hourTw: number; slotKind: PostingSlotKind; mediaKind?: PostingMediaKind; enabled?: boolean }>,
 ): Promise<void> {
   const sql = getSql(env);
+  await sql`ALTER TABLE brand_posting_slots ADD COLUMN IF NOT EXISTS media_kind TEXT NOT NULL DEFAULT 'image'`;
   await sql`DELETE FROM brand_posting_slots WHERE brand_id = ${brandId}::uuid`;
   if (!incoming.length) return;
   const platforms = incoming.map((i) => i.platform);
   const hours = incoming.map((i) => i.hourTw);
   const kinds = incoming.map((i) => i.slotKind);
+  const medias = incoming.map((i) => i.mediaKind === 'text' || i.mediaKind === 'video' ? i.mediaKind : (i.platform === 'threads' ? 'text' : 'image'));
   const enableds = incoming.map((i) => i.enabled !== false);
   await sql`
-    INSERT INTO brand_posting_slots (brand_id, platform, hour_tw, slot_kind, enabled)
+    INSERT INTO brand_posting_slots (brand_id, platform, hour_tw, slot_kind, media_kind, enabled)
     SELECT ${brandId}::uuid,
            t.platform::publishing_platform,
            t.hour_tw,
            t.slot_kind,
+           t.media_kind,
            t.enabled
     FROM unnest(
       ${platforms}::text[],
       ${hours}::int[],
       ${kinds}::text[],
+      ${medias}::text[],
       ${enableds}::bool[]
-    ) AS t(platform, hour_tw, slot_kind, enabled)
+    ) AS t(platform, hour_tw, slot_kind, media_kind, enabled)
   `;
 }
 
 export async function replaceBrandPostingSlots(
   env: Env,
   brandId: string,
-  incoming: Array<{ platform: PostingSlotPlatform; hourTw: number; slotKind: PostingSlotKind; enabled?: boolean }>,
+  incoming: Array<{ platform: PostingSlotPlatform; hourTw: number; slotKind: PostingSlotKind; mediaKind?: PostingMediaKind; enabled?: boolean }>,
 ): Promise<PostingSlot[]> {
   const sql = getSql(env);
   const seenHour = new Set<string>();

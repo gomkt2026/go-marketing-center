@@ -4,8 +4,11 @@ import { createTasks, type AgentKind } from './agent-hub';
 
 export type ReviewAgent = 'muse' | 'grokbot';
 
+export type MediaAgent = 'muse' | 'grokbot';
+
 export interface BrandReviewSettings {
   reviewAgent: ReviewAgent;
+  mediaAgent: MediaAgent;
   museReviewIntervalMin: number;
 }
 
@@ -15,6 +18,7 @@ export async function ensureReviewSchema(env: Env): Promise<void> {
   if (reviewSchemaReady) return;
   const sql = getSql(env);
   await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS review_agent TEXT NOT NULL DEFAULT 'grokbot'`;
+  await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS media_agent TEXT NOT NULL DEFAULT 'grokbot'`;
   await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS muse_review_interval_min INT NOT NULL DEFAULT 5`;
   await sql`ALTER TABLE brand_agent_connectors ADD COLUMN IF NOT EXISTS webhook_url TEXT`;
   await sql`ALTER TABLE brand_agent_connectors ADD COLUMN IF NOT EXISTS webhook_auth TEXT`;
@@ -30,12 +34,13 @@ export async function loadBrandReviewSettings(env: Env, brandId: string): Promis
   await ensureReviewSchema(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT review_agent, muse_review_interval_min FROM brands WHERE id = ${brandId}::uuid
+    SELECT review_agent, media_agent, muse_review_interval_min FROM brands WHERE id = ${brandId}::uuid
   `;
-  const row = (rows[0] ?? {}) as { review_agent?: string; muse_review_interval_min?: number };
+  const row = (rows[0] ?? {}) as { review_agent?: string; media_agent?: string; muse_review_interval_min?: number };
   const interval = Number(row.muse_review_interval_min ?? 5);
   return {
-    reviewAgent: row.review_agent === 'muse' ? 'muse' : 'grokbot',
+    reviewAgent: 'grokbot',
+    mediaAgent: row.media_agent === 'muse' ? 'muse' : 'grokbot',
     museReviewIntervalMin: [5, 10, 15].includes(interval) ? interval : 5,
   };
 }
@@ -43,23 +48,24 @@ export async function loadBrandReviewSettings(env: Env, brandId: string): Promis
 export async function saveBrandReviewSettings(
   env: Env,
   brandId: string,
-  patch: { reviewAgent?: string; museReviewIntervalMin?: number },
+  patch: { reviewAgent?: string; mediaAgent?: string; museReviewIntervalMin?: number },
 ): Promise<BrandReviewSettings> {
   await ensureReviewSchema(env);
   const current = await loadBrandReviewSettings(env, brandId);
-  const reviewAgent = patch.reviewAgent === 'muse' || patch.reviewAgent === 'grokbot'
-    ? patch.reviewAgent
-    : current.reviewAgent;
+  const reviewAgent: ReviewAgent = 'grokbot';
+  const mediaAgent: MediaAgent = patch.mediaAgent === 'muse' || patch.mediaAgent === 'grokbot'
+    ? patch.mediaAgent
+    : current.mediaAgent;
   const interval = [5, 10, 15].includes(Number(patch.museReviewIntervalMin))
     ? Number(patch.museReviewIntervalMin)
     : current.museReviewIntervalMin;
   const sql = getSql(env);
   await sql`
     UPDATE brands
-    SET review_agent = ${reviewAgent}, muse_review_interval_min = ${interval}, updated_at = now()
+    SET review_agent = ${reviewAgent}, media_agent = ${mediaAgent}, muse_review_interval_min = ${interval}, updated_at = now()
     WHERE id = ${brandId}::uuid
   `;
-  return { reviewAgent, museReviewIntervalMin: interval };
+  return { reviewAgent, mediaAgent, museReviewIntervalMin: interval };
 }
 
 export async function saveGrokbotWebhook(
@@ -133,8 +139,8 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
   await ensureReviewSchema(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT c.id, c.brand_id, c.title, c.target_platform, c.generation_prompt_meta,
-           b.slug, b.review_agent,
+    SELECT c.id, c.brand_id, c.title, c.target_platform, c.content_type, c.generation_prompt_meta,
+           b.slug, b.media_agent,
            EXISTS (
              SELECT 1 FROM content_versions cv
              JOIN content_assets ca ON ca.content_version_id = cv.id
@@ -143,7 +149,10 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
     FROM contents c
     JOIN brands b ON b.id = c.brand_id
     WHERE c.status = 'pending_review'
-      AND c.target_platform IN ('facebook', 'instagram', 'threads')
+      AND (
+        c.target_platform IN ('facebook', 'instagram', 'threads')
+        OR (c.content_type = 'article' AND (c.target_platform = 'website' OR c.target_platform IS NULL))
+      )
       AND c.updated_at > now() - interval '3 days'
       AND NOT EXISTS (
         SELECT 1 FROM agent_tasks t
@@ -158,38 +167,48 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
     brand_id: string;
     title: string | null;
     target_platform: string | null;
-    generation_prompt_meta: { source?: string; why?: string } | null;
+    content_type: string | null;
+    generation_prompt_meta: { source?: string; why?: string; mediaKind?: string } | null;
     slug: string;
-    review_agent: string | null;
+    media_agent: string | null;
     has_media: boolean;
   }>) {
     const platform = row.target_platform ?? '';
-    if ((platform === 'facebook' || platform === 'instagram') && !row.has_media) {
+    const mediaKind = row.generation_prompt_meta?.mediaKind
+      ?? (platform === 'threads' || row.content_type === 'article' ? 'text' : 'image');
+    const needsMedia = mediaKind === 'image' || mediaKind === 'video';
+    if (needsMedia && !row.has_media) {
+      const taskKind = mediaKind === 'video' ? 'video' : 'card';
+      const mediaAgent: AgentKind = row.media_agent === 'muse' ? 'muse' : 'grokbot';
       const mediaExists = await sql`
         SELECT id FROM agent_tasks
-        WHERE content_id = ${row.id}::uuid AND kind = 'card' AND status NOT IN ('cancelled', 'failed')
+        WHERE content_id = ${row.id}::uuid AND kind = ${taskKind} AND status NOT IN ('cancelled', 'failed')
         LIMIT 1
       `;
       if (!mediaExists.length) {
         await createTasks(env, {
           brandIds: [row.brand_id],
-          agent: 'grokbot',
-          kind: 'card',
+          agent: mediaAgent,
+          kind: taskKind,
           title: row.title,
-          instruction: `幫這篇 ${platform} 貼文做圖卡。完成後用 report_asset 交回，不要自己發布。`,
+          instruction: mediaKind === 'video'
+            ? `幫這篇 ${platform} 貼文做影片。完成後用 report_asset 交回，不要自己發布。`
+            : `幫這篇 ${platform} 貼文做圖卡。完成後用 report_asset 交回，不要自己發布。`,
           contentId: row.id,
           createdBy: null,
-        }).catch((e) => console.error('[review] 建圖卡任務失敗', e));
-        await notifyGrokbotWebhook(env, row.brand_id, {
-          event: 'media_task',
-          brand: row.slug,
-          contentId: row.id,
-          kind: 'card',
-        });
+        }).catch((e) => console.error('[review] 建圖影任務失敗', e));
+        if (mediaAgent === 'grokbot') {
+          await notifyGrokbotWebhook(env, row.brand_id, {
+            event: 'media_task',
+            brand: row.slug,
+            contentId: row.id,
+            kind: taskKind,
+          });
+        }
       }
       continue;
     }
-    const agent: AgentKind = row.review_agent === 'muse' ? 'muse' : 'grokbot';
+    const agent: AgentKind = 'grokbot';
     const source = sourceLabel(row.generation_prompt_meta?.source);
     const why = row.generation_prompt_meta?.why || `這篇依「${source}」產出，請品牌主決定要不要發。`;
     const result = await createTasks(env, {
@@ -198,7 +217,9 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
       kind: 'review',
       title: row.title,
       instruction: [
-        '這是待品牌主審核的貼文。你不能自己決定發不發。',
+        row.content_type === 'article'
+          ? '這是待品牌主審核的官網長文。你不能自己決定發不發。'
+          : '這是待品牌主審核的貼文。你不能自己決定發不發。',
         `來源：${source}`,
         `為什麼發：${why}`,
         '請把圖文、來源、理由拿給品牌主看。',

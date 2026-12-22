@@ -140,7 +140,7 @@ export async function saveConnector(env: Env, brandId: string, input: ConnectorI
   const policy: ReplyPolicy = input.replyPolicy && ['review_all', 'review_risky', 'auto'].includes(input.replyPolicy)
     ? input.replyPolicy
     : ((existing?.reply_policy as ReplyPolicy | undefined) ?? 'review_all');
-  const canPost = input.canPost ?? (existing ? Boolean(existing.can_post) : true);
+  const canPost = false;
   const canDraft = input.canDraft ?? (existing ? Boolean(existing.can_draft) : input.agent === 'grokbot');
   const canReply = input.canReply ?? (existing ? Boolean(existing.can_reply) : false);
   const canPatrol = input.canPatrol ?? (existing ? Boolean(existing.can_patrol) : false);
@@ -293,6 +293,9 @@ export function buildConfigPack(origin: string, brand: { slug: string; name: str
  * Agent 逾時沒領，退回 GO 直發，所以沒接 Agent 的品牌不受影響。
  */
 export async function routePublishingJobs(env: Env): Promise<{ assigned: number; fallback: number }> {
+  // 貼文一律由 GO 直發。Muse 只送已核准的 Threads 回覆，不代發貼文。
+  void env;
+  return { assigned: 0, fallback: 0 };
   const sql = getSql(env);
   const fallbackRows = await sql`
     UPDATE publishing_jobs pj
@@ -1055,6 +1058,13 @@ export async function callAgentTool(
       };
     });
     const result = await ingestMuseReplyCandidates(env, brandId, candidates);
+    if (result.pending > 0) {
+      const { notifyGrokbotWebhook } = await import('./review-flow');
+      await notifyGrokbotWebhook(env, brandId, {
+        event: 'reply_review',
+        pending: result.pending,
+      }).catch((e) => console.error('[review] Threads 回覆推播失敗', e));
+    }
     return {
       ok: true,
       brandSlug,

@@ -106,7 +106,7 @@ function RetiredEditor() {
   return <Navigate to={brand ? `/${brand}/workspace` : '/home'} replace />;
 }
 
-function BrandQueueRedirect({ queue }: { queue: 'threads' | 'patrol' }) {
+function BrandQueueRedirect({ queue }: { queue: 'posts' | 'threads' | 'patrol' }) {
   const { brand } = useParams();
   return <Navigate to={brand ? `/${brand}/contents?queue=${queue}` : '/home'} replace />;
 }
@@ -143,7 +143,7 @@ function AppRoutes() {
         <Route path="/:brand/tutorials" element={<HomigoTutorials />} />
         <Route path="/:brand/publishing" element={<Publishing />} />
         <Route path="/:brand/schedule" element={<Schedule />} />
-        <Route path="/:brand/threads" element={<BrandQueueRedirect queue="threads" />} />
+        <Route path="/:brand/threads" element={<BrandQueueRedirect queue="posts" />} />
         <Route path="/:brand/thread-replies" element={<ThreadsReplies />} />
         <Route path="/:brand/social" element={<SocialAccounts />} />
         <Route path="/:brand/posting-times" element={<PostingTimes />} />

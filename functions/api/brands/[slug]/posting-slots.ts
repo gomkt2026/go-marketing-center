@@ -36,7 +36,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   if (access !== true) return access;
 
   const body = await context.request.json().catch(() => ({})) as {
-    slots?: Array<{ platform?: string; hourTw?: number; slotKind?: string; enabled?: boolean }>;
+    slots?: Array<{ platform?: string; hourTw?: number; slotKind?: string; mediaKind?: string; enabled?: boolean }>;
   };
   if (!Array.isArray(body.slots)) return error('slots 必須是陣列', 400);
 
@@ -48,6 +48,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
         platform: s.platform as PostingSlotPlatform,
         hourTw: Number(s.hourTw),
         slotKind: s.slotKind as PostingSlotKind,
+        mediaKind: s.mediaKind === 'text' || s.mediaKind === 'video' ? s.mediaKind : (s.platform === 'threads' ? 'text' : 'image'),
         enabled: s.enabled !== false,
       })),
     );

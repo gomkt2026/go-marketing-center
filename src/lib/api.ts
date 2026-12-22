@@ -531,10 +531,11 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  contents: (slug: string, params?: { status?: string; platform?: string }) => {
+  contents: (slug: string, params?: { status?: string; platform?: string; q?: string }) => {
     const qs = new URLSearchParams();
     if (params?.status) qs.set('status', params.status);
     if (params?.platform && params.platform !== 'all') qs.set('platform', params.platform);
+    if (params?.q) qs.set('q', params.q);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return request<{
       contents: import('@/types').ContentListItem[];
@@ -542,6 +543,15 @@ export const api = {
       platformCounts?: Record<string, number>;
     }>(`/api/brands/${slug}/contents${suffix}`, { timeoutMs: WORKSPACE_TIMEOUT_MS });
   },
+
+  contentsArchivePreview: (slug: string) =>
+    request<{ cleanupCount: number }>(`/api/brands/${slug}/contents-archive`),
+
+  contentsArchive: (slug: string, body: { action: 'archive' | 'restore' | 'cleanup'; ids?: string[] }) =>
+    request<{ ok: boolean; archived?: number; restored?: number }>(`/api/brands/${slug}/contents-archive`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
 
   contentDetail: (contentId: string) =>
     request<{ content: import('@/types').Content }>(`/api/contents/${contentId}`),
@@ -639,6 +649,7 @@ export const api = {
     platform: 'facebook' | 'instagram' | 'threads';
     hourTw: number;
     slotKind: import('@/types').PostingSlotKind;
+    mediaKind?: 'text' | 'image' | 'video';
     enabled?: boolean;
   }>) =>
     request<{
@@ -1845,6 +1856,7 @@ export interface BrandSettings {
   organizations: Organization[];
   checklist: ChecklistItem[];
   reviewAgent?: 'muse' | 'grokbot';
+  mediaAgent?: 'muse' | 'grokbot';
   museReviewIntervalMin?: number;
   museReviewPrompt?: string;
   grokbotWebhook?: { hasUrl: boolean; hasAuth: boolean };
@@ -1946,6 +1958,7 @@ export const brandSettingsApi = {
     automationMode?: AutomationMode;
     organizationId?: string | null;
     reviewAgent?: 'muse' | 'grokbot';
+    mediaAgent?: 'muse' | 'grokbot';
     museReviewIntervalMin?: number;
     grokbotWebhookUrl?: string;
     grokbotWebhookAuth?: string;

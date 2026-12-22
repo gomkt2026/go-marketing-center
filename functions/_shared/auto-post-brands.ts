@@ -63,3 +63,9 @@ export function isDraftOnlyBrand(slug: string): boolean {
 export function isScheduledBrand(slug: string): boolean {
   return automationModeOf(slug) !== 'off';
 }
+
+/** 目前會依時段產稿的品牌：只產草稿與全自動都算。 */
+export function scheduledBrandSlugs(): string[] {
+  if (!modes) return [...FALLBACK_AUTO, ...FALLBACK_DRAFT_ONLY];
+  return [...modes.entries()].filter(([, mode]) => mode !== 'off').map(([slug]) => slug);
+}

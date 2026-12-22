@@ -17,7 +17,7 @@ import {
   isHourlyFamily, isOfftopicFamily, isRetiredSlotKind, isSourceSlotKind, slotKindLabel,
   type PostingSlotKind,
 } from './posting-slots';
-import { autoPostSlugs, isAutoPostBrand, isDraftOnlyBrand, loadAutomationModes } from './auto-post-brands';
+import { autoPostSlugs, isDraftOnlyBrand, isScheduledBrand, loadAutomationModes } from './auto-post-brands';
 import { finishOfficeDraft, loadOfficePack } from './office-directive';
 
 /** 品牌相關跟風文時段(台灣時間)。0 點、6 點先留著，這三天一起觀察。 */
@@ -327,7 +327,7 @@ export async function generateThreadsSlot(
     recent_categories: (string | null)[] | null;
   }[]).filter((b) => {
     if (opts?.slugs?.length) return opts.slugs.includes(b.slug);
-    return isAutoPostBrand(b.slug);
+    return isScheduledBrand(b.slug);
   });
   const hourlyCaps = await countSlotsByBrand(env, 'threads');
 

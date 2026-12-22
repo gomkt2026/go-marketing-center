@@ -103,7 +103,8 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
     interviewCompletedAt: (row.interview_completed_at as string | null) ?? null,
     organizations,
     checklist,
-    reviewAgent: review.reviewAgent,
+    reviewAgent: 'grokbot' as const,
+    mediaAgent: review.mediaAgent,
     museReviewIntervalMin: review.museReviewIntervalMin,
     museReviewPrompt: buildMuseReviewPrompt(brand.name ?? brand.slug, review.museReviewIntervalMin),
     grokbotWebhook: webhook,
@@ -118,6 +119,7 @@ export async function updateBrandSettings(
     automationMode?: string;
     organizationId?: string | null;
     reviewAgent?: string;
+    mediaAgent?: string;
     museReviewIntervalMin?: number;
     grokbotWebhookUrl?: string;
     grokbotWebhookAuth?: string;
@@ -137,9 +139,10 @@ export async function updateBrandSettings(
     if (!isSuperAdmin(user)) return { ok: false, error: '只有集團管理者可以改品牌所屬組織' };
     await sql`UPDATE brands SET organization_id = ${patch.organizationId || null}, updated_at = now() WHERE id = ${brand.id}::uuid`;
   }
-  if (patch.reviewAgent !== undefined || patch.museReviewIntervalMin !== undefined) {
+  if (patch.reviewAgent !== undefined || patch.mediaAgent !== undefined || patch.museReviewIntervalMin !== undefined) {
     await saveBrandReviewSettings(env, brand.id, {
-      reviewAgent: patch.reviewAgent,
+      reviewAgent: 'grokbot',
+      mediaAgent: patch.mediaAgent,
       museReviewIntervalMin: patch.museReviewIntervalMin,
     });
   }

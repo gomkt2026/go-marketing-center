@@ -15,8 +15,8 @@ import { ThreadsDesk } from '@/pages/publishing/ThreadsDesk';
 
 const WORK_QUEUES = [
   { id: 'posts', label: '貼文待審' },
-  { id: 'threads', label: 'Threads 今日發文' },
-  { id: 'patrol', label: '海巡回覆待審' },
+  { id: 'website', label: '官網長文待審' },
+  { id: 'patrol', label: 'Threads 回覆待審' },
 ] as const;
 
 type WorkQueue = typeof WORK_QUEUES[number]['id'];
@@ -31,12 +31,8 @@ const statusLabel: Record<ContentStatus, string> = {
 };
 
 const QUEUE_TABS = [
-  { id: 'pending_review', label: '待審閱' },
-  { id: 'scheduled', label: '排程中' },
-  { id: 'draft', label: '草稿' },
-  { id: 'needs_revision', label: '修改中' },
-  { id: 'approved', label: '已批准' },
-  { id: 'rejected', label: '已退回' },
+  { id: 'review', label: '待審' },
+  { id: 'archived', label: '已封存' },
 ];
 
 const PLATFORM_FILTERS: { id: string; label: string }[] = [
@@ -92,9 +88,12 @@ export function ContentCenter() {
   const brand = slug ? brandBySlug(slug) : undefined;
   const [searchParams, setSearchParams] = useSearchParams();
   const queueParam = searchParams.get('queue');
-  const queue: WorkQueue = queueParam === 'threads' || queueParam === 'patrol' ? queueParam : 'posts';
-  const [tab, setTab] = useState('pending_review');
+  const queue: WorkQueue = queueParam === 'website' || queueParam === 'patrol' ? queueParam : 'posts';
+  const [tab, setTab] = useState('review');
   const [platform, setPlatform] = useState('all');
+  const [query, setQuery] = useState('');
+  const [checked, setChecked] = useState<string[]>([]);
+  const [cleanupCount, setCleanupCount] = useState(0);
   const [items, setItems] = useState<ContentListItem[]>([]);
   const [counts, setCounts] = useState<Record<string, number>>({});
   const [platformCounts, setPlatformCounts] = useState<Record<string, number>>({});
@@ -110,20 +109,28 @@ export function ContentCenter() {
   const [seoError, setSeoError] = useState<string | null>(null);
 
   const { data, error, reload } = useAsyncData(
-    () => slug && queue === 'posts' ? api.contents(slug, { status: tab, platform }) : Promise.resolve(null),
-    [slug, tab, platform, queue],
+    () => slug && (queue === 'posts' || queue === 'website')
+      ? api.contents(slug, { status: tab, platform: queue === 'website' ? 'seo' : platform, q: query })
+      : Promise.resolve(null),
+    [slug, tab, platform, queue, query],
   );
+
+  useEffect(() => {
+    if (!slug || (queue !== 'posts' && queue !== 'website')) return;
+    void api.contentsArchivePreview(slug).then((res) => setCleanupCount(res.cleanupCount)).catch(() => setCleanupCount(0));
+  }, [slug, queue, items.length]);
 
   useEffect(() => {
     if (!data) return;
     if (data.counts) setCounts(data.counts);
     if (data.platformCounts) setPlatformCounts(data.platformCounts);
-    setItems(data.contents);
+    const nextItems = queue === 'posts' ? data.contents.filter((c) => !isWebsiteArticle(c)) : data.contents;
+    setItems(nextItems);
     setSelectedId((prev) => {
-      if (prev && data.contents.some((c) => c.id === prev)) return prev;
-      return data.contents[0]?.id ?? null;
+      if (prev && nextItems.some((c) => c.id === prev)) return prev;
+      return nextItems[0]?.id ?? null;
     });
-  }, [data]);
+  }, [data, queue]);
 
   useEffect(() => {
     if (!selectedId) {
@@ -161,7 +168,41 @@ export function ContentCenter() {
   }, [slug]);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
-  if (queue === 'posts' && error && !data && items.length === 0) return <ErrorState message={error} onRetry={reload} />;
+  if ((queue === 'posts' || queue === 'website') && error && !data && items.length === 0) return <ErrorState message={error} onRetry={reload} />;
+
+  async function archiveIds(ids: string[]) {
+    if (!slug || !ids.length) return;
+    if (!window.confirm(`確定封存 ${ids.length} 篇？工作台會看不到，之後可在已封存還原。`)) return;
+    await api.contentsArchive(slug, { action: 'archive', ids });
+    setChecked([]);
+    setSelectedId(null);
+    setSelected(null);
+    reload();
+  }
+
+  async function restoreIds(ids: string[]) {
+    if (!slug || !ids.length) return;
+    await api.contentsArchive(slug, { action: 'restore', ids });
+    setChecked([]);
+    setSelectedId(null);
+    setSelected(null);
+    reload();
+  }
+
+  async function cleanupOld() {
+    if (!slug) return;
+    const preview = await api.contentsArchivePreview(slug);
+    if (!preview.cleanupCount) {
+      window.alert('沒有超過 7 天或舊來源的待審稿。');
+      return;
+    }
+    if (!window.confirm(`將封存 ${preview.cleanupCount} 篇超過 7 天或舊來源的待審稿。確定？`)) return;
+    await api.contentsArchive(slug, { action: 'cleanup' });
+    setChecked([]);
+    setSelectedId(null);
+    setSelected(null);
+    reload();
+  }
 
   async function review(action: 'approve' | 'modify' | 'return' | 'postpone' | 'reject' | 'unschedule') {
     if (!selected) return;
@@ -239,7 +280,7 @@ export function ContentCenter() {
       const res = await api.generateSeoFromTopic(slug, topic ? { topic } : undefined);
       setPublishMessage(`已生成官網長文「${res.title}」,請審閱`);
       setPlatform('seo');
-      setTab('pending_review');
+      setTab('review');
       setSelectedId(res.contentId);
       reload();
     } catch (e) {
@@ -271,9 +312,9 @@ export function ContentCenter() {
     <div>
       <PageHeader
         title={`${brand.name} 工作台`}
-        subtitle="今天要處理的待辦：貼文待審、Threads 今日發文、海巡回覆。時段、帳號與海巡規則在品牌設定。"
+        subtitle="今天要處理的待辦：貼文待審、官網長文待審、Threads 回覆待審。時段、帳號與海巡規則在品牌設定。"
         actions={
-          queue === 'posts' ? (
+          queue === 'posts' || queue === 'website' ? (
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
               <Button variant="primary" disabled={seoGenerating} onClick={() => void generateSeo()}>
                 {seoGenerating ? '⏳ 產生官網長文中...' : '產生官網長文'}
@@ -303,9 +344,8 @@ export function ContentCenter() {
           </Button>
         ))}
       </div>
-      {queue === 'threads' && <ThreadsDesk section="posts" embedded />}
       {queue === 'patrol' && <ThreadsDesk section="patrol" embedded />}
-      {queue === 'posts' && (
+      {(queue === 'posts' || queue === 'website') && (
         <>
       {(seoGenerating || seoError) && (
         <Card style={{ marginBottom: 12, borderLeft: seoError ? '4px solid #B85454' : '4px solid var(--color-primary)' }}>
@@ -318,13 +358,34 @@ export function ContentCenter() {
       <Card style={{ padding: 0, marginBottom: 16 }}>
         <div style={{ padding: '4px 16px 0' }}>
           <Tabs
-            tabs={QUEUE_TABS.map((t) => ({ ...t, label: `${t.label} ${counts[t.id] ?? 0}` }))}
+            tabs={QUEUE_TABS.map((t) => ({
+              ...t,
+              label: `${t.label} ${t.id === 'review' ? (counts.pending_review ?? 0) + (counts.needs_revision ?? 0) : (counts[t.id] ?? 0)}`,
+            }))}
             active={tab}
-            onChange={(id) => { setTab(id); setSelectedId(null); }}
+            onChange={(id) => { setTab(id); setSelectedId(null); setChecked([]); }}
           />
         </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', padding: '10px 16px 0', alignItems: 'center' }}>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜尋標題"
+            style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13, minWidth: 160 }}
+          />
+          {tab === 'review' && (
+            <>
+              <Button variant="secondary" disabled={!checked.length} onClick={() => void archiveIds(checked)}>封存所選</Button>
+              <Button variant="ghost" onClick={() => void cleanupOld()}>清理舊稿{cleanupCount ? ` ${cleanupCount}` : ''}</Button>
+            </>
+          )}
+          {tab === 'archived' && (
+            <Button variant="secondary" disabled={!checked.length} onClick={() => void restoreIds(checked)}>還原所選</Button>
+          )}
+        </div>
+        {queue === 'posts' && (
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', padding: '10px 16px 12px', borderTop: '1px solid var(--color-border)' }}>
-          {PLATFORM_FILTERS.map((p) => {
+          {PLATFORM_FILTERS.filter((p) => p.id !== 'seo').map((p) => {
             const count = platformCounts[p.id] ?? 0;
             const active = platform === p.id;
             return (
@@ -344,30 +405,45 @@ export function ContentCenter() {
             );
           })}
         </div>
+        )}
       </Card>
 
       <div className="grid-split">
         <div className="content-queue">
-          {items.map((c) => (
-            <button
+          {items.map((c) => {
+            const created = c.createdAt ? new Date(c.createdAt) : null;
+            const old = created ? Date.now() - created.getTime() > 3 * 24 * 60 * 60 * 1000 : false;
+            return (
+            <div
               key={c.id}
-              onClick={() => setSelectedId(c.id)}
               style={{
-                textAlign: 'left', border: c.id === selectedId ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
-                borderRadius: 10, padding: 10, background: 'var(--color-bg)', cursor: 'pointer',
+                display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 8, alignItems: 'start',
+                border: c.id === selectedId ? '2px solid var(--color-primary)' : '1px solid var(--color-border)',
+                borderRadius: 10, padding: 10, background: 'var(--color-bg)',
               }}
             >
+              <input
+                type="checkbox"
+                checked={checked.includes(c.id)}
+                onChange={(e) => setChecked((prev) => e.target.checked ? [...prev, c.id] : prev.filter((id) => id !== c.id))}
+              />
+              <button
+                onClick={() => setSelectedId(c.id)}
+                style={{ textAlign: 'left', border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+              >
               <div style={{ fontSize: 13, fontWeight: 600 }}>{c.title}</div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
                 <Badge tone={platformTone[c.targetPlatform ?? ''] ?? 'default'}>
                   {isWebsiteArticle(c) ? '官網' : (platformLabel[c.targetPlatform ?? ''] ?? c.targetPlatform ?? 'SEO')}
                 </Badge>
-                <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
-                  v{c.versionNumber ?? '-'}
-                </span>
+                {c.source && <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{c.source}</span>}
+                {created && <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{created.toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>}
+                {old && tab === 'review' && <span style={{ fontSize: 11, color: 'var(--color-danger)' }}>舊稿</span>}
               </div>
-            </button>
-          ))}
+              </button>
+            </div>
+            );
+          })}
           {items.length === 0 && !data && (
             <LoadingState label="載入列表…" />
           )}
@@ -657,6 +733,11 @@ export function ContentCenter() {
                       </Button>
                       <Button variant="ghost" onClick={() => void review('postpone')}>⏰ 延期</Button>
                       <Button variant="danger" onClick={() => void review('reject')}>✗ 否決</Button>
+                      {selected.status === 'archived' ? (
+                        <Button variant="secondary" onClick={() => void restoreIds([selected.id])}>還原</Button>
+                      ) : selected.status !== 'published' ? (
+                        <Button variant="danger" onClick={() => void archiveIds([selected.id])}>刪除</Button>
+                      ) : null}
                     </>
                   )}
                 </div>

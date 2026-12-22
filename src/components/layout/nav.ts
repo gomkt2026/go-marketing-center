@@ -19,17 +19,15 @@ export interface NavStep {
 }
 
 export const mainItems: MenuItem[] = [
-  { label: '行銷中心', path: '/office', end: true, adminOnly: true },
-  { label: '主控台', path: '/agents', end: true },
   { label: '儀表板', path: '/workspace', brandScoped: true, end: true },
 ];
 
 const b = (label: string, path: string, extra: Partial<MenuItem> = {}): MenuItem => ({ label, path, brandScoped: true, ...extra });
 
-/** 照「品牌 → 發文 → 圖卡影片 → 官網 SEO → 客戶客服」排，再加成效與設定。 */
+/** 照「品牌智慧 → 靈感 → 工作台 → 行程表 → 官網 → 客服」排，再加成效與設定。 */
 export const navSteps: NavStep[] = [
   {
-    title: '① 品牌',
+    title: '① 品牌智慧',
     items: [b('品牌智慧', '/intelligence')],
     tabs: [
       b('品牌智慧', '/intelligence'),
@@ -39,32 +37,36 @@ export const navSteps: NavStep[] = [
     ],
   },
   {
-    title: '② 發文',
-    items: [b('工作台', '/contents'), b('行程表', '/schedule')],
+    title: '② 靈感',
+    items: [b('靈感', '/inspire', { matchPaths: ['/market', '/trending'] })],
+    tabs: [
+      b('靈感', '/inspire'),
+      b('時事', '/market'),
+      b('熱門', '/trending'),
+    ],
+  },
+  {
+    title: '③ 工作台',
+    items: [b('工作台', '/contents', { matchPaths: ['/threads', '/thread-replies'] })],
     tabs: [
       b('工作台', '/contents', { matchPaths: ['/threads', '/thread-replies'] }),
-      b('靈感', '/inspire', { matchPaths: ['/market', '/trending'] }),
+    ],
+  },
+  {
+    title: '④ 行程表',
+    items: [b('行程表', '/schedule')],
+    tabs: [
       b('行程表', '/schedule'),
       b('發布紀錄', '/publishing'),
-      b('行銷活動', '/campaigns'),
     ],
   },
   {
-    title: '③ 圖卡與影片',
-    items: [b('交給 Grokbot', '/media')],
-    tabs: [
-      b('交給 Grokbot', '/media'),
-      b('自己剪短影音', '/shorts'),
-      b('教學 Short', '/tutorials', { onlySlug: 'homigo' }),
-    ],
-  },
-  {
-    title: '④ 官網與 SEO',
+    title: '⑤ 官網',
     items: [b('官網', '/website')],
     tabs: [b('官網工作台', '/website'), b('SEO 長文', '/seo'), b('場域地圖', '/geo')],
   },
   {
-    title: '⑤ 客戶與客服',
+    title: '⑥ 客戶與客服',
     items: [b('客服', '/help'), b('活動', '/events')],
     tabs: [
       b('客服資料庫', '/help'),
@@ -92,6 +94,12 @@ export const navSteps: NavStep[] = [
 
 /** 不在五步驟裡的工具，只給管理員看。 */
 export const otherItems: MenuItem[] = [
+  { label: '交給 Grokbot 做圖', path: '/media', brandScoped: true },
+  { label: '自己剪短影音', path: '/shorts', brandScoped: true },
+  { label: '教學 Short', path: '/tutorials', brandScoped: true, onlySlug: 'homigo' },
+  { label: '行銷活動', path: '/campaigns', brandScoped: true },
+  { label: '行銷中心', path: '/office', end: true, adminOnly: true },
+  { label: '主控台', path: '/agents', end: true },
   { label: 'AI 會議室', path: '/meetings', hideFor: ['bbbox'], adminOnly: true },
   { label: '決策中心', path: '/decisions', hideFor: ['bbbox'], adminOnly: true },
   { label: 'Podcast 節目', path: '/podcast', adminOnly: true },

@@ -14,7 +14,7 @@ export function ReviewAgentSettingsCard({
   canManage: boolean;
   onChanged: () => void;
 }) {
-  const [reviewAgent, setReviewAgent] = useState<'muse' | 'grokbot'>(settings.reviewAgent ?? 'grokbot');
+  const [mediaAgent, setMediaAgent] = useState<'muse' | 'grokbot'>(settings.mediaAgent ?? 'grokbot');
   const [intervalMin, setIntervalMin] = useState(settings.museReviewIntervalMin ?? 5);
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookAuth, setWebhookAuth] = useState('');
@@ -27,13 +27,14 @@ export function ReviewAgentSettingsCard({
     setNotice(null);
     try {
       await brandSettingsApi.update(slug, {
-        reviewAgent,
+        reviewAgent: 'grokbot',
+        mediaAgent,
         museReviewIntervalMin: intervalMin,
         ...(webhookUrl || webhookAuth ? { grokbotWebhookUrl: webhookUrl, grokbotWebhookAuth: webhookAuth } : {}),
       });
       setWebhookUrl('');
       setWebhookAuth('');
-      setNotice('已儲存主審與 Grokbot 設定');
+      setNotice('已儲存審核與圖影設定');
       onChanged();
     } catch (e) {
       setNotice(e instanceof Error ? e.message : '儲存失敗');
@@ -43,7 +44,17 @@ export function ReviewAgentSettingsCard({
   }
 
   async function copyPrompt() {
-    const text = settings.museReviewPrompt ?? '';
+    const text = [
+      '請建立一個重複任務，名稱：GO 圖影任務。',
+      '',
+      `每 ${intervalMin} 分鐘執行一次。`,
+      '每次只做這些事：',
+      '1. 呼叫 GO 的 list_tasks。',
+      '2. 若有 kind 為 card 或 video 的任務，就 claim_task。',
+      '3. 依任務說明做圖或影片，完成後用 report_asset 交回。',
+      '4. 不要自己發布，也不要自己決定審核結果。',
+      '5. 沒有任務就安靜結束。',
+    ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -55,25 +66,25 @@ export function ReviewAgentSettingsCard({
 
   return (
     <Card style={{ display: 'grid', gap: 12 }}>
-      <h3 style={{ fontSize: 16, margin: 0 }}>主審與 Grokbot</h3>
+      <h3 style={{ fontSize: 16, margin: 0 }}>審核與圖影</h3>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-        圖文齊了之後，由主審 Agent 拿給品牌主看。Grokbot 用 webhook 即時叫醒；Muse 依間隔定時來查。
+        審核固定由 Grokbot 推給品牌主。圖和影片可選 Grokbot 或 Muse 來做。Grokbot 用 webhook 叫醒；Muse 依間隔來領任務。
       </p>
       <label style={{ fontSize: 14 }}>
-        主審 Agent
+        圖影製作者
         <select
-          value={reviewAgent}
+          value={mediaAgent}
           disabled={!canManage}
-          onChange={(e) => setReviewAgent(e.target.value === 'muse' ? 'muse' : 'grokbot')}
+          onChange={(e) => setMediaAgent(e.target.value === 'muse' ? 'muse' : 'grokbot')}
           style={{ marginLeft: 8, padding: '6px 8px' }}
         >
           <option value="grokbot">Grokbot</option>
           <option value="muse">Muse</option>
         </select>
       </label>
-      {reviewAgent === 'muse' && (
+      {mediaAgent === 'muse' && (
         <label style={{ fontSize: 14 }}>
-          Muse 待審檢查間隔
+          Muse 領圖影任務間隔
           <select
             value={intervalMin}
             disabled={!canManage}
@@ -108,14 +119,24 @@ export function ReviewAgentSettingsCard({
           style={{ padding: '8px 10px' }}
         />
       </div>
-      {reviewAgent === 'muse' && settings.museReviewPrompt && (
+      {mediaAgent === 'muse' && (
         <div style={{ padding: 12, borderRadius: 10, background: 'var(--color-bg-soft)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, alignItems: 'center' }}>
-            <strong style={{ fontSize: 13 }}>給 Muse 的待審設定文</strong>
+            <strong style={{ fontSize: 13 }}>給 Muse 的圖影設定文</strong>
             <Button variant="secondary" onClick={() => void copyPrompt()}>{copied ? '已複製' : '複製設定文'}</Button>
           </div>
           <pre style={{ margin: '8px 0 0', whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>
-            {settings.museReviewPrompt}
+            {[
+              '請建立一個重複任務，名稱：GO 圖影任務。',
+              '',
+              `每 ${intervalMin} 分鐘執行一次。`,
+              '每次只做這些事：',
+              '1. 呼叫 GO 的 list_tasks。',
+              '2. 若有 kind 為 card 或 video 的任務，就 claim_task。',
+              '3. 依任務說明做圖或影片，完成後用 report_asset 交回。',
+              '4. 不要自己發布，也不要自己決定審核結果。',
+              '5. 沒有任務就安靜結束。',
+            ].join('\n')}
           </pre>
         </div>
       )}

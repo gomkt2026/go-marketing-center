@@ -19,7 +19,7 @@ import {
   slotAtToday, brandHasSlotContent, hourTWFromIso,
   THREADS_POST_HOURS_TW, THREADS_OFFTOPIC_HOURS_TW,
 } from '../../../functions/_shared/threads-slots';
-import { listAllPostingSlots, isHourlyFamily, isOfftopicFamily, isThreadsSlotKind, type PostingSlot } from '../../../functions/_shared/posting-slots';
+import { listAllPostingSlots, isHourlyFamily, isOfftopicFamily, isThreadsSlotKind, slotKindLabel, type PostingSlot, type PostingSlotKind } from '../../../functions/_shared/posting-slots';
 import { getThreadsAccount, publishThreadsPost, isThreadsAccessBlocked, THREADS_ACCESS_BLOCKED_NOTE, THREADS_API, refreshThreadsAccountScopes } from '../../../functions/_shared/threads';
 import { isThreadsSafetyBlocked } from '../../../functions/_shared/social-safety';
 import { threadsFetch } from '../../../functions/_shared/threads-api-log';
@@ -38,7 +38,7 @@ import { slugifyStoryKey } from '../../../functions/_shared/press';
 import { syncPerformanceInsights, syncRecentPerformanceInsights } from '../../../functions/_shared/insights';
 import { analyzeAllBrandPerformance } from '../../../functions/_shared/performance-learn';
 import { notifyPendingReviewDigest, notifyPublishFailed } from '../../../functions/_shared/line-ops';
-import { autoPostSlugs, isAutoPostBrand, loadAutomationModes } from '../../../functions/_shared/auto-post-brands';
+import { autoPostSlugs, isAutoPostBrand, isDraftOnlyBrand, isScheduledBrand, loadAutomationModes } from '../../../functions/_shared/auto-post-brands';
 import { routePublishingJobs } from '../../../functions/_shared/agent-hub';
 import { finishOfficeDraft, notePublisherBlocked } from '../../../functions/_shared/office-directive';
 import { runOfficeStandup } from '../../../functions/_shared/office-standup';
@@ -227,7 +227,7 @@ const CATCHUP_GENERATIONS_PER_TICK = 1; // 每 tick 只補 1 則,避開 Workers 
 
 async function listAutoPostSlugs(env: Env): Promise<string[]> {
   const slots = await listAllPostingSlots(env, { enabledOnly: true });
-  const slugs = [...new Set(slots.map((s) => s.brandSlug))].filter(isAutoPostBrand);
+  const slugs = [...new Set(slots.map((s) => s.brandSlug))].filter(isScheduledBrand);
   return slugs.length ? slugs : autoPostSlugs();
 }
 
@@ -467,7 +467,7 @@ async function generateDailyTheme(env: Env, slotAt: Date): Promise<boolean> {
 
   if (dueSlots.length) {
     for (const slot of dueSlots) {
-      if (!isAutoPostBrand(slot.brandSlug)) continue;
+      if (!isScheduledBrand(slot.brandSlug)) continue;
       if (slot.platform !== 'facebook' && slot.platform !== 'instagram') continue;
       let brand = byBrand.get(slot.brandId);
       if (!brand) {
@@ -503,15 +503,15 @@ async function generateDailyTheme(env: Env, slotAt: Date): Promise<boolean> {
 
   let any = false;
   for (const brand of byBrand.values()) {
-    const missing: Array<'facebook' | 'instagram'> = [];
     for (const platform of brand.platforms) {
-      if (!(await brandHasSlotContent(env, brand.id, platform, DAILY_THEME_SOURCE, slotAt))) {
-        missing.push(platform);
-      }
+      const slot = dueSlots.find((s) => s.brandId === brand.id && s.platform === platform && s.hourTw === hour);
+      const source = (slot?.slotKind && slot.slotKind.startsWith('source_') ? slot.slotKind : 'source_news') as PostingSlotKind;
+      const mediaKind = slot?.mediaKind ?? 'image';
+      if (await brandHasSlotContent(env, brand.id, platform, source, slotAt)) continue;
+      if (await brandHasSlotContent(env, brand.id, platform, DAILY_THEME_SOURCE, slotAt)) continue;
+      const ok = await generateDailyThemeForBrand(env, brand, slotAt, [platform], source, mediaKind);
+      if (ok) any = true;
     }
-    if (!missing.length) continue;
-    const ok = await generateDailyThemeForBrand(env, brand, slotAt, missing);
-    if (ok) any = true;
   }
   return any;
 }
@@ -522,6 +522,8 @@ async function generateDailyThemePlatforms(
   slotAt: Date,
   platforms: Array<'facebook' | 'instagram'>,
   theme: { theme: string; angle: string; summary: string; themeKey: string },
+  source: PostingSlotKind = 'source_news',
+  mediaKind: 'text' | 'image' | 'video' = 'image',
 ): Promise<void> {
   const sql = getSql(env);
   const brandCtx = await buildBrandContext(env, brand.id);
@@ -547,15 +549,18 @@ async function generateDailyThemePlatforms(
       const preparedImage = await resolvePublishableMedia(env, result.imageUrl, brand.slug);
       if (preparedImage.rehosted && preparedImage.storedPath) result.imageUrl = preparedImage.storedPath;
       const publicImage = preparedImage.publicUrl;
-      const willAutoPublish = !!account?.autoPublish && (platform !== 'instagram' || !!publicImage);
+      const willAutoPublish = !isDraftOnlyBrand(brand.slug)
+        && !!account?.autoPublish
+        && (platform !== 'instagram' || !!publicImage || mediaKind === 'text');
 
       const { contentId, versionId } = await saveGeneratedContent(env, {
         brandCtx, platform, result,
         generatedByAgentId: agentId,
         status: willAutoPublish ? 'scheduled' : 'pending_review',
         promptMeta: {
-          source: DAILY_THEME_SOURCE, theme: theme.theme, themeKey: theme.themeKey, slotAt: slotAt.toISOString(),
+          source, mediaKind, theme: theme.theme, themeKey: theme.themeKey, slotAt: slotAt.toISOString(),
           audienceLane: 'b2b', audienceName: audience.name,
+          why: `這篇依「${slotKindLabel(source)}」產出，並套用品牌智慧的口吻與規則。`,
         },
       });
 
@@ -702,13 +707,21 @@ async function fillMissingDailyThemePlatforms(
   );
   const fallbackHours = due.length ? [] : [DAILY_THEME_HOUR_TW].filter((h) => slotGenerationDue(h, now));
 
-  const work: Array<{ brand: DailyThemeBrand; platform: 'facebook' | 'instagram'; slotAt: Date }> = [];
+  const work: Array<{
+    brand: DailyThemeBrand;
+    platform: 'facebook' | 'instagram';
+    slotAt: Date;
+    source: PostingSlotKind;
+    mediaKind: 'text' | 'image' | 'video';
+  }> = [];
   if (due.length) {
     for (const slot of due) {
       work.push({
         brand: { id: slot.brandId, slug: slot.brandSlug, name: slot.brandSlug, theme_count: 0 },
         platform: slot.platform as 'facebook' | 'instagram',
         slotAt: slotAtToday(slot.hourTw, now),
+        source: slot.slotKind.startsWith('source_') ? slot.slotKind : 'source_news',
+        mediaKind: slot.mediaKind ?? 'image',
       });
     }
   } else {
@@ -718,16 +731,17 @@ async function fillMissingDailyThemePlatforms(
         if (!brandRows.length) continue;
         const brand = brandRows[0] as DailyThemeBrand;
         brand.theme_count = 0;
-        work.push({ brand, platform: 'facebook', slotAt: slotAtToday(hour, now) });
-        work.push({ brand, platform: 'instagram', slotAt: slotAtToday(hour, now) });
+        work.push({ brand, platform: 'facebook', slotAt: slotAtToday(hour, now), source: 'source_news', mediaKind: 'image' });
+        work.push({ brand, platform: 'instagram', slotAt: slotAtToday(hour, now), source: 'source_knowledge', mediaKind: 'image' });
       }
     }
   }
 
   for (const item of work) {
     if (generated >= maxPlatforms) break;
+    if (await brandHasSlotContent(env, item.brand.id, item.platform, item.source, item.slotAt)) continue;
     if (await brandHasSlotContent(env, item.brand.id, item.platform, DAILY_THEME_SOURCE, item.slotAt)) continue;
-    if (opts?.onlyAutoPublish) {
+    if (opts?.onlyAutoPublish && !isDraftOnlyBrand(item.brand.slug)) {
       const account = await getMetaAccount(env, item.brand.id, item.platform);
       if (!account?.autoPublish) {
         console.log(`[catchup] ${item.brand.slug}/${item.platform} 帳號未連線或未開自動發布,不補每日主題`);
@@ -739,7 +753,7 @@ async function fillMissingDailyThemePlatforms(
              c.generation_prompt_meta->>'themeKey' AS theme_key
       FROM contents c
       WHERE c.brand_id = ${item.brand.id}::uuid
-        AND c.generation_prompt_meta->>'source' = ${DAILY_THEME_SOURCE}
+        AND c.generation_prompt_meta->>'source' IN ('daily_theme', ${item.source})
         AND (c.generation_prompt_meta->>'slotAt')::timestamptz
             BETWEEN ${(new Date(item.slotAt.getTime() - 90 * 60 * 1000)).toISOString()}::timestamptz
             AND ${(new Date(item.slotAt.getTime() + 90 * 60 * 1000)).toISOString()}::timestamptz
@@ -753,10 +767,10 @@ async function fillMissingDailyThemePlatforms(
         angle: '',
         summary: reused.theme,
         themeKey: reused.theme_key ?? `${new Date().toISOString().slice(0, 10)}-${item.brand.slug}-1`,
-      });
+      }, item.source, item.mediaKind);
     } else {
-      console.log(`[catchup] ${item.brand.slug} 補 ${item.platform} 每日主題 ${item.slotAt.toISOString()}`);
-      await generateDailyThemeForBrand(env, item.brand, item.slotAt, [item.platform]);
+      console.log(`[catchup] ${item.brand.slug} 補 ${item.platform} ${item.source} ${item.slotAt.toISOString()}`);
+      await generateDailyThemeForBrand(env, item.brand, item.slotAt, [item.platform], item.source, item.mediaKind);
     }
     generated += 1;
   }
@@ -768,9 +782,18 @@ async function generateDailyThemeForBrand(
   brand: DailyThemeBrand,
   slotAt: Date,
   platforms: Array<'facebook' | 'instagram'> = ['facebook', 'instagram'],
+  source: PostingSlotKind = 'source_news',
+  mediaKind: 'text' | 'image' | 'video' = 'image',
 ): Promise<boolean> {
   const sql = getSql(env);
   try {
+    if (source === 'source_case' || source === 'source_scene') {
+      const assets = await sql`SELECT id FROM brand_assets WHERE brand_id = ${brand.id}::uuid LIMIT 1`.catch(() => []);
+      if (!assets.length) {
+        console.log(`[themes] ${brand.slug} ${source} 沒有素材，這一檔先不產`);
+        return false;
+      }
+    }
     // 近 48 小時高分情報 + 今日已用主題(避免重複)
     const [signalRows, usedThemeRows] = await Promise.all([
       sql`
@@ -782,13 +805,13 @@ async function generateDailyThemeForBrand(
         ? sql`
           SELECT DISTINCT generation_prompt_meta->>'theme' AS theme FROM contents
           WHERE brand_id = ${brand.id}::uuid
-            AND generation_prompt_meta->>'source' = 'daily_theme'
+            AND generation_prompt_meta->>'source' IN ('daily_theme', ${source})
             AND created_at > now() - interval '14 days'
         `
         : sql`
           SELECT DISTINCT generation_prompt_meta->>'theme' AS theme FROM contents
           WHERE brand_id = ${brand.id}::uuid
-            AND generation_prompt_meta->>'source' = 'daily_theme'
+            AND generation_prompt_meta->>'source' IN ('daily_theme', ${source})
             AND created_at > date_trunc('day', now() + interval '8 hours') - interval '8 hours'
         `,
     ]);
@@ -807,7 +830,13 @@ async function generateDailyThemeForBrand(
         {
           role: 'user',
           content: [
-            '請從以下近期情報歸納出「一個」今天最值得做 FB+IG 圖文的主題。',
+            source === 'source_knowledge'
+              ? '請從品牌常被問的問題裡選「一個」知識問答主題，一篇只講一件事。'
+              : source === 'source_case'
+                ? '請從品牌做過的真實案例裡選「一個」可匿名講述的主題。'
+                : source === 'source_scene'
+                  ? '請從品牌現場、照片或作業畫面裡選「一個」可寫成貼文的主題。'
+                  : '請從以下近期情報歸納出「一個」今天最值得做的時事主題。接不上品牌就換一個接得上的。',
             '這篇是寫給業者的:手寫單、派工、對帳、多門市、客源、系統操作。不要出換季、媽媽加班、羽絨被這類 C 端生活題。',
             `主受眾:${audience.name}。痛點:${JSON.stringify(audience.painPoints)}。訴求:${audience.appealAngle ?? ''}`,
             signalText || '(目前沒有新情報,請從業者日常痛點自選一個)',
@@ -843,7 +872,7 @@ async function generateDailyThemeForBrand(
     const themeKey = `${new Date().toISOString().slice(0, 10)}-${brand.slug}-${brand.theme_count + 1}`;
     await generateDailyThemePlatforms(env, brand, slotAt, platforms, {
       theme: themeForToday.theme, angle: themeForToday.angle, summary: themeForToday.summary, themeKey,
-    });
+    }, source, mediaKind);
     console.log(`[themes] ${brand.slug} 今日主題 #${brand.theme_count + 1}:${themeForToday.theme}`);
     return true;
   } catch (e) {
@@ -1136,7 +1165,7 @@ async function handleBrandJob(env: Env, job: BrandJobMessage): Promise<void> {
       || job.kind === 'generate_game'
       || job.kind === 'generate_theme'
       || job.kind === 'generate_short')
-    && !isAutoPostBrand(job.slug)
+    && !isScheduledBrand(job.slug)
   ) return;
   switch (job.kind) {
     case 'generate_threads':
@@ -1166,9 +1195,18 @@ async function handleBrandJob(env: Env, job: BrandJobMessage): Promise<void> {
         brandId = (rows[0] as { id: string }).id;
         name = (rows[0] as { name: string }).name;
       }
-      await generateDailyThemeForBrand(env, {
-        id: brandId, slug: job.slug, name, theme_count: 0,
-      }, new Date(job.slotAt), job.platforms);
+      const slotAt = new Date(job.slotAt);
+      const hour = hourTWFromIso(slotAt.toISOString());
+      const slots = (await listAllPostingSlots(env, { enabledOnly: true }))
+        .filter((s) => s.brandId === brandId && s.hourTw === hour && (s.platform === 'facebook' || s.platform === 'instagram'));
+      const platforms = (job.platforms?.length ? job.platforms : ['facebook', 'instagram']) as Array<'facebook' | 'instagram'>;
+      for (const platform of platforms) {
+        const slot = slots.find((s) => s.platform === platform);
+        const source = (slot?.slotKind?.startsWith('source_') ? slot.slotKind : 'source_news') as PostingSlotKind;
+        await generateDailyThemeForBrand(env, {
+          id: brandId, slug: job.slug, name, theme_count: 0,
+        }, slotAt, [platform], source, slot?.mediaKind ?? 'image');
+      }
       return;
     }
     case 'generate_short':
@@ -1216,7 +1254,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
   const twHour = (new Date().getUTCHours() + 8) % 24;
   const minute = new Date().getUTCMinutes();
   const isTopOfHour = minute < 15 || minute >= 45;
-  const configured = (await listAllPostingSlots(env, { enabledOnly: true })).filter((s) => isAutoPostBrand(s.brandSlug));
+  const configured = (await listAllPostingSlots(env, { enabledOnly: true })).filter((s) => isScheduledBrand(s.brandSlug));
   const themeHours = new Set(configured.filter((s) => s.slotKind === 'daily_theme').map((s) => s.hourTw));
   if (!themeHours.size) themeHours.add(DAILY_THEME_HOUR_TW);
   const jobs: BrandJobMessage[] = [];

@@ -53,6 +53,7 @@ type DraftSlot = {
   platform: 'facebook' | 'instagram' | 'threads';
   hourTw: number;
   slotKind: PostingSlotKind;
+  mediaKind: 'text' | 'image' | 'video';
   enabled: boolean;
 };
 
@@ -62,6 +63,7 @@ function toDraft(slots: PostingSlot[]): DraftSlot[] {
     platform: s.platform,
     hourTw: s.hourTw,
     slotKind: SOURCE_VALUES.has(s.slotKind) ? s.slotKind : 'source_news',
+    mediaKind: s.mediaKind === 'text' || s.mediaKind === 'video' ? s.mediaKind : (s.platform === 'threads' ? 'text' : 'image'),
     enabled: SOURCE_VALUES.has(s.slotKind) ? s.enabled : false,
   }));
 }
@@ -102,6 +104,7 @@ export function PostingTimes() {
         platform,
         hourTw: hour,
         slotKind: 'source_knowledge',
+        mediaKind: platform === 'threads' ? 'text' : 'image',
         enabled: true,
       },
     ]);
@@ -116,6 +119,7 @@ export function PostingTimes() {
         platform: s.platform,
         hourTw: s.hourTw,
         slotKind: s.slotKind,
+        mediaKind: s.mediaKind,
         enabled: s.enabled,
       })));
       setDraft(toDraft(res.slots));
@@ -190,7 +194,7 @@ export function PostingTimes() {
                 <div
                   style={{
                     display: 'grid',
-                    gridTemplateColumns: '72px minmax(0, 1fr) auto auto',
+                    gridTemplateColumns: '72px minmax(0, 1fr) 88px auto auto',
                     gap: 8,
                     alignItems: 'center',
                     minWidth: 0,
@@ -213,6 +217,15 @@ export function PostingTimes() {
                     {SOURCE_OPTIONS.map((o) => (
                       <option key={o.value} value={o.value}>{o.label}</option>
                     ))}
+                  </select>
+                  <select
+                    value={slot.mediaKind}
+                    onChange={(e) => setDraft((prev) => prev.map((s) => s.key === slot.key ? { ...s, mediaKind: e.target.value as DraftSlot['mediaKind'] } : s))}
+                    style={{ padding: '7px 6px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13, width: '100%', minWidth: 0, boxSizing: 'border-box' }}
+                  >
+                    <option value="text">純文字</option>
+                    <option value="image">需要圖</option>
+                    <option value="video">需要影片</option>
                   </select>
                   <label style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap' }}>
                     <input

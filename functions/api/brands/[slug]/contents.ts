@@ -24,7 +24,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const url = new URL(context.request.url);
   const statusParam = url.searchParams.get('status');
   const platform = url.searchParams.get('platform') ?? 'all';
-  const status = statusParam && LIST_STATUSES.includes(statusParam as typeof LIST_STATUSES[number])
+  const q = (url.searchParams.get('q') ?? '').trim();
+  const reviewQueue = statusParam === 'review';
+  const status = !reviewQueue && statusParam && LIST_STATUSES.includes(statusParam as typeof LIST_STATUSES[number])
     ? statusParam
     : null;
 
@@ -37,9 +39,26 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     GROUP BY status
   `;
 
-  const listPromise = status === 'approved'
+  const listPromise = reviewQueue
     ? sql`
-        SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at,
+        SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at, c.created_at,
+               c.generation_prompt_meta->>'source' AS source,
+               v.id AS version_id, v.version_number,
+               EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'image') AS has_image,
+               EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'video') AS has_video
+        FROM contents c
+        LEFT JOIN LATERAL (
+          SELECT id, version_number FROM content_versions
+          WHERE content_id = c.id ORDER BY version_number DESC LIMIT 1
+        ) v ON true
+        WHERE c.brand_id = ${brand.id}::uuid AND c.status IN ('pending_review', 'needs_revision')
+        ORDER BY c.updated_at DESC
+        LIMIT 200
+      `
+    : status === 'approved'
+    ? sql`
+        SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at, c.created_at,
+               c.generation_prompt_meta->>'source' AS source,
                v.id AS version_id, v.version_number,
                EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'image') AS has_image,
                EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'video') AS has_video
@@ -54,7 +73,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       `
     : status
       ? sql`
-          SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at,
+          SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at, c.created_at,
+                 c.generation_prompt_meta->>'source' AS source,
                  v.id AS version_id, v.version_number,
                  EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'image') AS has_image,
                  EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'video') AS has_video
@@ -68,7 +88,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
           LIMIT 200
         `
       : sql`
-          SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at,
+          SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at, c.created_at,
+                 c.generation_prompt_meta->>'source' AS source,
                  v.id AS version_id, v.version_number,
                  EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'image') AS has_image,
                  EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'video') AS has_video
@@ -90,6 +111,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   counts.approved = (counts.approved ?? 0) + (counts.published ?? 0);
 
   let contents = rowsToCamel(listRows as Record<string, unknown>[]);
+  if (q) {
+    contents = contents.filter((c) => String((c as { title?: string }).title ?? '').includes(q));
+  }
   if (platform === 'seo') {
     contents = contents.filter((c) => isWebsiteRow(c as { contentType?: string; targetPlatform?: string | null }));
   } else if (platform !== 'all') {

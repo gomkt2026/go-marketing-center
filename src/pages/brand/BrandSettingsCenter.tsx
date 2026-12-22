@@ -27,8 +27,8 @@ const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
 ];
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: 'Muse', hint: '代發行程、回報成效。Threads 海巡在下方設定；回覆客人到客服資料庫設定。接上後請在 Muse 裡說：「請呼叫 GO 的 ping_go。」' },
-  grokbot: { label: 'Grokbot', hint: '可代發、交稿、回留言私訊，適合當品牌小編。接上後請在 Grokbot 裡說：「請呼叫 GO 的 ping_go。」' },
+  muse: { label: 'Muse', hint: '負責 Threads 海巡與起草回覆。審過後由 Muse 送出，24 小時最多 15 則。接上後請在 Muse 裡說：「請呼叫 GO 的 ping_go。」' },
+  grokbot: { label: 'Grokbot', hint: '負責審核推播，也可做圖和影片。接上後請在 Grokbot 裡說：「請呼叫 GO 的 ping_go。」' },
 };
 
 const PLATFORMS = [
@@ -210,8 +210,8 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
       )}
 
       <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
-        <label><input type="checkbox" checked={draft.canPost ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canPost: e.target.checked })} /> 代發貼文</label>
-        <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿審核</label>
+        <label><input type="checkbox" checked={false} disabled /> 代發貼文（已改由 GO 直發）</label>
+        <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿</label>
       </div>
       <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
         回覆客人請到 <Link to={`/${slug}/help`}>客服資料庫</Link>；Threads 海巡規則在本頁下方。
@@ -447,7 +447,7 @@ export function BrandSettingsCenter() {
           <Link to={`/${slug}/social`} style={{ fontSize: 13, marginLeft: 'auto' }}>GO 直發帳號（FB／IG／Threads）</Link>
         </div>
         <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-          有接 Agent 時，排好的貼文會先交給優先順序最高的 Agent 代發；Agent 逾時沒領，GO 會用直發帳號補發。
+          貼文審過後由 GO 直發帳號發出。Muse 負責 Threads 海巡與回覆；Grokbot 負責審核推播，也可做圖和影片。
           每個 Agent 有自己的金鑰，只看得到這個品牌。
         </p>
         <div className="grid-2" style={{ gap: 12 }}>

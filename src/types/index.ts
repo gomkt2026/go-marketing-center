@@ -580,6 +580,8 @@ export interface ContentListItem {
   contentType: ContentType;
   targetPlatform: PublishingPlatform | null;
   updatedAt?: string;
+  createdAt?: string;
+  source?: string | null;
   versionId?: string | null;
   versionNumber?: number | null;
   hasImage?: boolean;
@@ -815,6 +817,7 @@ export interface PostingSlot {
   platform: 'facebook' | 'instagram' | 'threads';
   hourTw: number;
   slotKind: PostingSlotKind;
+  mediaKind?: 'text' | 'image' | 'video';
   enabled: boolean;
 }
 

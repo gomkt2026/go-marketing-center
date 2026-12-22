@@ -572,8 +572,9 @@ a {
     -webkit-overflow-scrolling: touch;
   }
 
-  .content-queue > button {
-    min-width: 180px;
+  .content-queue > button,
+  .content-queue > div {
+    min-width: 220px;
     flex-shrink: 0;
   }
 

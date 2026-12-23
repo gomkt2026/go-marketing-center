@@ -401,9 +401,9 @@ function DocsTab({ slug, roles, documents, onChanged }: {
 }
 
 const TRY_PRESETS: Record<string, string[]> = {
-  landlord: ['我要怎麼新增物件？', '我這間房客這個月繳了沒？', '今天股價多少？'],
+  landlord: ['我要怎麼新增物件？', '怎麼選擇 TaskGo 這個配合廠商？', '我這間房客這個月繳了沒？', '今天股價多少？'],
   tenant: ['我要怎麼繳租？', '我這個月租金繳了沒？'],
-  manager: ['報修案件怎麼派？', '幫我改合約金額'],
+  manager: ['報修案件怎麼派？', '怎麼選擇 TaskGo 這個配合廠商？', '幫我改合約金額'],
 };
 
 function replyStatus(answered?: boolean, kind?: HelpChatResult['questionKind']): string {
@@ -489,7 +489,7 @@ function TryTab({ slug, roles }: { slug: string; roles: HelpRoleOption[] }) {
       </div>
       {err && <p style={{ color: '#B85454', fontSize: 13 }}>{err}</p>}
       <div style={{ display: 'flex', gap: 8 }}>
-        <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void send(); }} placeholder="例如：報修送出後要去哪裡看進度？" style={inputStyle} />
+        <input value={input} onChange={(e) => setInput(e.target.value)} placeholder="例如：報修送出後要去哪裡看進度？" style={inputStyle} />
         <Button variant="primary" disabled={busy || !input.trim()} onClick={() => void send()}>{busy ? '…' : '送出'}</Button>
       </div>
       <div style={{ ...cardBoxStyle, marginTop: 16 }}>

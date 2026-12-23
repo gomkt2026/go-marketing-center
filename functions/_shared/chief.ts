@@ -69,7 +69,7 @@ export async function buildChiefBrief(env: Env, brand: { id: string; name: strin
   if (brand.slug === 'homigo') {
     const { loadHomigoSearchConsole } = await import('./search-console');
     searchConsole = await loadHomigoSearchConsole(env);
-    if (searchConsole.gap) gaps.push(searchConsole.gap);
+    if (searchConsole.connected && searchConsole.gap) gaps.push(searchConsole.gap);
   }
   let advice: ChiefAdvice[] = [];
   if (gaps.length && metrics.published28 === 0) {

@@ -43,6 +43,29 @@ export function StackedPostsChart({ data }: { data: Array<{ label: string; publi
   );
 }
 
+export function CompareBarChart({
+  data,
+  labels,
+}: {
+  data: Array<{ name: string; published: number; impressions: number; comments: number }>;
+  labels?: { published?: string; impressions?: string; comments?: string };
+}) {
+  return (
+    <ResponsiveContainer>
+      <BarChart data={data} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
+        <CartesianGrid strokeDasharray="3 3" stroke="var(--color-border)" />
+        <XAxis dataKey="name" tick={{ fontSize: 11 }} />
+        <YAxis tick={{ fontSize: 11 }} />
+        <Tooltip contentStyle={tooltipStyle} />
+        <Legend wrapperStyle={{ fontSize: 12 }} />
+        <Bar dataKey="impressions" name={labels?.impressions ?? '曝光'} fill={CHART.primary} />
+        <Bar dataKey="published" name={labels?.published ?? '已發'} fill={CHART.accent} />
+        <Bar dataKey="comments" name={labels?.comments ?? '留言'} fill={CHART.secondary} />
+      </BarChart>
+    </ResponsiveContainer>
+  );
+}
+
 export function PlatformBarChart({ data }: { data: Array<{ platform: string; impressions: number; likes: number; comments: number }> }) {
   return (
     <ResponsiveContainer>

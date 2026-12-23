@@ -4,7 +4,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { chiefApi } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
-import { ChartCard, PlatformBarChart } from '@/components/charts/KpiCharts';
+import { ChartCard, CompareBarChart } from '@/components/charts/KpiCharts';
 
 export function PlatformChief() {
   const query = useAsyncData(() => chiefApi.platform(), []);
@@ -12,12 +12,18 @@ export function PlatformChief() {
   if (query.error && !query.data) return <ErrorState message={query.error} onRetry={query.reload} />;
   if (!query.data) return <LoadingState label="載入平台 Chief…" />;
 
-  const chart = query.data.organizations.map((org) => ({
-    platform: org.organization.name,
-    impressions: org.brands.reduce((n, item) => n + Number(item.metrics.impressions28 ?? 0), 0),
-    comments: org.brands.reduce((n, item) => n + Number(item.metrics.comments28 ?? 0), 0),
-    likes: org.brands.reduce((n, item) => n + Number(item.metrics.published28 ?? 0), 0),
-  }));
+  const chart = query.data.organizations
+    .map((org) => {
+      const withPerf = org.brands.filter((item) => item.metrics.impressions28 != null);
+      if (!withPerf.length) return null;
+      return {
+        name: org.organization.name,
+        impressions: withPerf.reduce((n, item) => n + Number(item.metrics.impressions28 ?? 0), 0),
+        comments: withPerf.reduce((n, item) => n + Number(item.metrics.comments28 ?? 0), 0),
+        published: org.brands.reduce((n, item) => n + Number(item.metrics.published28 ?? 0), 0),
+      };
+    })
+    .filter((item): item is { name: string; impressions: number; comments: number; published: number } => Boolean(item));
   const advice = (query.data.latest?.advice ?? query.data.advice ?? []) as Array<{ title: string; detail: string; evidence: string }>;
 
   return (
@@ -43,9 +49,13 @@ export function PlatformChief() {
         )}
       />
       <Card style={{ marginBottom: 16 }}>
-        <ChartCard title="各組織近 28 天曝光">
-          <PlatformBarChart data={chart} />
-        </ChartCard>
+        {chart.length ? (
+          <ChartCard title="各組織近 28 天曝光">
+            <CompareBarChart data={chart} />
+          </ChartCard>
+        ) : (
+          <p style={{ fontSize: 13, margin: 0 }}>資料不足，先不比較曝光。</p>
+        )}
       </Card>
       {query.data.gaps.length > 0 && (
         <Card style={{ marginBottom: 16 }}>

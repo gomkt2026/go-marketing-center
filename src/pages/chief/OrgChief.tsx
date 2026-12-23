@@ -4,7 +4,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { chiefApi, orgApi } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
-import { ChartCard, PlatformBarChart } from '@/components/charts/KpiCharts';
+import { ChartCard, CompareBarChart } from '@/components/charts/KpiCharts';
 
 export function OrgChief() {
   const orgsQuery = useAsyncData(() => orgApi.list(), []);
@@ -21,12 +21,15 @@ export function OrgChief() {
 
   const orgs = orgsQuery.data.organizations;
   const data = query.data;
-  const chart = (data?.brands ?? []).map((item) => ({
-    platform: item.brand.name,
-    impressions: item.metrics.impressions28 ?? 0,
-    comments: item.metrics.comments28 ?? 0,
-    likes: item.metrics.published28 ?? 0,
-  }));
+  const chart = (data?.brands ?? [])
+    .filter((item) => item.metrics.impressions28 != null)
+    .map((item) => ({
+      name: item.brand.name,
+      impressions: item.metrics.impressions28 ?? 0,
+      comments: item.metrics.comments28 ?? 0,
+      published: item.metrics.published28 ?? 0,
+    }));
+  const missing = (data?.brands ?? []).filter((item) => item.metrics.impressions28 == null);
 
   return (
     <div>
@@ -63,9 +66,18 @@ export function OrgChief() {
       {data && (
         <>
           <Card style={{ marginBottom: 16 }}>
-            <ChartCard title="旗下品牌近 28 天曝光">
-              <PlatformBarChart data={chart} />
-            </ChartCard>
+            {chart.length ? (
+              <ChartCard title="旗下品牌近 28 天曝光">
+                <CompareBarChart data={chart} />
+              </ChartCard>
+            ) : (
+              <p style={{ fontSize: 13, margin: 0 }}>資料不足，先不比較曝光。</p>
+            )}
+            {missing.length > 0 && (
+              <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '12px 0 0' }}>
+                資料不足：{missing.map((item) => item.brand.name).join('、')}
+              </p>
+            )}
           </Card>
           {data.gaps.length > 0 && (
             <Card style={{ marginBottom: 16 }}>

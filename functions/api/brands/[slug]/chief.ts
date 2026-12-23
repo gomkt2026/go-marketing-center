@@ -17,7 +17,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (brand.slug === 'homigo') {
     const { loadHomigoSearchConsole } = await import('../../../_shared/search-console');
     const searchConsole = await loadHomigoSearchConsole(context.env);
-    if (searchConsole.gap) snapshot.gaps.push(searchConsole.gap);
+    if (searchConsole.connected && searchConsole.gap) snapshot.gaps.push(searchConsole.gap);
     return json({
       ...snapshot,
       searchConsole,

@@ -31,7 +31,10 @@ export function BrandChief() {
   const metrics = query.data.metrics;
   const latest = query.data.latest;
   const advice = (latest?.advice ?? query.data.advice ?? []) as Array<{ title: string; detail: string; evidence: string }>;
-  const gaps = (latest?.gaps ?? query.data.gaps ?? []) as string[];
+  const gaps = [...new Set([
+    ...((query.data.gaps ?? []) as string[]),
+    ...(((latest?.gaps ?? []) as string[])),
+  ])].filter((gap) => !gap.includes('Search Console'));
 
   return (
     <div>

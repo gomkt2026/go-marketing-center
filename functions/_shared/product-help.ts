@@ -293,12 +293,44 @@ export function classifyHelpQuestion(question: string): HelpQuestionKind {
   return 'operation';
 }
 
-function pickDocs(docs: CsDocument[], query: string, pagePath?: string | null, limit = 3): CsDocument[] {
+function cannotDoPointer(roleLabel: string, question: string): string {
+  if (/(合約|租約|租金|金額|押金)/.test(question)) {
+    if (roleLabel.includes('代管')) {
+      return '我沒辦法直接幫你改合約金額。請先到指揮中心「退租中心」或合約相關畫面查看該租約。目前說明沒有寫能不能改某一筆合約金額。若仍要真人協助，請留下聯絡資料並說明原因。';
+    }
+    if (roleLabel.includes('房東')) {
+      return '我沒辦法直接幫你改合約金額。請先打開「更多 → 合約管理」查看該租約。目前說明沒有寫能不能改某一筆已建立合約的金額。若仍要真人協助，請留下聯絡資料並說明原因。';
+    }
+    if (roleLabel.includes('房客')) {
+      return '我沒辦法直接幫你改合約金額。請先到租約或合約相關畫面查看自己的租約內容。目前說明沒有寫能不能改某一筆合約金額。若仍要真人協助，請留下聯絡資料並說明原因。';
+    }
+  }
+  return `我沒辦法代你完成這件事。請用「${roleLabel}」身分到對應畫面自己查看或處理。若仍要真人協助，請留下聯絡資料並說明原因。`;
+}
+
+function pickDocs(
+  docs: CsDocument[],
+  query: string,
+  pagePath?: string | null,
+  limit = 3,
+  kind?: HelpQuestionKind,
+): CsDocument[] {
   if (!docs.length) return [];
+  const ignorePage = kind === 'cannot_do' || kind === 'personal';
   const ranked = docs
-    .map((d) => ({ d, s: scoreDocument(d, query, pagePath) }))
+    .map((d) => ({ d, s: scoreDocument(d, query, ignorePage ? null : pagePath) }))
     .sort((a, b) => b.s - a.s);
-  return ranked.filter((x) => x.s > 0).slice(0, limit).map((x) => x.d);
+  const picked = ranked.filter((x) => x.s > 0).slice(0, limit).map((x) => x.d);
+  if (kind === 'cannot_do' || kind === 'personal') {
+    const extra = ranked
+      .filter((x) => /(合約|租約|退租|租金|金額|押金)/.test(`${x.d.title}\n${x.d.extractedText ?? ''}`))
+      .map((x) => x.d);
+    for (const doc of extra) {
+      if (!picked.some((item) => item.id === doc.id)) picked.push(doc);
+      if (picked.length >= limit + 1) break;
+    }
+  }
+  return picked;
 }
 
 function clipDoc(doc: CsDocument, max = 5000): string {
@@ -337,7 +369,15 @@ export async function answerFromDocs(env: Env, params: {
     };
   }
 
-  const picked = pickDocs(params.docs, params.question, params.pagePath);
+  const picked = pickDocs(params.docs, params.question, params.pagePath, 3, kind);
+  if (kind === 'cannot_do') {
+    return {
+      answer: cannotDoPointer(params.roleLabel, params.question),
+      answered: false,
+      citations: picked.slice(0, 2).map((d) => ({ title: d.title })),
+      suggestedFollowups: followups,
+    };
+  }
   if (!picked.length) {
     return {
       answer: '這題我在目前的說明裡找不到對應步驟。請換個問法，或點「請客服聯繫我」。',
@@ -367,7 +407,7 @@ export async function answerFromDocs(env: Env, params: {
           '文件沒寫的功能、時效、金額、案件進度一律不准發明。',
           '不准查詢或假裝知道任何真實案件、合約、訂單、客戶資料。',
           '個人案件題只指路：告訴使用者去哪個畫面自己查看，不要回答某一筆已繳或未繳。',
-          '使用者請你代改資料時，先講系統哪裡可以改；若仍要真人協助，請他留下聯絡資料並說明原因。',
+          '使用者請你代改資料時，先講不能代做，再指出文件裡可查看或處理的畫面。文件沒寫能不能改某一筆時要說實話；若仍要真人協助，請他留下聯絡資料並說明原因。',
           '與系統無關的題目只說明無關，並給可改問的操作題，不要催留資。',
           '沒依據時 answered=false，並建議請客服聯繫。',
           '回傳 JSON:{"answer":"...","answered":true,"citations":[{"title":"文件標題"}],"suggestedFollowups":["後續可問"]}',

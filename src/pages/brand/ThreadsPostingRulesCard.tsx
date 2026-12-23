@@ -35,7 +35,7 @@ export function ThreadsPostingRulesCard({ slug }: { slug: string }) {
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
         到期安全網打開後，沒人批准到點仍會發。日常批准請到
         {' '}
-        <Link to={`/${slug}/contents?queue=threads`}>工作台</Link>
+        <Link to={slug === 'homigo' ? `/${slug}/workspace` : `/${slug}/contents?queue=threads`}>{slug === 'homigo' ? '總覽待確認' : '工作台'}</Link>
         。每檔主題在
         {' '}
         <Link to={`/${slug}/posting-times`}>發文時段</Link>

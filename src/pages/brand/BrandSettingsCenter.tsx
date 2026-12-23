@@ -22,7 +22,7 @@ import { ReviewAgentSettingsCard } from '@/pages/brand/ReviewAgentSettingsCard';
 
 const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
   { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
-  { id: 'draft_only', label: '只產草稿', hint: '照時段產稿，進待審，人按發布才出去。' },
+  { id: 'draft_only', label: '只產草稿', hint: '照時段產稿，等人確認後才出去。' },
   { id: 'auto', label: '全自動', hint: '品牌主審核完成前先不要開。現在請用只產草稿。' },
 ];
 

@@ -8,6 +8,7 @@ import { cacheGet, cacheSet, cacheKeys } from '../../../_shared/cache';
 import { toPressCoverage } from '../../../_shared/press';
 import { listBrandPostingSlots } from '../../../_shared/posting-slots';
 import { slotAtToday } from '../../../_shared/threads-slots';
+import { ensurePendingSchema } from '../../../_shared/pending-flow';
 
 const PLATFORM_LABEL: Record<string, string> = {
   facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', x: 'X',
@@ -159,7 +160,15 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   });
   const todayContents = asRows<{ platform: string; slot_at: string | null; status: string }>(bundle.today_contents);
   const histories = asRows<Record<string, unknown>>(bundle.histories);
-  const pendingCount = Number(bundle.pending_contents ?? 0);
+  let pendingCount = Number(bundle.pending_contents ?? 0);
+  if (slug === 'homigo') {
+    await ensurePendingSchema(context.env);
+    const pendingRowsNow = await sql`
+      SELECT COUNT(*)::int AS n FROM pending_confirmations
+      WHERE brand_id = ${brandId}::uuid AND status = 'pending'
+    `;
+    pendingCount = Number((pendingRowsNow[0] as { n?: number } | undefined)?.n ?? 0);
+  }
 
   const enabledSlots = slots.filter((s) => s.enabled);
   const filledKeys = new Set(

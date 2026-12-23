@@ -91,7 +91,7 @@ export function DonutChart({
   );
 }
 
-export function PipelineBarChart({ data }: { data: Array<{ name: string; published: number; scheduled: number; pending: number; failed: number }> }) {
+export function PipelineBarChart({ data, pendingLabel = '待審' }: { data: Array<{ name: string; published: number; scheduled: number; pending: number; failed: number }>; pendingLabel?: string }) {
   return (
     <ResponsiveContainer>
       <BarChart data={data} margin={{ top: 8, right: 8, left: -12, bottom: 0 }}>
@@ -102,7 +102,7 @@ export function PipelineBarChart({ data }: { data: Array<{ name: string; publish
         <Legend wrapperStyle={{ fontSize: 12 }} />
         <Bar dataKey="published" name="已發" stackId="a" fill={CHART.primary} />
         <Bar dataKey="scheduled" name="已排" stackId="a" fill={CHART.accent} />
-        <Bar dataKey="pending" name="待審" stackId="a" fill={CHART.secondary} />
+        <Bar dataKey="pending" name={pendingLabel} stackId="a" fill={CHART.secondary} />
         <Bar dataKey="failed" name="失敗" stackId="a" fill={CHART.danger} />
       </BarChart>
     </ResponsiveContainer>

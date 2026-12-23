@@ -135,7 +135,7 @@ export function PatrolSettingsCard({ slug, brandName }: { slug: string; brandNam
           <p style={{ fontSize: 13, margin: '6px 0 0', color: 'var(--color-text-muted)' }}>
             這裡設時段、關鍵字與上限。日常核准回覆請到
             {' '}
-            <Link to={`/${slug}/contents?queue=patrol`}>工作台</Link>
+            <Link to={slug === 'homigo' ? `/${slug}/thread-replies` : `/${slug}/contents?queue=patrol`}>{slug === 'homigo' ? '留言紀錄' : '工作台'}</Link>
             。回覆客人請到
             {' '}
             <Link to={`/${slug}/help`}>客服資料庫</Link>

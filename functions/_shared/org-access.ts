@@ -16,6 +16,12 @@ export async function orgIdsForUser(env: Env, user: AuthUser): Promise<string[]>
   return (rows as { organization_id: string }[]).map((r) => r.organization_id);
 }
 
+export async function canViewOrg(env: Env, user: AuthUser, organizationId: string): Promise<boolean> {
+  if (isSuperAdmin(user)) return true;
+  const ids = await orgIdsForUser(env, user);
+  return ids.includes(organizationId);
+}
+
 export async function canManageOrg(env: Env, user: AuthUser, organizationId: string): Promise<boolean> {
   if (isSuperAdmin(user)) return true;
   const sql = getSql(env);

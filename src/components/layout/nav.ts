@@ -172,6 +172,8 @@ export const otherItems: MenuItem[] = [
   { label: '品牌合作', path: '/collaborations', hideFor: ['bbbox'], adminOnly: true },
   { label: '時間軸', path: '/timeline', adminOnly: true },
   { label: '總覽 Dashboard', path: '/overview', end: true, hideFor: ['bbbox'], adminOnly: true },
+  { label: '組織 Chief', path: '/org-chief', end: true },
+  { label: '平台 Chief', path: '/chief', end: true, adminOnly: true },
   { label: '工班拍片', path: '/crew-video-requests', hideFor: ['bbbox'], adminOnly: true },
   { label: '匠城遊戲', path: '/settings/game', hideFor: ['bbbox'], adminOnly: true },
   { label: 'Threads 申請手冊', path: '/settings/meta-threads', adminOnly: true },

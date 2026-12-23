@@ -37,7 +37,13 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const slug = context.params.slug as string;
   try {
     const cached = await cacheGet<Record<string, unknown>>(context.env, cacheKeys.workspace(slug));
-    if (cached) return json(cached);
+    if (cached) {
+      if (slug === 'homigo') {
+        const { loadHomigoMcpStatus } = await import('../../../_shared/homigo-product-mcp');
+        return json({ ...cached, homigoStatus: await loadHomigoMcpStatus(context.env) });
+      }
+      return json(cached);
+    }
 
   const brand = await getBrandBySlug(context.env, slug);
   if (!brand) return error('Brand not found', 404);
@@ -271,6 +277,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     pressCoverages: (coverages as Record<string, unknown>[]).map(toPressCoverage),
   };
     await cacheSet(context.env, cacheKeys.workspace(slug), payload, 15);
+    if (slug === 'homigo') {
+      const { loadHomigoMcpStatus } = await import('../../../_shared/homigo-product-mcp');
+      return json({ ...payload, homigoStatus: await loadHomigoMcpStatus(context.env) });
+    }
     return json(payload);
   } catch (e) {
     return failLoad('workspace', e);

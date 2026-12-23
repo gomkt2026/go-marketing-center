@@ -1077,7 +1077,7 @@ export async function callAgentTool(
       const docs = await withProductHelp(env, () => loadPublishedDocsForRole(env, brandId, roleId));
       if (brandSlug === 'homigo') {
         const { loadHomigoGuideDocs } = await import('./homigo-product-mcp');
-        const guides = await loadHomigoGuideDocs(env, roleId);
+        const guides = await loadHomigoGuideDocs(env, roleId, roleId === 'manager' ? 'cc' : 'liff');
         for (const guide of guides) {
           docs.push({
             id: `mcp:${guide.title}`,

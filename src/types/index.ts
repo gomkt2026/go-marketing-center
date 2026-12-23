@@ -171,6 +171,16 @@ export interface BrandWorkspacePayload {
   failedItems: Array<{ id: string; title: string | null; platform: string; scheduledAt: string | null; lastLogDetail: string | null }>;
   histories: BrandHistory[];
   pressCoverages: PressCoverage[];
+  homigoStatus?: {
+    configured: boolean;
+    connected: boolean;
+    usingCache: boolean;
+    version: string | null;
+    lastCheckedAt: string | null;
+    lastOkAt: string | null;
+    lastError: string | null;
+    executorAgent: string | null;
+  };
 }
 
 export interface UsageTotals {

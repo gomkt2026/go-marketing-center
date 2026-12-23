@@ -55,6 +55,10 @@ export interface Env {
   /** Homigo 產品說明唯讀 MCP。未設定時客服只用資料庫。 */
   HOMIGO_PRODUCT_MCP_URL?: string;
   HOMIGO_PRODUCT_MCP_KEY?: string;
+  /** Homigo 官網 Search Console 資源網址 */
+  HOMIGO_GSC_SITE_URL?: string;
+  /** Search Console 唯讀 access token。未設定時 Chief 只標缺口。 */
+  GOOGLE_GSC_ACCESS_TOKEN?: string;
   TASKGO_INGEST_KEY?: string;
   WASHGO_INGEST_KEY?: string;
   /** X(Twitter) OAuth2 App 的 Client ID / Client Secret(Go 生態系共用帳號 token 續期用) */

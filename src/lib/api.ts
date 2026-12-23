@@ -2205,9 +2205,33 @@ export const chiefApi = {
     };
   }>(`/api/brands/${slug}/chief`),
   build: (slug: string) => request(`/api/brands/${slug}/chief`, { method: 'POST', body: '{}' }),
+  org: (organizationId: string) => request<{
+    organization: { id: string; slug: string; name: string };
+    brands: Array<{
+      brand: { id: string; slug: string; name: string };
+      metrics: { published28: number | null; failed28: number | null; impressions28: number | null; comments28: number | null };
+      gaps: string[];
+    }>;
+    gaps: string[];
+    advice?: Array<{ title: string; detail: string; evidence: string }>;
+    latest: null | { advice?: Array<{ title: string; detail: string; evidence: string }> };
+  }>(`/api/organizations/${organizationId}/chief`),
+  buildOrg: (organizationId: string) => request(`/api/organizations/${organizationId}/chief`, { method: 'POST', body: '{}' }),
+  platform: () => request<{
+    organizations: Array<{
+      organization: { id: string; slug: string; name: string };
+      brands: Array<{ metrics: { published28: number | null; impressions28: number | null; comments28: number | null } }>;
+      gaps: string[];
+    }>;
+    gaps: string[];
+    advice?: Array<{ title: string; detail: string; evidence: string }>;
+    latest: null | { advice?: Array<{ title: string; detail: string; evidence: string }> };
+  }>('/api/chief'),
+  buildPlatform: () => request('/api/chief', { method: 'POST', body: '{}' }),
 };
 
 export const orgApi = {
+  list: () => request<{ organizations: Organization[] }>('/api/organizations'),
   members: (organizationId: string) =>
     request<{ members: Array<{ userId: string; role: string; displayName: string; username: string | null; email: string }> }>(
       `/api/organizations/${organizationId}/members`,

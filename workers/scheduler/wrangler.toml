@@ -1,6 +1,7 @@
 # 排程 Worker:市場情報自動蒐集 + Threads 趨勢草稿 + 媒體清理
 # 部署:cd workers/scheduler && wrangler deploy
 # secrets:wrangler secret put DATABASE_URL / OPENAI_API_KEY / ANTHROPIC_API_KEY / LINE_OPS_CHANNEL_ACCESS_TOKEN
+# Homigo 產品說明同步另需 HOMIGO_PRODUCT_MCP_URL / HOMIGO_PRODUCT_MCP_KEY
 name = "go-marketing-scheduler"
 main = "src/index.ts"
 compatibility_date = "2026-09-22"
@@ -26,7 +27,7 @@ head_sampling_rate = 1
 #    選題來自素材／新聞／時事／知識／主題庫，通過官網規範才直接發布，不進待審。）
 # 每週一、四 23:00 UTC(台灣週二、五 07:00):生成 Podcast 逐字稿(語音由人工在後台觸發)
 # 每 6 小時整點 UTC(台灣 08:00 / 14:00 / 20:00 / 02:00):行銷中心晨會。02:00 只留方向。
-crons = ["15 */3 * * *", "45 * * * *", "*/30 * * * *", "30 18 * * *", "0 23 * * 1,4", "0 0,6,12,18 * * *"]
+crons = ["15 */3 * * *", "45 * * * *", "*/30 * * * *", "*/10 * * * *", "30 18 * * *", "0 23 * * 1,4", "0 0,6,12,18 * * *"]
 
 [[r2_buckets]]
 binding = "MEDIA"

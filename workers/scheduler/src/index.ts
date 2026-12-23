@@ -1768,6 +1768,13 @@ export default {
       case '45 * * * *':
         ctx.waitUntil(generateSignalDrafts(env));
         break;
+      case '*/10 * * * *':
+        ctx.waitUntil(
+          import('../../../functions/_shared/homigo-product-mcp')
+            .then(({ syncHomigoProductDocs }) => syncHomigoProductDocs(env, { force: false }))
+            .catch((e) => console.error('[homigo-mcp] 版本核對失敗', e)),
+        );
+        break;
       case '*/30 * * * *':
         ctx.waitUntil(halfHourlyDispatch(env));
         if (new Date().getUTCMinutes() >= 15 && new Date().getUTCMinutes() < 45) {
@@ -1823,6 +1830,10 @@ export default {
       if (task === 'podcast') return createPodcastEpisode(env);
       if (task === 'seo') return runSeoAutoPublish(env);
       if (task === 'office') return runOfficeStandup(env);
+      if (task === 'homigo-mcp') {
+        const { syncHomigoProductDocs } = await import('../../../functions/_shared/homigo-product-mcp');
+        return syncHomigoProductDocs(env, { force: true });
+      }
       if (task === 'shorts') {
         const slugs = (await listAutoPostSlugs(env)).filter(hasSystemShorts);
         for (const slug of slugs) {
@@ -1832,12 +1843,12 @@ export default {
       }
       return null;
     };
-    const known = ['collect', 'press', 'drafts', 'threads', 'offtopic', 'replies', 'themes', 'catchup', 'ecosystem', 'ecosystem-x', 'publish', 'cleanup', 'podcast', 'refresh-tokens', 'refresh-x-tokens', 'insights', 'learn', 'seo', 'shorts', 'office'];
+    const known = ['collect', 'press', 'drafts', 'threads', 'offtopic', 'replies', 'themes', 'catchup', 'ecosystem', 'ecosystem-x', 'publish', 'cleanup', 'podcast', 'refresh-tokens', 'refresh-x-tokens', 'insights', 'learn', 'seo', 'shorts', 'office', 'homigo-mcp'];
     if (!task || !known.includes(task)) {
       return new Response(`task 必須為 ${known.join(' / ')}`, { status: 400 });
     }
     // catchup / 生成必須等做完:waitUntil 在 HTTP 回應後約 30 秒就會被取消,補檔會做到一半被砍
-    const awaitTasks = ['catchup', 'threads', 'offtopic', 'themes', 'publish', 'seo', 'shorts', 'office'];
+    const awaitTasks = ['catchup', 'threads', 'offtopic', 'themes', 'publish', 'seo', 'shorts', 'office', 'homigo-mcp'];
     if (awaitTasks.includes(task)) {
       try {
         await run();

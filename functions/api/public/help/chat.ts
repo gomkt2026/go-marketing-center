@@ -72,7 +72,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const docs = await loadPublishedDocsForRole(context.env, brand.id, role);
   if (slug === 'homigo') {
     const { loadHomigoGuideDocs } = await import('../../../_shared/homigo-product-mcp');
-    const guides = await loadHomigoGuideDocs(context.env, role);
+    const guides = await loadHomigoGuideDocs(context.env, role, source);
     for (const guide of guides) {
       docs.push({
         id: `mcp:${guide.title}`,

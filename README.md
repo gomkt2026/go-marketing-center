@@ -49,6 +49,7 @@
 
 | 文件 | 內容 |
 |---|---|
+| [00-system-architecture.md](docs/00-system-architecture.md) | 現況整體架構（技術層、產品模組、排程、整合） |
 | [01-principles.md](docs/01-principles.md) | 核心價值與七大第一性原則 |
 | [02-domain-model.md](docs/02-domain-model.md) | Domain Model 與 Entity 關係 |
 | [03-database.md](docs/03-database.md) | 資料庫架構說明 |

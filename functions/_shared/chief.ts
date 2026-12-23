@@ -65,6 +65,12 @@ export async function loadChiefMetrics(env: Env, brandId: string): Promise<{ met
 
 export async function buildChiefBrief(env: Env, brand: { id: string; name: string; slug: string }) {
   const { metrics, gaps } = await loadChiefMetrics(env, brand.id);
+  let searchConsole: Awaited<ReturnType<typeof import('./search-console').loadHomigoSearchConsole>> | null = null;
+  if (brand.slug === 'homigo') {
+    const { loadHomigoSearchConsole } = await import('./search-console');
+    searchConsole = await loadHomigoSearchConsole(env);
+    if (searchConsole.gap) gaps.push(searchConsole.gap);
+  }
   let advice: ChiefAdvice[] = [];
   if (gaps.length && metrics.published28 === 0) {
     advice = [{
@@ -82,7 +88,7 @@ export async function buildChiefBrief(env: Env, brand: { id: string; name: strin
           },
           {
             role: 'user',
-            content: JSON.stringify({ brand: brand.name, metrics, gaps }),
+            content: JSON.stringify({ brand: brand.name, metrics, gaps, searchConsole }),
           },
         ],
         maxTokens: 1200,
@@ -117,5 +123,109 @@ export async function buildChiefBrief(env: Env, brand: { id: string; name: strin
       ${JSON.stringify(advice)}::jsonb
     )
   `;
-  return { metrics, gaps, advice, model };
+  return { metrics, gaps, advice, model, searchConsole };
+}
+
+export async function loadOrgChiefSnapshot(env: Env, organizationId: string) {
+  const sql = getSql(env);
+  const orgRows = await sql`SELECT id, slug, name FROM organizations WHERE id = ${organizationId}::uuid LIMIT 1`;
+  const org = orgRows[0] as { id: string; slug: string; name: string } | undefined;
+  if (!org) return null;
+  const brands = await sql`
+    SELECT id, slug, name FROM brands
+    WHERE organization_id = ${organizationId}::uuid AND is_active = true
+    ORDER BY name
+  `;
+  const brandRows = brands as Array<{ id: string; slug: string; name: string }>;
+  const items = [];
+  const gaps: string[] = [];
+  for (const brand of brandRows) {
+    const snapshot = await loadChiefMetrics(env, brand.id);
+    items.push({ brand, ...snapshot });
+    if (snapshot.gaps.length) gaps.push(`${brand.name}：${snapshot.gaps.join(' ')}`);
+  }
+  if (!brandRows.length) gaps.push('這個組織還沒有啟用中的品牌。');
+  return { organization: org, brands: items, gaps };
+}
+
+export async function buildOrgChiefBrief(env: Env, organizationId: string) {
+  const snapshot = await loadOrgChiefSnapshot(env, organizationId);
+  if (!snapshot) throw new Error('找不到這個組織');
+  const metrics = {
+    brandCount: snapshot.brands.length,
+    published28: snapshot.brands.reduce((n, item) => n + Number(item.metrics.published28 ?? 0), 0),
+    failed28: snapshot.brands.reduce((n, item) => n + Number(item.metrics.failed28 ?? 0), 0),
+  };
+  let advice: ChiefAdvice[] = [];
+  if (snapshot.gaps.length && metrics.published28 === 0) {
+    advice = [{ title: '資料不足，先不要下結論', detail: '組織內品牌缺少足夠成效資料。', evidence: snapshot.gaps.join(' ') }];
+  } else {
+    try {
+      const result = await aiChatJson<{ advice?: ChiefAdvice[] }>(env, 'chief', {
+        messages: [
+          { role: 'system', content: '你是組織行銷 Chief。只能比較旗下品牌的真實數字。資料不足就明講。用繁體中文。回 JSON：{"advice":[{"title":"","detail":"","evidence":""}]}' },
+          { role: 'user', content: JSON.stringify(snapshot) },
+        ],
+        maxTokens: 1200,
+      });
+      advice = Array.isArray(result.advice) ? result.advice.slice(0, 5) : [];
+    } catch (e) {
+      snapshot.gaps.push(e instanceof Error ? e.message : 'Chief 模型暫時無法產生建議');
+    }
+  }
+  const sql = getSql(env);
+  const modelRows = await sql`SELECT model FROM ai_model_settings WHERE purpose = 'chief' LIMIT 1`.catch(() => []);
+  const model = (modelRows[0] as { model?: string } | undefined)?.model ?? 'claude-opus-5-6';
+  await sql`
+    INSERT INTO chief_briefs (organization_id, model, metrics, gaps, advice)
+    VALUES (${organizationId}::uuid, ${model}, ${JSON.stringify({ ...metrics, brands: snapshot.brands })}::jsonb, ${JSON.stringify(snapshot.gaps)}::jsonb, ${JSON.stringify(advice)}::jsonb)
+  `;
+  return { ...snapshot, metrics, advice, model };
+}
+
+export async function loadPlatformChiefSnapshot(env: Env) {
+  const sql = getSql(env);
+  const orgs = await sql`SELECT id, slug, name FROM organizations ORDER BY name`;
+  const items = [];
+  const gaps: string[] = [];
+  for (const org of orgs as Array<{ id: string; slug: string; name: string }>) {
+    const snapshot = await loadOrgChiefSnapshot(env, org.id);
+    if (!snapshot) continue;
+    items.push(snapshot);
+    if (snapshot.gaps.length) gaps.push(`${org.name}：${snapshot.gaps.join(' ')}`);
+  }
+  return { organizations: items, gaps };
+}
+
+export async function buildPlatformChiefBrief(env: Env) {
+  const snapshot = await loadPlatformChiefSnapshot(env);
+  const metrics = {
+    organizationCount: snapshot.organizations.length,
+    published28: snapshot.organizations.reduce((n, org) => n + org.brands.reduce((m, item) => m + Number(item.metrics.published28 ?? 0), 0), 0),
+  };
+  let advice: ChiefAdvice[] = [];
+  if (snapshot.gaps.length && metrics.published28 === 0) {
+    advice = [{ title: '資料不足，先不要下結論', detail: '平台缺少足夠成效資料。', evidence: snapshot.gaps.join(' ') }];
+  } else {
+    try {
+      const result = await aiChatJson<{ advice?: ChiefAdvice[] }>(env, 'chief', {
+        messages: [
+          { role: 'system', content: '你是平台行銷 Chief。只能比較各組織的真實數字。資料不足就明講。用繁體中文。回 JSON：{"advice":[{"title":"","detail":"","evidence":""}]}' },
+          { role: 'user', content: JSON.stringify(snapshot) },
+        ],
+        maxTokens: 1200,
+      });
+      advice = Array.isArray(result.advice) ? result.advice.slice(0, 5) : [];
+    } catch (e) {
+      snapshot.gaps.push(e instanceof Error ? e.message : 'Chief 模型暫時無法產生建議');
+    }
+  }
+  const sql = getSql(env);
+  const modelRows = await sql`SELECT model FROM ai_model_settings WHERE purpose = 'chief' LIMIT 1`.catch(() => []);
+  const model = (modelRows[0] as { model?: string } | undefined)?.model ?? 'claude-opus-5-6';
+  await sql`
+    INSERT INTO chief_briefs (model, metrics, gaps, advice)
+    VALUES (${model}, ${JSON.stringify({ ...metrics, organizations: snapshot.organizations })}::jsonb, ${JSON.stringify(snapshot.gaps)}::jsonb, ${JSON.stringify(advice)}::jsonb)
+  `;
+  return { ...snapshot, metrics, advice, model };
 }

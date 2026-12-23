@@ -105,6 +105,28 @@ export function BrandWorkspace() {
         <StatCard label="近 28 天曝光" value={data.last28?.impressions ?? 0} delay={0.09} />
       </div>
 
+      {brand.slug === 'homigo' && data.homigoStatus && (
+        <Card style={{ marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>連線狀態</div>
+          <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+            <span>目前執行端：{data.homigoStatus.executorAgent === 'muse' ? 'Muse' : 'Grokbot'}</span>
+            <span>
+              Homigo 產品說明：
+              {!data.homigoStatus.configured
+                ? '尚未設定'
+                : data.homigoStatus.connected
+                  ? `已連線${data.homigoStatus.version ? ` · ${data.homigoStatus.version}` : ''}`
+                  : data.homigoStatus.usingCache
+                    ? 'MCP 中斷，使用最後一版說明'
+                    : '尚未同步'}
+            </span>
+          </div>
+          {data.homigoStatus.lastError && !data.homigoStatus.connected && (
+            <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '8px 0 0' }}>{data.homigoStatus.lastError}</p>
+          )}
+        </Card>
+      )}
+
       {brand.slug === 'homigo' && (
         <Card style={{ marginBottom: 16 }}>
           <div style={{ fontWeight: 700, marginBottom: 8 }}>待確認</div>
@@ -148,6 +170,23 @@ export function BrandWorkspace() {
                   }}
                 >
                   核准
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={deciding === item.id}
+                  onClick={async () => {
+                    const comment = window.prompt('請寫要修改的地方');
+                    if (comment == null) return;
+                    setDeciding(item.id);
+                    try {
+                      await pendingApi.decide(brand.slug, item.id, 'revise', comment.trim() || '請修改後再送');
+                      pendingQuery.reload();
+                    } finally {
+                      setDeciding(null);
+                    }
+                  }}
+                >
+                  修改
                 </Button>
                 <Button
                   variant="secondary"

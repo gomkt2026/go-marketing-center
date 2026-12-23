@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../../../_shared/env';
-import { requireAuth } from '../../../../../_shared/auth';
+import { requireAuth, requireBrandAccess, requireReviewRole } from '../../../../../_shared/auth';
 import { getSql } from '../../../../../_shared/db';
 import { getBrandBySlug } from '../../../../../_shared/queries';
 import { rowToCamel } from '../../../../../_shared/case';
@@ -15,6 +15,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const id = context.params.id as string;
   const brand = await getBrandBySlug(context.env, slug);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
+  const roleCheck = requireReviewRole(auth);
+  if (roleCheck !== true) return roleCheck;
 
   const body = await context.request.json().catch(() => ({})) as {
     action?: 'approve' | 'dismiss';

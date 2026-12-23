@@ -14,7 +14,24 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const access = requireBrandAccess(auth, brand.id);
   if (access !== true) return access;
   const snapshot = await loadChiefMetrics(context.env, brand.id);
-  const sql = getSql(context.env);
+  if (brand.slug === 'homigo') {
+    const { loadHomigoSearchConsole } = await import('../../../_shared/search-console');
+    const searchConsole = await loadHomigoSearchConsole(context.env);
+    if (searchConsole.gap) snapshot.gaps.push(searchConsole.gap);
+    return json({
+      ...snapshot,
+      searchConsole,
+      latest: await latestBrief(context.env, brand.id),
+    });
+  }
+  return json({
+    ...snapshot,
+    latest: await latestBrief(context.env, brand.id),
+  });
+};
+
+async function latestBrief(env: Env, brandId: string) {
+  const sql = getSql(env);
   await sql`
     CREATE TABLE IF NOT EXISTS chief_briefs (
       id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -30,7 +47,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const latest = await sql`
     SELECT model, metrics, gaps, advice, created_at
     FROM chief_briefs
-    WHERE brand_id = ${brand.id}::uuid
+    WHERE brand_id = ${brandId}::uuid
     ORDER BY created_at DESC
     LIMIT 1
   `.catch(() => []);
@@ -41,11 +58,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
     return value;
   };
-  return json({
-    ...snapshot,
-    latest: row ? { ...row, metrics: parse(row.metrics), gaps: parse(row.gaps), advice: parse(row.advice) } : null,
-  });
-};
+  return row ? { ...row, metrics: parse(row.metrics), gaps: parse(row.gaps), advice: parse(row.advice) } : null;
+}
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);

@@ -15,6 +15,8 @@ import { LocaleProvider, useCopy } from '@/pages/public/locale';
 const Dashboard = lazyPage(() => import('@/pages/Dashboard'), 'Dashboard');
 const BrandWorkspace = lazyPage(() => import('@/pages/brand/BrandWorkspace'), 'BrandWorkspace');
 const BrandChief = lazyPage(() => import('@/pages/brand/BrandChief'), 'BrandChief');
+const OrgChief = lazyPage(() => import('@/pages/chief/OrgChief'), 'OrgChief');
+const PlatformChief = lazyPage(() => import('@/pages/chief/PlatformChief'), 'PlatformChief');
 const BbboxCenter = lazyPage(() => import('@/pages/brand/BbboxCenter'), 'BbboxCenter');
 const BrandIntelligence = lazyPage(() => import('@/pages/brand/BrandIntelligence'), 'BrandIntelligence');
 const MarketIntelligence = lazyPage(() => import('@/pages/brand/MarketIntelligence'), 'MarketIntelligence');
@@ -126,6 +128,8 @@ function AppRoutes() {
         <Route path="/home" element={<HomeRedirect />} />
         <Route path="/office" element={<AdminOnly><Office /></AdminOnly>} />
         <Route path="/overview" element={<AdminOnly><Dashboard /></AdminOnly>} />
+        <Route path="/org-chief" element={<OrgChief />} />
+        <Route path="/chief" element={<AdminOnly><PlatformChief /></AdminOnly>} />
         <Route path="/agents" element={<AgentConsole />} />
         <Route path="/trending" element={<Trending />} />
         <Route path="/:brand/trending" element={<Trending />} />

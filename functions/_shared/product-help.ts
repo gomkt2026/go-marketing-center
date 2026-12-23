@@ -277,6 +277,16 @@ export function suggestedQuestions(docs: CsDocument[], limit = 5): string[] {
   return out.slice(0, limit);
 }
 
+export type HelpQuestionKind = 'unrelated' | 'personal' | 'cannot_do' | 'operation';
+
+export function classifyHelpQuestion(question: string): HelpQuestionKind {
+  const q = question.trim();
+  if (/(股價|天氣|匯率|樂透|運勢|新聞頭條|今天吃什麼|明星八卦)/.test(q)) return 'unrelated';
+  if (/(幫我改|幫我刪|幫我取消|幫我核准|幫我通過|代我)/.test(q)) return 'cannot_do';
+  if (/(繳了沒|繳了嗎|有沒有繳|這個月.*繳|我的租金|我的合約|案件進度|我這間|我的房子.*繳)/.test(q)) return 'personal';
+  return 'operation';
+}
+
 function pickDocs(docs: CsDocument[], query: string, pagePath?: string | null, limit = 3): CsDocument[] {
   if (!docs.length) return [];
   const ranked = docs
@@ -299,6 +309,19 @@ export async function answerFromDocs(env: Env, params: {
   history: { role: string; content: string }[];
   docs: CsDocument[];
 }): Promise<{ answer: string; answered: boolean; citations: HelpCitation[]; suggestedFollowups: string[] }> {
+  const kind = classifyHelpQuestion(params.question);
+  const followups = suggestedQuestions(params.docs, 3);
+
+  if (kind === 'unrelated') {
+    const examples = followups.length ? followups.join('、') : '系統要怎麼操作';
+    return {
+      answer: `這題與系統操作無關。你可以改問：${examples}。`,
+      answered: false,
+      citations: [],
+      suggestedFollowups: followups,
+    };
+  }
+
   if (!params.docs.length) {
     return {
       answer: `這題我還沒有「${params.roleLabel}」的說明文件。請改問操作步驟，或點「請客服聯繫我」留下聯絡方式。`,
@@ -314,7 +337,7 @@ export async function answerFromDocs(env: Env, params: {
       answer: '這題我在目前的說明裡找不到對應步驟。請換個問法，或點「請客服聯繫我」。',
       answered: false,
       citations: [],
-      suggestedFollowups: suggestedQuestions(params.docs, 3),
+      suggestedFollowups: followups,
     };
   }
   const context = picked.map((d) => clipDoc(d)).join('\n\n----\n\n');
@@ -337,6 +360,9 @@ export async function answerFromDocs(env: Env, params: {
           '只用下面提供的客服文件回答「怎麼操作」。繁中、口語、步驟化。',
           '文件沒寫的功能、時效、金額、案件進度一律不准發明。',
           '不准查詢或假裝知道任何真實案件、合約、訂單、客戶資料。',
+          '個人案件題只指路：告訴使用者去哪個畫面自己查看，不要回答某一筆已繳或未繳。',
+          '使用者請你代改資料時，先講系統哪裡可以改；若仍要真人協助，請他留下聯絡資料並說明原因。',
+          '與系統無關的題目只說明無關，並給可改問的操作題，不要催留資。',
           '沒依據時 answered=false，並建議請客服聯繫。',
           '回傳 JSON:{"answer":"...","answered":true,"citations":[{"title":"文件標題"}],"suggestedFollowups":["後續可問"]}',
         ].join('\n'),
@@ -347,6 +373,7 @@ export async function answerFromDocs(env: Env, params: {
           params.pagePath ? `使用者目前頁面:${params.pagePath}` : '',
           historyLines ? `最近對話:\n${historyLines}` : '',
           `問題:${params.question}`,
+          `題型:${kind}`,
           '',
           '可引用的客服文件:',
           context,

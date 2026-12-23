@@ -53,6 +53,14 @@ function interactionsOf(perf: { likes?: number; comments?: number; shares?: numb
   return Number(perf.likes ?? 0) + Number(perf.comments ?? 0) + Number(perf.shares ?? 0) + Number(perf.saves ?? 0) + Number(perf.clicks ?? 0);
 }
 
+function isQuietPost(post: AnalyticsPost) {
+  return Boolean(post.perf) && interactionsOf(post.perf) === 0;
+}
+
+function isVisiblePost(post: AnalyticsPost) {
+  return !isQuietPost(post);
+}
+
 function doMore(record: LearningRecord): string[] {
   return record.supportingData?.doMore ?? record.supportingData?.do_more ?? [];
 }
@@ -139,6 +147,7 @@ export function Analytics() {
   const [message, setMessage] = useState<string | null>(null);
   const [editingJob, setEditingJob] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [quietOpen, setQuietOpen] = useState(false);
   const autoSyncRef = useRef(false);
 
   async function syncUntilDone() {
@@ -162,11 +171,13 @@ export function Analytics() {
     return `已自動同步 ${synced} 篇${failNote}${more}`;
   }
 
-  const posts = useMemo(() => {
+  const chartPosts = useMemo(() => {
     const list = data?.posts ?? [];
     if (platform === 'all') return list;
     return list.filter((p) => p.job.platform === platform);
   }, [data, platform]);
+  const posts = useMemo(() => chartPosts.filter(isVisiblePost), [chartPosts]);
+  const quietPosts = useMemo(() => (data?.posts ?? []).filter(isQuietPost), [data]);
 
   /** 爆款倍數 = 這篇觀看 ÷ 同平台貼文觀看中位數（instagram-agent-skill 的 outlier 算法）。 */
   const medianByPlatform = useMemo(() => {
@@ -205,7 +216,8 @@ export function Analytics() {
   if (error || !data) return <ErrorState message={error ?? '載入失敗'} onRetry={reload} />;
 
   const { totals, totalsAll, publishedCount, syncedCount, suggestions } = data;
-  const platforms = Array.from(new Set((data.posts ?? []).map((p) => p.job.platform)));
+  const visibleAll = (data.posts ?? []).filter(isVisiblePost);
+  const platforms = Array.from(new Set(visibleAll.map((p) => p.job.platform)));
 
   async function run(label: string, fn: () => Promise<string>) {
     setBusy(label);
@@ -272,6 +284,26 @@ export function Analytics() {
           <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '8px 0 0' }}>
             已回收 {data.quality.synced} 篇 · 有互動 {data.quality.engagedPosts} 篇 · 完全沒互動 {data.quality.zeroEngagement} 篇 · 尚未回收 {data.quality.unsynced} 篇 · 總互動 {data.quality.interactions}
           </p>
+          {quietPosts.length > 0 && (
+            <div style={{ marginTop: 10 }}>
+              <Button variant="secondary" onClick={() => setQuietOpen((open) => !open)}>
+                {quietOpen ? '收起這些文章' : '看這些文章'}
+              </Button>
+              {quietOpen && (
+                <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
+                  {quietPosts.map((post) => (
+                    <div key={post.job.id} style={{ fontSize: 13, padding: '8px 0', borderTop: '1px solid var(--color-border)' }}>
+                      <div style={{ fontWeight: 600 }}>{post.content.title || '未命名貼文'}</div>
+                      <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>
+                        {platformLabel[post.job.platform] ?? post.job.platform}
+                        {post.job.publishedAt ? ` · ${new Date(post.job.publishedAt).toLocaleString('zh-TW')}` : ''}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </Card>
       )}
 
@@ -280,7 +312,7 @@ export function Analytics() {
           <ChartCard title="近 28 天曝光／互動趨勢">
             <TrendLineChart data={(() => {
               const map = new Map<string, { impressions: number; likes: number; comments: number }>();
-              for (const post of posts) {
+              for (const post of chartPosts) {
                 if (!post.recent || !post.job.publishedAt || !post.perf) continue;
                 const key = post.job.publishedAt.slice(5, 10);
                 const cur = map.get(key) ?? { impressions: 0, likes: 0, comments: 0 };
@@ -297,7 +329,7 @@ export function Analytics() {
           <ChartCard title="平台互動分布">
             <PlatformBarChart data={(() => {
               const map = new Map<string, { impressions: number; likes: number; comments: number }>();
-              for (const post of posts) {
+              for (const post of chartPosts) {
                 if (!post.perf) continue;
                 const key = platformLabel[post.job.platform] ?? post.job.platform;
                 const cur = map.get(key) ?? { impressions: 0, likes: 0, comments: 0 };
@@ -383,10 +415,10 @@ export function Analytics() {
 
       <Tabs
         tabs={[
-          { id: 'all', label: `全部 ${data.posts.length}` },
+          { id: 'all', label: `全部 ${visibleAll.length}` },
           ...platforms.map((p) => ({
             id: p,
-            label: `${platformLabel[p] ?? p} ${data.posts.filter((x) => x.job.platform === p).length}`,
+            label: `${platformLabel[p] ?? p} ${visibleAll.filter((x) => x.job.platform === p).length}`,
           })),
         ]}
         active={platform}
@@ -426,7 +458,7 @@ export function Analytics() {
                       if (!median || multiple < 1.5) return null;
                       return <Badge tone={multiple >= 3 ? 'danger' : 'accent'}>爆款 {multiple.toFixed(1)} 倍</Badge>;
                     })()}
-                    {interactionsOf(perf) > 0 ? `互動率 ${formatRate(perf.engagementRate)}` : '沒有可學習的互動'}
+                    {`互動率 ${formatRate(perf.engagementRate)}`}
                   </span>
                 ) : (
                   <Badge tone="accent">尚未回收</Badge>
@@ -490,7 +522,11 @@ export function Analytics() {
         })}
         {posts.length === 0 && (
           <Card>
-            <p>這個品牌還沒有已發布貼文。確認並發布後，就會出現在這裡。</p>
+            <p>
+              {(data.posts ?? []).length === 0
+                ? '這個品牌還沒有已發布貼文。確認並發布後，就會出現在這裡。'
+                : '目前沒有可看的互動貼文。沒有互動的文章收在上方詳情。'}
+            </p>
           </Card>
         )}
       </div>

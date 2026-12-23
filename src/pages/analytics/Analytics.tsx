@@ -325,14 +325,18 @@ export function Analytics() {
         </p>
       )}
 
-      {suggestions.length > 0 && (
+      {suggestions.length > 0 && data.quality?.canLearn === false && (
+        <Card style={{ marginBottom: 20 }}>
+          <strong>舊的操盤建議先停用</strong>
+          <p style={{ fontSize: 13, margin: '8px 0 0', lineHeight: 1.7 }}>
+            目前有 {suggestions.length} 則待核准建議，但互動樣本不夠，這些內容不能回寫去影響之後寫稿。等有足夠按讚、留言或收藏後再產生新建議。
+          </p>
+        </Card>
+      )}
+
+      {suggestions.length > 0 && data.quality?.canLearn !== false && (
         <div style={{ display: 'grid', gap: 12, marginBottom: 20 }}>
           <h2 style={{ fontSize: 16 }}>待核准的操盤建議</h2>
-          {data.quality?.canLearn === false && (
-            <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
-              下面這些建議是舊規則產出的。目前互動樣本不夠，核准前請先看它有沒有引用真實按讚、留言或收藏。
-            </p>
-          )}
           {suggestions.map((s) => (
             <Card key={s.id} style={{ background: 'var(--color-primary-soft)', border: 'none' }}>
               <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>

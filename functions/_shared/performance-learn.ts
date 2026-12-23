@@ -83,8 +83,8 @@ async function loadSyncedPosts(env: Env, brandId: string): Promise<PostSnapshot[
     WHERE c.brand_id = ${brandId}::uuid
       AND pj.status = 'published'
       AND pj.published_at >= now() - interval '28 days'
-    ORDER BY pr.engagement_rate DESC NULLS LAST
-    LIMIT 24
+    ORDER BY pj.published_at DESC NULLS LAST
+    LIMIT 100
   `;
   return (rows as Record<string, unknown>[]).map((r) => ({
     contentId: String(r.content_id),

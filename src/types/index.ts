@@ -970,6 +970,17 @@ export interface AnalyticsPayload {
   totalsAll?: { impressions: number; clicks: number; comments: number; shares: number; saves: number; likes: number };
   publishedCount: number;
   syncedCount: number;
+  quality?: {
+    published: number;
+    synced: number;
+    unsynced: number;
+    zeroEngagement: number;
+    engagedPosts: number;
+    interactions: number;
+    impressions: number;
+    canLearn: boolean;
+    reason: string;
+  };
 }
 
 // ============================================================================

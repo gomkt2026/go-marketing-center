@@ -48,6 +48,11 @@ function formatRate(rate: number): string {
   return `${(Number(rate) * 100).toFixed(2)}%`;
 }
 
+function interactionsOf(perf: { likes?: number; comments?: number; shares?: number; saves?: number; clicks?: number } | null | undefined) {
+  if (!perf) return 0;
+  return Number(perf.likes ?? 0) + Number(perf.comments ?? 0) + Number(perf.shares ?? 0) + Number(perf.saves ?? 0) + Number(perf.clicks ?? 0);
+}
+
 function doMore(record: LearningRecord): string[] {
   return record.supportingData?.doMore ?? record.supportingData?.do_more ?? [];
 }
@@ -168,7 +173,7 @@ export function Analytics() {
     const groups = new Map<string, number[]>();
     for (const p of data?.posts ?? []) {
       const views = Number(p.perf?.impressions ?? 0);
-      if (views <= 0) continue;
+      if (views <= 0 || interactionsOf(p.perf) <= 0) continue;
       const list = groups.get(p.job.platform) ?? [];
       list.push(views);
       groups.set(p.job.platform, list);
@@ -219,7 +224,9 @@ export function Analytics() {
     <div>
       <PageHeader
         title={`${brand.name} 成效分析`}
-        subtitle="排程每 3 小時自動回收成效;進頁也會一次補齊尚未回收的貼文,不用一直按同步"
+        subtitle={brand.slug === 'homigo'
+          ? '先看資料能不能用。曝光高、互動接近 0，就不能拿來學習或決定下次寫什麼。'
+          : '排程每 3 小時自動回收成效;進頁也會一次補齊尚未回收的貼文,不用一直按同步'}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button
@@ -231,14 +238,14 @@ export function Analytics() {
             </Button>
             <Button
               variant="primary"
-              disabled={busy !== null}
+              disabled={busy !== null || data.quality?.canLearn === false}
               onClick={() => run('learn', async () => {
                 const res = await api.requestAnalyticsLearn(slug!);
                 if (res.created) return `已產出 ${res.created} 則待核准建議`;
                 return res.skipped ?? '目前沒有新的建議';
               })}
             >
-              {busy === 'learn' ? '分析中…' : '產生 AI 建議'}
+              {busy === 'learn' ? '分析中…' : data.quality?.canLearn === false ? '資料不足，先不學習' : '產生 AI 建議'}
             </Button>
           </div>
         }
@@ -257,6 +264,16 @@ export function Analytics() {
         已發布 {publishedCount} 篇 · 已回收 {syncedCount} 篇 · 上方數字為近 28 天
         {publishedCount > syncedCount ? ' · 尚未回收的貼文可同步或手動補登' : ''}
       </p>
+
+      {data.quality && (
+        <Card style={{ marginBottom: 16, borderLeft: `4px solid ${data.quality.canLearn ? 'var(--color-primary)' : 'var(--color-danger)'}` }}>
+          <strong style={{ fontSize: 14 }}>這批數字能不能拿來判斷</strong>
+          <p style={{ fontSize: 13, margin: '8px 0 0', lineHeight: 1.7 }}>{data.quality.reason}</p>
+          <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '8px 0 0' }}>
+            已回收 {data.quality.synced} 篇 · 有互動 {data.quality.engagedPosts} 篇 · 完全沒互動 {data.quality.zeroEngagement} 篇 · 尚未回收 {data.quality.unsynced} 篇 · 總互動 {data.quality.interactions}
+          </p>
+        </Card>
+      )}
 
       <div className="grid-2" style={{ gap: 16, marginBottom: 16 }}>
         <Card>
@@ -311,6 +328,11 @@ export function Analytics() {
       {suggestions.length > 0 && (
         <div style={{ display: 'grid', gap: 12, marginBottom: 20 }}>
           <h2 style={{ fontSize: 16 }}>待核准的操盤建議</h2>
+          {data.quality?.canLearn === false && (
+            <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
+              下面這些建議是舊規則產出的。目前互動樣本不夠，核准前請先看它有沒有引用真實按讚、留言或收藏。
+            </p>
+          )}
           {suggestions.map((s) => (
             <Card key={s.id} style={{ background: 'var(--color-primary-soft)', border: 'none' }}>
               <div style={{ display: 'flex', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
@@ -400,7 +422,7 @@ export function Analytics() {
                       if (!median || multiple < 1.5) return null;
                       return <Badge tone={multiple >= 3 ? 'danger' : 'accent'}>爆款 {multiple.toFixed(1)} 倍</Badge>;
                     })()}
-                    互動率 {formatRate(perf.engagementRate)}
+                    {interactionsOf(perf) > 0 ? `互動率 ${formatRate(perf.engagementRate)}` : '沒有可學習的互動'}
                   </span>
                 ) : (
                   <Badge tone="accent">尚未回收</Badge>
@@ -421,7 +443,7 @@ export function Analytics() {
                   <span>分享 {perf.shares}</span>
                   <span>收藏 {perf.saves}</span>
                   <span>按讚 {perf.likes ?? 0}</span>
-                  {post.content.predictedScore != null && (
+                  {post.content.predictedScore != null && interactionsOf(perf) > 0 && (
                     <span>預測分 {post.content.predictedScore} vs 實際 {formatRate(perf.engagementRate)}</span>
                   )}
                 </div>
@@ -464,7 +486,7 @@ export function Analytics() {
         })}
         {posts.length === 0 && (
           <Card>
-            <p>這個品牌還沒有已發布貼文。內容審核通過並發布後,就會出現在這裡。</p>
+            <p>這個品牌還沒有已發布貼文。確認並發布後，就會出現在這裡。</p>
           </Card>
         )}
       </div>

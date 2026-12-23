@@ -3,6 +3,7 @@ import { getSql } from './db';
 import { chatCompleteJson } from './openai';
 import { factProblem } from './office-facts';
 import { medianOf } from './ig-craft';
+import { interactionCount, summarizeAnalyticsQuality } from './analytics-quality';
 
 const MIN_SYNCED_POSTS = 3;
 const LOOKBACK_DAYS = 28;
@@ -131,6 +132,14 @@ export async function analyzeBrandPerformance(env: Env, brandId: string): Promis
   if (posts.length < MIN_SYNCED_POSTS) {
     return { brandId, created: 0, skipped: `已同步貼文不足 ${MIN_SYNCED_POSTS} 篇` };
   }
+  const quality = summarizeAnalyticsQuality(posts.map((p) => ({ perf: p, recent: true })));
+  if (!quality.canLearn) {
+    return { brandId, created: 0, skipped: quality.reason };
+  }
+  const engaged = posts.filter((p) => interactionCount(p) > 0);
+  if (engaged.length < 8) {
+    return { brandId, created: 0, skipped: quality.reason };
+  }
 
   const recent = await sql`
     SELECT record_type FROM learning_records
@@ -162,6 +171,7 @@ export async function analyzeBrandPerformance(env: Env, brandId: string): Promis
           '你是台灣社群操盤手,根據真實發文成效產出可執行的學習洞察。',
           '禁止空話(例如「加強互動」「優化內容」);每條必須指出具體模式,並告訴下次發文要多做或少做什麼。',
           '不可改寫品牌定位、不可發明沒出現在資料裡的數字。',
+          '曝光高但沒有按讚、留言、分享、收藏，不能當成內容比較好。多數貼文互動是 0 時，不要產出洞察。',
           '看 IG 不要用原始曝光排名。用相對該平台自己中位數的倍數：3 倍以上才算找到東西，1.5 倍以下是平常的一天。不足 3 篇就不要下公式結論。',
           '回傳 JSON:{"insights":[{"recordType":"content_performance|cta_effectiveness|audience_engagement|channel_insight","insight":"繁中一句到三段可執行結論","relatedContentId":"對應貼文 id 或空","doMore":["..."],"doLess":["..."],"winningHooks":["..."],"weakCta":["..."],"platform":"threads|facebook|instagram|x","genSource":"來源字串"}]}',
           '最多 4 條,每種 recordType 最多 1 條。',
@@ -169,7 +179,7 @@ export async function analyzeBrandPerformance(env: Env, brandId: string): Promis
       },
       {
         role: 'user',
-        content: `品牌:${brand.name}(${brand.slug})\n近 ${LOOKBACK_DAYS} 天已同步貼文(依互動率排序):\n\n${compactPosts(posts)}`,
+        content: `品牌:${brand.name}(${brand.slug})\n近 ${LOOKBACK_DAYS} 天已同步貼文(依互動率排序):\n有互動 ${quality.engagedPosts} 篇，完全沒互動 ${quality.zeroEngagement} 篇，總互動 ${quality.interactions}。\n\n${compactPosts(posts)}`,
       },
     ],
   });
@@ -188,6 +198,13 @@ export async function analyzeBrandPerformance(env: Env, brandId: string): Promis
     const related = item.relatedContentId && contentIds.has(item.relatedContentId) ? item.relatedContentId : posts[0]?.contentId ?? null;
     const supporting = {
       source: 'performance_learn',
+      usable: true,
+      evidence: {
+        engagedPosts: quality.engagedPosts,
+        zeroEngagement: quality.zeroEngagement,
+        interactions: quality.interactions,
+        impressions: quality.impressions,
+      },
       do_more: item.doMore ?? [],
       do_less: item.doLess ?? [],
       winning_hooks: item.winningHooks ?? [],
@@ -201,7 +218,7 @@ export async function analyzeBrandPerformance(env: Env, brandId: string): Promis
         brand_id, record_type, insight, supporting_data, related_content_id, generated_by_agent_id, status
       ) VALUES (
         ${brandId}::uuid, ${recordType}, ${insight},
-        ${JSON.stringify(supporting)}::jsonb, ${related}::uuid, ${agentId}, 'approved'
+        ${JSON.stringify(supporting)}::jsonb, ${related}::uuid, ${agentId}, 'pending_review'
       )
     `;
     blocked.add(recordType);

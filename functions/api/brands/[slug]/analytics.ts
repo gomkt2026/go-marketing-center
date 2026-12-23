@@ -5,6 +5,7 @@ import { getSql } from '../../../_shared/db';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { rowToCamel, rowsToCamel } from '../../../_shared/case';
 import { json, error } from '../../../_shared/response';
+import { summarizeAnalyticsQuality } from '../../../_shared/analytics-quality';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
@@ -119,6 +120,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     totalsAll,
     publishedCount: posts.length,
     syncedCount: posts.filter((p) => p.perf).length,
+    quality: summarizeAnalyticsQuality(posts),
     reports: posts.filter((p) => p.perf).map((p) => ({
       perf: rowToCamel({
         id: p.perf!.id,

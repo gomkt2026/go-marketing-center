@@ -520,7 +520,7 @@ export async function buildBrandContext(env: Env, brandId: string): Promise<Bran
   if (!brandRows.length) throw new Error('Brand not found');
   const brand = brandRows[0] as { id: string; slug: string; name: string; tagline: string | null };
   const [learningRows, coverages, collaterals, website, brandCta] = await Promise.all([
-    sql`SELECT insight, supporting_data FROM learning_records WHERE brand_id = ${brandId}::uuid AND status = 'approved' ORDER BY created_at DESC LIMIT 8`,
+    sql`SELECT insight, supporting_data FROM learning_records WHERE brand_id = ${brandId}::uuid AND status = 'approved' AND (${brand.slug} <> 'homigo' OR coalesce(supporting_data->>'usable', '') = 'true') ORDER BY created_at DESC LIMIT 8`,
     loadPublishedPrimaryCoverages(env, brandId, 4),
     loadBrandCollaterals(env, brandId, 8),
     loadBrandWebsite(env, brandId),

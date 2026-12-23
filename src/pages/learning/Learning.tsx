@@ -54,13 +54,17 @@ export function Learning() {
     <div>
       <PageHeader
         title={`${brand.name} 持續學習`}
-        subtitle="AI 不可修改品牌定位;Brand Truth(固定)與 Marketing Learning(持續學習)分開。待核准建議請到成效分析頁處理。"
+        subtitle={brand.slug === 'homigo'
+          ? '只有你核准、而且附有真實互動證據的建議，才會給之後寫稿參考。曝光高但沒人按讚留言，不能當成學習結果。'
+          : 'AI 不可修改品牌定位;Brand Truth(固定)與 Marketing Learning(持續學習)分開。待核准建議請到成效分析頁處理。'}
       />
 
       <Card style={{ marginBottom: 16, background: 'var(--color-primary-soft)', border: 'none' }}>
         <strong style={{ fontSize: 13 }}>設計原則</strong>
         <p style={{ fontSize: 13, marginTop: 4, color: 'var(--color-text)' }}>
-          以下觀察全部來自 <code>learning_records</code>,只會新增洞察,永不寫入 <code>brands</code> / <code>brand_versions</code>。生成 AI 只會引用已核准的心得。
+          {brand.slug === 'homigo'
+            ? 'Homigo 只引用你核准、而且標記為可用的建議。舊的曝光型心得不會再進入寫稿。'
+            : '以下觀察全部來自 learning_records，只會新增洞察，永不寫入品牌定位。生成 AI 只會引用已核准的心得。'}
         </p>
       </Card>
 

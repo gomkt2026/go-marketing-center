@@ -980,6 +980,14 @@ export interface AnalyticsPayload {
     impressions: number;
     canLearn: boolean;
     reason: string;
+    learnFrom?: string;
+    thresholds?: {
+      syncedMin: number;
+      engagedMin: number;
+      engagedShareMin: number;
+      interactionsMin: number;
+    };
+    gaps?: string[];
   };
 }
 

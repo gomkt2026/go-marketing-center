@@ -6,7 +6,6 @@ import { Card } from '@/components/ui/Card';
 import { StatCard } from '@/components/ui/StatCard';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Tabs } from '@/components/ui/Tabs';
 import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
@@ -57,8 +56,12 @@ function isQuietPost(post: AnalyticsPost) {
   return Boolean(post.perf) && interactionsOf(post.perf) === 0;
 }
 
-function isVisiblePost(post: AnalyticsPost) {
-  return !isQuietPost(post);
+function isUnsyncedPost(post: AnalyticsPost) {
+  return !post.perf;
+}
+
+function isEngagedPost(post: AnalyticsPost) {
+  return Boolean(post.perf) && interactionsOf(post.perf) > 0;
 }
 
 function doMore(record: LearningRecord): string[] {
@@ -142,12 +145,11 @@ export function Analytics() {
     () => slug ? api.analytics(slug) : Promise.reject(new Error('no slug')),
     [slug],
   );
-  const [platform, setPlatform] = useState('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [editingJob, setEditingJob] = useState<string | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [quietOpen, setQuietOpen] = useState(false);
+  const [postsOpen, setPostsOpen] = useState(false);
   const autoSyncRef = useRef(false);
 
   async function syncUntilDone() {
@@ -171,13 +173,10 @@ export function Analytics() {
     return `已自動同步 ${synced} 篇${failNote}${more}`;
   }
 
-  const chartPosts = useMemo(() => {
-    const list = data?.posts ?? [];
-    if (platform === 'all') return list;
-    return list.filter((p) => p.job.platform === platform);
-  }, [data, platform]);
-  const posts = useMemo(() => chartPosts.filter(isVisiblePost), [chartPosts]);
+  const chartPosts = data?.posts ?? [];
   const quietPosts = useMemo(() => (data?.posts ?? []).filter(isQuietPost), [data]);
+  const unsyncedPosts = useMemo(() => (data?.posts ?? []).filter(isUnsyncedPost), [data]);
+  const engagedPosts = useMemo(() => (data?.posts ?? []).filter(isEngagedPost), [data]);
 
   /** 爆款倍數 = 這篇觀看 ÷ 同平台貼文觀看中位數（instagram-agent-skill 的 outlier 算法）。 */
   const medianByPlatform = useMemo(() => {
@@ -216,9 +215,6 @@ export function Analytics() {
   if (error || !data) return <ErrorState message={error ?? '載入失敗'} onRetry={reload} />;
 
   const { totals, totalsAll, publishedCount, syncedCount, suggestions } = data;
-  const visibleAll = (data.posts ?? []).filter(isVisiblePost);
-  const platforms = Array.from(new Set(visibleAll.map((p) => p.job.platform)));
-
   async function run(label: string, fn: () => Promise<string>) {
     setBusy(label);
     setMessage(null);
@@ -236,9 +232,7 @@ export function Analytics() {
     <div>
       <PageHeader
         title={`${brand.name} 成效分析`}
-        subtitle={brand.slug === 'homigo'
-          ? '先看資料能不能用。曝光高、互動接近 0，就不能拿來學習或決定下次寫什麼。'
-          : '排程每 3 小時自動回收成效;進頁也會一次補齊尚未回收的貼文,不用一直按同步'}
+        subtitle="先看 AI 拿什麼學、現在能不能學。曝光高、互動接近 0，就不能拿來學習。"
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button
@@ -279,31 +273,32 @@ export function Analytics() {
 
       {data.quality && (
         <Card style={{ marginBottom: 16, borderLeft: `4px solid ${data.quality.canLearn ? 'var(--color-primary)' : 'var(--color-danger)'}` }}>
-          <strong style={{ fontSize: 14 }}>這批數字能不能拿來判斷</strong>
-          <p style={{ fontSize: 13, margin: '8px 0 0', lineHeight: 1.7 }}>{data.quality.reason}</p>
+          <strong style={{ fontSize: 16 }}>學習依據</strong>
+          <p style={{ fontSize: 13, margin: '10px 0 0', lineHeight: 1.7 }}>
+            AI 這次拿什麼學：{data.quality.learnFrom ?? '近 28 天社群的按讚、留言、分享、收藏、點擊'}。
+          </p>
+          <p style={{ fontSize: 13, margin: '8px 0 0', lineHeight: 1.7 }}>
+            現在能不能學：{data.quality.canLearn ? '可以，但仍要你核准後才會回寫。' : '不能。'} {data.quality.reason}
+          </p>
+          <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '8px 0 0' }}>
+            門檻：已回收至少 {data.quality.thresholds?.syncedMin ?? 8} 篇、有互動至少 {data.quality.thresholds?.engagedMin ?? 8} 篇、有互動比例至少 {Math.round((data.quality.thresholds?.engagedShareMin ?? 0.25) * 100)}%、總互動至少 {data.quality.thresholds?.interactionsMin ?? 20}。
+          </p>
           <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '8px 0 0' }}>
             已回收 {data.quality.synced} 篇 · 有互動 {data.quality.engagedPosts} 篇 · 完全沒互動 {data.quality.zeroEngagement} 篇 · 尚未回收 {data.quality.unsynced} 篇 · 總互動 {data.quality.interactions}
           </p>
-          {quietPosts.length > 0 && (
+          {(data.quality.gaps ?? []).length > 0 && (
             <div style={{ marginTop: 10 }}>
-              <Button variant="secondary" onClick={() => setQuietOpen((open) => !open)}>
-                {quietOpen ? '收起這些文章' : '看這些文章'}
-              </Button>
-              {quietOpen && (
-                <div style={{ display: 'grid', gap: 8, marginTop: 10 }}>
-                  {quietPosts.map((post) => (
-                    <div key={post.job.id} style={{ fontSize: 13, padding: '8px 0', borderTop: '1px solid var(--color-border)' }}>
-                      <div style={{ fontWeight: 600 }}>{post.content.title || '未命名貼文'}</div>
-                      <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>
-                        {platformLabel[post.job.platform] ?? post.job.platform}
-                        {post.job.publishedAt ? ` · ${new Date(post.job.publishedAt).toLocaleString('zh-TW')}` : ''}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <strong style={{ fontSize: 13 }}>缺什麼</strong>
+              {(data.quality.gaps ?? []).map((gap) => (
+                <p key={gap} style={{ fontSize: 13, margin: '6px 0 0' }}>{gap}</p>
+              ))}
             </div>
           )}
+          <div style={{ marginTop: 12 }}>
+            <Button variant="secondary" onClick={() => setPostsOpen((open) => !open)}>
+              {postsOpen ? '收起貼文詳情' : '看貼文詳情'}
+            </Button>
+          </div>
         </Card>
       )}
 
@@ -413,123 +408,30 @@ export function Analytics() {
         </div>
       )}
 
-      <Tabs
-        tabs={[
-          { id: 'all', label: `全部 ${visibleAll.length}` },
-          ...platforms.map((p) => ({
-            id: p,
-            label: `${platformLabel[p] ?? p} ${visibleAll.filter((x) => x.job.platform === p).length}`,
-          })),
-        ]}
-        active={platform}
-        onChange={setPlatform}
-      />
-
-      <div style={{ display: 'grid', gap: 12, marginTop: 16 }}>
-        {posts.map((post) => {
-          const perf = post.perf;
-          return (
-            <Card key={post.job.id}>
-              <div className="card-row" style={{ marginBottom: 10, alignItems: 'flex-start' }}>
-                <div>
-                  <strong style={{ fontSize: 14 }}>{post.content.title || '未命名貼文'}</strong>
-                  <div style={{ display: 'flex', gap: 6, marginTop: 6, flexWrap: 'wrap' }}>
-                    <Badge tone={platformTone[post.job.platform] ?? 'default'}>
-                      {platformLabel[post.job.platform] ?? post.job.platform}
-                    </Badge>
-                    {(() => {
-                      const cat = post.content.genCategory;
-                      const label = (cat && genCategoryLabel[cat])
-                        || (post.content.genSource && (genSourceLabel[post.content.genSource] ?? post.content.genSource));
-                      return label ? <Badge>{label}</Badge> : null;
-                    })()}
-                    {post.job.publishedAt && (
-                      <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-                        {new Date(post.job.publishedAt).toLocaleString('zh-TW')}
-                      </span>
-                    )}
+      {postsOpen && (
+        <div style={{ display: 'grid', gap: 16, marginTop: 8 }}>
+          {[
+            { title: `有互動 ${engagedPosts.length} 篇`, list: engagedPosts },
+            { title: `沒有互動 ${quietPosts.length} 篇`, list: quietPosts },
+            { title: `尚未回收 ${unsyncedPosts.length} 篇`, list: unsyncedPosts },
+          ].map((group) => (
+            <Card key={group.title}>
+              <strong style={{ fontSize: 14 }}>{group.title}</strong>
+              {group.list.length === 0 && <p style={{ fontSize: 13, margin: '8px 0 0' }}>沒有這類貼文。</p>}
+              {group.list.map((post) => (
+                <div key={post.job.id} style={{ padding: '8px 0', borderTop: '1px solid var(--color-border)' }}>
+                  <div style={{ fontWeight: 600, fontSize: 13 }}>{post.content.title || '未命名貼文'}</div>
+                  <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>
+                    {platformLabel[post.job.platform] ?? post.job.platform}
+                    {post.job.publishedAt ? ` · ${new Date(post.job.publishedAt).toLocaleString('zh-TW')}` : ''}
+                    {post.perf ? ` · 互動 ${interactionsOf(post.perf)}` : ''}
                   </div>
                 </div>
-                {perf ? (
-                  <span style={{ fontSize: 13, fontWeight: 700, color: 'var(--color-primary-dark)', display: 'flex', gap: 8, alignItems: 'center' }}>
-                    {(() => {
-                      const median = medianByPlatform.get(post.job.platform);
-                      const multiple = median ? Number(perf.impressions) / median : 0;
-                      if (!median || multiple < 1.5) return null;
-                      return <Badge tone={multiple >= 3 ? 'danger' : 'accent'}>爆款 {multiple.toFixed(1)} 倍</Badge>;
-                    })()}
-                    {`互動率 ${formatRate(perf.engagementRate)}`}
-                  </span>
-                ) : (
-                  <Badge tone="accent">尚未回收</Badge>
-                )}
-              </div>
-
-              {post.content.body && (
-                <p style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.6, marginBottom: 10 }}>
-                  {post.content.body}
-                </p>
-              )}
-
-              {perf ? (
-                <div style={{ display: 'flex', gap: 12, fontSize: 12, color: 'var(--color-text-muted)', flexWrap: 'wrap' }}>
-                  <span>曝光 {Number(perf.impressions).toLocaleString()}</span>
-                  <span>點擊 {Number(perf.clicks).toLocaleString()}</span>
-                  <span>留言 {perf.comments}</span>
-                  <span>分享 {perf.shares}</span>
-                  <span>收藏 {perf.saves}</span>
-                  <span>按讚 {perf.likes ?? 0}</span>
-                  {post.content.predictedScore != null && interactionsOf(perf) > 0 && (
-                    <span>預測分 {post.content.predictedScore} vs 實際 {formatRate(perf.engagementRate)}</span>
-                  )}
-                </div>
-              ) : (
-                <p style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-                  {post.job.externalPostId ? '已發到平台,但還沒有 Insights 數字。可同步或手動補登。' : '這篇沒有平台貼文 ID,請手動補登。'}
-                </p>
-              )}
-
-              <div style={{ display: 'flex', gap: 8, marginTop: 12, flexWrap: 'wrap' }}>
-                {post.job.externalPostId && (
-                  <Button
-                    variant="ghost"
-                    disabled={busy !== null}
-                    onClick={() => run(`sync-${post.job.id}`, async () => {
-                      const res = await api.syncAnalytics(slug!, post.job.id);
-                      const first = res.results[0];
-                      if (first && !first.ok) return first.error ?? '同步失敗,可改手動補登';
-                      return '已同步這篇成效';
-                    })}
-                  >
-                    同步這篇
-                  </Button>
-                )}
-                <Button variant="ghost" onClick={() => setEditingJob(editingJob === post.job.id ? null : post.job.id)}>
-                  {editingJob === post.job.id ? '收起補登' : '補登數字'}
-                </Button>
-              </div>
-
-              {editingJob === post.job.id && (
-                <ManualForm
-                  post={post}
-                  slug={slug!}
-                  onSaved={() => { setEditingJob(null); setMessage('已補登成效'); reload(); }}
-                  onCancel={() => setEditingJob(null)}
-                />
-              )}
+              ))}
             </Card>
-          );
-        })}
-        {posts.length === 0 && (
-          <Card>
-            <p>
-              {(data.posts ?? []).length === 0
-                ? '這個品牌還沒有已發布貼文。確認並發布後，就會出現在這裡。'
-                : '目前沒有可看的互動貼文。沒有互動的文章收在上方詳情。'}
-            </p>
-          </Card>
-        )}
-      </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

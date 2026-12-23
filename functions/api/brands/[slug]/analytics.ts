@@ -120,7 +120,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     totalsAll,
     publishedCount: posts.length,
     syncedCount: posts.filter((p) => p.perf).length,
-    quality: summarizeAnalyticsQuality(posts),
+    quality: summarizeAnalyticsQuality(posts.map((p) => ({ ...p, platform: String(p.job.platform) }))),
     reports: posts.filter((p) => p.perf).map((p) => ({
       perf: rowToCamel({
         id: p.perf!.id,

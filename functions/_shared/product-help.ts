@@ -90,6 +90,9 @@ export interface HelpTicket {
   transcriptSnapshot: { role: string; content: string }[];
   status: TicketStatus;
   followupNote: string | null;
+  staffReply: string | null;
+  repliedAt: string | null;
+  learnedDocumentId: string | null;
   contactedAt: string | null;
   resolvedAt: string | null;
   createdAt: string;
@@ -156,6 +159,9 @@ function toTicket(row: Record<string, unknown>): HelpTicket {
       .map((m) => ({ role: String((m as { role?: string }).role ?? ''), content: String((m as { content?: string }).content ?? '') })),
     status,
     followupNote: typeof camel.followupNote === 'string' ? camel.followupNote : null,
+    staffReply: typeof camel.staffReply === 'string' ? camel.staffReply : null,
+    repliedAt: typeof camel.repliedAt === 'string' ? camel.repliedAt : null,
+    learnedDocumentId: typeof camel.learnedDocumentId === 'string' ? camel.learnedDocumentId : null,
     contactedAt: typeof camel.contactedAt === 'string' ? camel.contactedAt : null,
     resolvedAt: typeof camel.resolvedAt === 'string' ? camel.resolvedAt : null,
     createdAt: String(camel.createdAt ?? ''),
@@ -602,6 +608,7 @@ export async function appendMessage(env: Env, params: {
 
 export async function listTickets(env: Env, brandId: string, status?: string): Promise<HelpTicket[]> {
   return withProductHelp(env, async () => {
+    await ensureTicketReplySchema(env);
     const sql = getSql(env);
     const rows = status
       ? await sql`
@@ -674,28 +681,41 @@ export async function createTicket(env: Env, params: {
   });
 }
 
+export async function ensureTicketReplySchema(env: Env): Promise<void> {
+  const sql = getSql(env);
+  await sql`ALTER TABLE product_help_tickets ADD COLUMN IF NOT EXISTS staff_reply TEXT`;
+  await sql`ALTER TABLE product_help_tickets ADD COLUMN IF NOT EXISTS replied_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE product_help_tickets ADD COLUMN IF NOT EXISTS learned_document_id UUID`;
+}
+
 export async function updateTicket(env: Env, brandId: string, id: string, patch: {
   status?: TicketStatus;
   followupNote?: string | null;
+  staffReply?: string | null;
   assignedTo?: string | null;
 }): Promise<HelpTicket | null> {
   return withProductHelp(env, async () => {
+    await ensureTicketReplySchema(env);
     const sql = getSql(env);
     const current = await sql`
       SELECT * FROM product_help_tickets WHERE id = ${id}::uuid AND brand_id = ${brandId}::uuid LIMIT 1
     `;
     if (!current.length) return null;
     const prev = toTicket(current[0] as Record<string, unknown>);
-    const status = patch.status ?? prev.status;
+    const staffReply = patch.staffReply !== undefined ? patch.staffReply : prev.staffReply;
+    const status = patch.status ?? (staffReply && prev.status === 'new' ? 'contacted' : prev.status);
     const followup = patch.followupNote !== undefined ? patch.followupNote : prev.followupNote;
     const contactedAt = status === 'contacted' && !prev.contactedAt ? new Date().toISOString() : prev.contactedAt;
     const resolvedAt = (status === 'resolved' || status === 'cancelled') && !prev.resolvedAt
       ? new Date().toISOString()
       : (status === 'new' ? null : prev.resolvedAt);
+    const repliedAt = staffReply && staffReply !== prev.staffReply ? new Date().toISOString() : prev.repliedAt;
     const rows = await sql`
       UPDATE product_help_tickets SET
         status = ${status},
         followup_note = ${followup},
+        staff_reply = ${staffReply},
+        replied_at = ${repliedAt},
         assigned_to = ${patch.assignedTo ?? null},
         contacted_at = ${contactedAt},
         resolved_at = ${resolvedAt}
@@ -704,6 +724,30 @@ export async function updateTicket(env: Env, brandId: string, id: string, patch:
     `;
     return toTicket(rows[0] as Record<string, unknown>);
   });
+}
+
+export async function loadTicketBySession(env: Env, brandId: string, sessionId: string): Promise<HelpTicket | null> {
+  return withProductHelp(env, async () => {
+    await ensureTicketReplySchema(env);
+    const sql = getSql(env);
+    const rows = await sql`
+      SELECT * FROM product_help_tickets
+      WHERE brand_id = ${brandId}::uuid AND session_id = ${sessionId}::uuid
+      ORDER BY created_at DESC
+      LIMIT 1
+    `;
+    return rows[0] ? toTicket(rows[0] as Record<string, unknown>) : null;
+  });
+}
+
+export async function markTicketLearned(env: Env, brandId: string, id: string, documentId: string): Promise<void> {
+  await ensureTicketReplySchema(env);
+  const sql = getSql(env);
+  await sql`
+    UPDATE product_help_tickets
+    SET learned_document_id = ${documentId}::uuid
+    WHERE id = ${id}::uuid AND brand_id = ${brandId}::uuid
+  `;
 }
 
 export async function listRecentSessions(env: Env, brandId: string, limit = 40): Promise<{

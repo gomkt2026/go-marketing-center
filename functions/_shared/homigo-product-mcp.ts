@@ -1,5 +1,6 @@
 import type { Env } from './env';
 import { getSql } from './db';
+import { decryptToken, encryptToken } from './crypto';
 
 export type HomigoHelpSurface = 'liff' | 'cc';
 
@@ -71,6 +72,69 @@ async function ensureHomigoDocs(env: Env): Promise<void> {
       connected BOOLEAN NOT NULL DEFAULT false
     )
   `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS homigo_product_mcp_settings (
+      id TEXT PRIMARY KEY,
+      url TEXT NOT NULL,
+      key_enc TEXT NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+}
+
+export async function withHomigoMcpCreds(env: Env): Promise<Env> {
+  if (env.HOMIGO_PRODUCT_MCP_URL && env.HOMIGO_PRODUCT_MCP_KEY) return env;
+  await ensureHomigoDocs(env);
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT url, key_enc FROM homigo_product_mcp_settings WHERE id = 'homigo' LIMIT 1
+  `.catch(() => []);
+  const row = rows[0] as { url?: string; key_enc?: string } | undefined;
+  if (!row?.url || !row.key_enc) return env;
+  try {
+    const key = await decryptToken(env, row.key_enc);
+    return { ...env, HOMIGO_PRODUCT_MCP_URL: row.url, HOMIGO_PRODUCT_MCP_KEY: key };
+  } catch {
+    return env;
+  }
+}
+
+export async function saveHomigoMcpSettings(env: Env, url: string, key: string): Promise<void> {
+  await ensureHomigoDocs(env);
+  const sql = getSql(env);
+  const keyEnc = await encryptToken(env, key);
+  await sql`
+    INSERT INTO homigo_product_mcp_settings (id, url, key_enc, updated_at)
+    VALUES ('homigo', ${url}, ${keyEnc}, now())
+    ON CONFLICT (id) DO UPDATE SET url = EXCLUDED.url, key_enc = EXCLUDED.key_enc, updated_at = now()
+  `;
+}
+
+export async function listHomigoSyncedDocs(env: Env): Promise<Array<{
+  role: string;
+  surface: string;
+  featureId: string;
+  title: string;
+  pagePath: string | null;
+  version: string;
+  updatedAt: string;
+}>> {
+  await ensureHomigoDocs(env);
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT role, surface, feature_id, title, page_path, version, updated_at
+    FROM homigo_product_docs
+    ORDER BY role, surface, title
+  `;
+  return (rows as Array<Record<string, unknown>>).map((row) => ({
+    role: String(row.role),
+    surface: String(row.surface ?? 'liff'),
+    featureId: String(row.feature_id),
+    title: String(row.title),
+    pagePath: row.page_path ? String(row.page_path) : null,
+    version: String(row.version),
+    updatedAt: String(row.updated_at),
+  }));
 }
 
 function mapCached(rows: Array<{ title: string; guide: string; page_path: string | null }>): HomigoGuideDoc[] {
@@ -217,6 +281,7 @@ async function initializeMcp(env: Env): Promise<void> {
 }
 
 export async function syncHomigoProductDocs(env: Env, opts?: { role?: string; surface?: HomigoHelpSurface; force?: boolean }): Promise<HomigoMcpStatus> {
+  env = await withHomigoMcpCreds(env);
   await ensureHomigoDocs(env);
   if (!env.HOMIGO_PRODUCT_MCP_URL || !env.HOMIGO_PRODUCT_MCP_KEY) {
     return loadHomigoMcpStatus(env);
@@ -275,6 +340,7 @@ export async function syncHomigoProductDocs(env: Env, opts?: { role?: string; su
 }
 
 export async function loadHomigoGuideDocs(env: Env, role: string, source?: string | null): Promise<HomigoGuideDoc[]> {
+  env = await withHomigoMcpCreds(env);
   await ensureHomigoDocs(env);
   const surface = resolveHomigoSurface(role, source);
   if (env.HOMIGO_PRODUCT_MCP_URL && env.HOMIGO_PRODUCT_MCP_KEY) {
@@ -284,6 +350,7 @@ export async function loadHomigoGuideDocs(env: Env, role: string, source?: strin
 }
 
 export async function loadHomigoMcpStatus(env: Env): Promise<HomigoMcpStatus> {
+  env = await withHomigoMcpCreds(env);
   await ensureHomigoDocs(env);
   const sql = getSql(env);
   const configured = Boolean(env.HOMIGO_PRODUCT_MCP_URL && env.HOMIGO_PRODUCT_MCP_KEY);

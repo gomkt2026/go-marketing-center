@@ -323,10 +323,45 @@ export const api = {
       `/api/brands/${slug}/help/tickets${status ? `?status=${encodeURIComponent(status)}` : ''}`,
     ),
 
-  updateHelpTicket: (slug: string, id: string, body: { status?: import('@/types').HelpTicketStatus; followupNote?: string }) =>
+  updateHelpTicket: (slug: string, id: string, body: { status?: import('@/types').HelpTicketStatus; followupNote?: string; staffReply?: string }) =>
     request<{ ticket: import('@/types').HelpTicket }>(`/api/brands/${slug}/help/tickets/${id}`, {
       method: 'PATCH', body: JSON.stringify(body),
     }),
+
+  learnHelpTicket: (slug: string, id: string) =>
+    request<{ ok: boolean; documentId: string; publishStatus: string }>(`/api/brands/${slug}/help/tickets/${id}/learn`, {
+      method: 'POST', body: JSON.stringify({}),
+    }),
+
+  helpProductMcp: (slug: string) =>
+    request<{
+      configured: boolean;
+      connected: boolean;
+      usingCache: boolean;
+      version: string | null;
+      lastCheckedAt: string | null;
+      lastOkAt: string | null;
+      lastError: string | null;
+      url: string;
+      keySet: boolean;
+      source: string;
+      docs: Array<{ role: string; surface: string; featureId: string; title: string; pagePath: string | null; version: string; updatedAt: string }>;
+    }>(`/api/brands/${slug}/help/product-mcp`),
+
+  saveHelpProductMcp: (slug: string, body: { url?: string; key?: string; sync?: boolean; test?: boolean }) =>
+    request<{
+      configured: boolean;
+      connected: boolean;
+      usingCache: boolean;
+      version: string | null;
+      lastCheckedAt: string | null;
+      lastOkAt: string | null;
+      lastError: string | null;
+      url: string;
+      keySet: boolean;
+      source: string;
+      docs: Array<{ role: string; surface: string; featureId: string; title: string; pagePath: string | null; version: string; updatedAt: string }>;
+    }>(`/api/brands/${slug}/help/product-mcp`, { method: 'POST', body: JSON.stringify(body) }),
 
   helpSettings: (slug: string) =>
     request<{

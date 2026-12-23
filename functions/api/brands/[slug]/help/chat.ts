@@ -6,7 +6,7 @@ import { json, error } from '../../../../_shared/response';
 import { ensureProductHelp } from '../../../../_shared/product-help-migrate';
 import {
   answerFromDocs, appendMessage, defaultWelcome, getOrCreateSession, isValidHelpRole,
-  loadPublishedDocsForRole, loadSessionMessages, mapChatError, roleLabel, suggestedQuestions,
+  classifyHelpQuestion, loadPublishedDocsForRole, loadSessionMessages, mapChatError, roleLabel, suggestedQuestions,
 } from '../../../../_shared/product-help';
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -79,9 +79,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       answered: result.answered,
       citations: result.citations,
     });
+    const mcpTitles = new Set(docs.filter((d) => d.id.startsWith('mcp:')).map((d) => d.title));
     return json({
       sessionId,
       ...result,
+      questionKind: classifyHelpQuestion(message),
+      sources: result.citations.map((c) => ({
+        title: c.title,
+        kind: mcpTitles.has(c.title) ? 'mcp' : 'docs',
+      })),
       suggestedFollowups: result.suggestedFollowups.length ? result.suggestedFollowups : suggestedQuestions(docs),
       welcome: defaultWelcome(brand.name, roleLabel(slug, role)),
     });

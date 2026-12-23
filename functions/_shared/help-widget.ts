@@ -77,7 +77,7 @@ function render(){
         '<input placeholder="電話（必填）" data-f="phone" value="'+esc(state.form.phone)+'">'+
         '<input placeholder="LINE ID（選填）" data-f="lineId" value="'+esc(state.form.lineId)+'">'+
         '<input placeholder="Email（選填）" data-f="email" value="'+esc(state.form.email)+'">'+
-        '<textarea rows="4" placeholder="想請協助的事" data-f="requestNote">'+esc(state.form.requestNote)+'</textarea>'+
+        '<textarea rows="4" placeholder="諮詢問題（必填）" data-f="requestNote">'+esc(state.form.requestNote)+'</textarea>'+
         (state.err?'<div class="err">'+esc(state.err)+'</div>':'')+
         '<button type="button" data-act="send-ticket">送出給客服</button></div>';
     } else {
@@ -85,6 +85,7 @@ function render(){
       if(!state.messages.length && boot) html+='<div class="bubble bot">'+esc(boot.welcome)+'</div>';
       state.messages.forEach(function(m){
         html+='<div class="bubble '+(m.role==='user'?'me':'bot')+'">'+esc(m.content);
+        if(m.staff) html+='<div class="cite">客服回覆</div>';
         if(m.citations&&m.citations.length) html+='<div class="cite">依 '+esc(m.citations.map(function(c){return '《'+c.title+'》';}).join('、'))+'</div>';
         html+='</div>';
       });
@@ -135,9 +136,24 @@ function api(path,opts){
   }).then(function(r){return r.json().then(function(d){if(!r.ok)throw new Error(d.error||r.statusText);return d;});});
 }
 
+function storageKey(){return 'go-help:'+brand+':'+role;}
+function saveSession(){try{if(state.sessionId)localStorage.setItem(storageKey(),state.sessionId);}catch(e){}}
+function loadSession(){try{return localStorage.getItem(storageKey())||'';}catch(e){return '';}}
+function pullReply(){
+  if(!state.sessionId)return;
+  api('replies?brand='+encodeURIComponent(brand)+'&key='+encodeURIComponent(key)+'&sessionId='+encodeURIComponent(state.sessionId))
+    .then(function(d){
+      if(!d.staffReply)return;
+      var exists=state.messages.some(function(m){return m.staff&&m.content===d.staffReply;});
+      if(!exists) state.messages.push({role:'assistant',content:d.staffReply,staff:true});
+      render();
+    }).catch(function(){});
+}
+
 function boot(){
+  if(!state.sessionId) state.sessionId=loadSession()||null;
   api('bootstrap?brand='+encodeURIComponent(brand)+'&role='+encodeURIComponent(role)+'&key='+encodeURIComponent(key))
-    .then(function(d){state.boot=d;state.err='';render();})
+    .then(function(d){state.boot=d;state.err='';render();pullReply();})
     .catch(function(e){state.err=e.message||'無法載入小幫手';render();});
 }
 
@@ -153,6 +169,7 @@ function ask(text){
   api('chat',{method:'POST',body:{brand:brand,key:key,role:role,message:text,sessionId:state.sessionId,pagePath:pagePath,source:source}})
     .then(function(d){
       state.sessionId=d.sessionId;
+      saveSession();
       state.messages.push({role:'assistant',content:d.answer,citations:d.citations||[],answered:d.answered});
       if(d.suggestedFollowups) state.boot=Object.assign({},state.boot,{suggestedQuestions:d.suggestedFollowups});
     })
@@ -166,7 +183,7 @@ function sendTicket(){
     brand:brand,key:key,role:role,sessionId:state.sessionId,pagePath:pagePath,source:source,
     name:state.form.name,phone:state.form.phone,email:state.form.email,lineId:state.form.lineId,
     requestNote:state.form.requestNote
-  }}).then(function(){state.sent=true;state.err='';render();})
+  }}).then(function(){state.sent=true;state.err='';saveSession();render();pullReply();})
     .catch(function(e){state.err=e.message||'送出失敗';render();});
 }
 

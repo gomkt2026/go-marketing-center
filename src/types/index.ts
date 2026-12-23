@@ -1310,6 +1310,8 @@ export interface HelpChatResult {
   answered: boolean;
   citations: HelpCitation[];
   suggestedFollowups: string[];
+  questionKind?: 'unrelated' | 'personal' | 'cannot_do' | 'operation';
+  sources?: Array<{ title: string; kind: 'mcp' | 'docs' }>;
 }
 
 export interface HelpTicket {
@@ -1327,6 +1329,9 @@ export interface HelpTicket {
   transcriptSnapshot: { role: string; content: string }[];
   status: HelpTicketStatus;
   followupNote: string | null;
+  staffReply: string | null;
+  repliedAt: string | null;
+  learnedDocumentId: string | null;
   contactedAt: string | null;
   resolvedAt: string | null;
   createdAt: string;

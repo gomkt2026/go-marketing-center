@@ -49,7 +49,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!isValidHelpRole(slug, role)) return withCors(error('角色無效', 400), origin);
   if (!name) return withCors(error('請填寫姓名', 400), origin);
   if (!isValidContactPhone(phone)) return withCors(error('請填寫有效電話', 400), origin);
-  if (!requestNote) return withCors(error('請簡述想請協助的事', 400), origin);
+  if (!requestNote) return withCors(error('請填寫諮詢問題', 400), origin);
 
   await ensureProductHelp(context.env);
 

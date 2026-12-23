@@ -5,11 +5,12 @@ import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
+import { useAuth } from '@/context/AuthContext';
 import { api, ApiError, brandSettingsApi, type AgentConnector, type ReplyPolicy } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { CsKnowledgeDocument, HelpChatResult, HelpRoleOption, HelpTicket, HelpTicketStatus } from '@/types';
 
-type Tab = 'docs' | 'try' | 'tickets' | 'embed';
+type Tab = 'mcp' | 'docs' | 'try' | 'tickets' | 'embed';
 
 function officialSyncLabel(slug: string): string {
   if (slug === 'homigo') return '同步官方操作文件（21 份）';
@@ -23,12 +24,23 @@ function officialSyncHint(slug: string): string {
   return '依檔名或標題覆蓋後勤／工班／業主說明，並直接發布。來源：docs/help/taskgo。';
 }
 
-const TABS: { id: Tab; label: string }[] = [
-  { id: 'docs', label: '客服文件' },
-  { id: 'try', label: '試問' },
-  { id: 'tickets', label: '待追蹤' },
-  { id: 'embed', label: '嵌入設定' },
-];
+function tabsFor(slug: string): { id: Tab; label: string }[] {
+  if (slug === 'homigo') {
+    return [
+      { id: 'mcp', label: '產品說明' },
+      { id: 'try', label: '試問' },
+      { id: 'docs', label: '價格／政策／FAQ' },
+      { id: 'tickets', label: '待追蹤' },
+      { id: 'embed', label: '嵌入設定' },
+    ];
+  }
+  return [
+    { id: 'docs', label: '客服文件' },
+    { id: 'try', label: '試問' },
+    { id: 'tickets', label: '待追蹤' },
+    { id: 'embed', label: '嵌入設定' },
+  ];
+}
 
 const TICKET_STATUS: { id: HelpTicketStatus | ''; label: string }[] = [
   { id: 'new', label: '待聯繫' },
@@ -42,7 +54,7 @@ export function BrandCsKnowledge() {
   const { brand: slug } = useParams();
   const { brandBySlug, brandsLoading } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
-  const [tab, setTab] = useState<Tab>('docs');
+  const [tab, setTab] = useState<Tab>(slug === 'homigo' ? 'mcp' : 'docs');
 
   const docsQuery = useAsyncData(() => slug ? api.helpDocuments(slug) : Promise.reject(new Error('no slug')), [slug]);
   const settingsQuery = useAsyncData(() => slug ? api.helpSettings(slug) : Promise.reject(new Error('no slug')), [slug]);
@@ -66,20 +78,23 @@ export function BrandCsKnowledge() {
     <div>
       <PageHeader
         title={`${brand.name} 品牌客服資料庫`}
-        subtitle="上傳操作說明後，Web／LIFF 小幫手只依文件回答。不連接真實案件。"
+        subtitle={brand.slug === 'homigo'
+          ? '操作說明讀 Homigo 產品說明 MCP；價格、政策、FAQ 讀這裡的文件。不連接真實案件。'
+          : '上傳操作說明後，Web／LIFF 小幫手只依文件回答。不連接真實案件。'}
         actions={newCount > 0 ? <Badge tone="danger">待聯繫 {newCount}</Badge> : undefined}
       />
 
       <MuseCustomerReplyCard slug={brand.slug} />
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
-        {TABS.map((t) => (
+        {tabsFor(brand.slug).map((t) => (
           <Button key={t.id} variant={tab === t.id ? 'primary' : 'ghost'} onClick={() => setTab(t.id)}>
             {t.label}{t.id === 'tickets' && newCount > 0 ? ` (${newCount})` : ''}
           </Button>
         ))}
       </div>
 
+      {tab === 'mcp' && brand.slug === 'homigo' && <ProductMcpTab slug={brand.slug} />}
       {tab === 'docs' && (
         <DocsTab
           slug={brand.slug}
@@ -109,6 +124,85 @@ export function BrandCsKnowledge() {
           onChanged={() => settingsQuery.reload()}
         />
       )}
+    </div>
+  );
+}
+
+function ProductMcpTab({ slug }: { slug: string }) {
+  const { user } = useAuth();
+  const query = useAsyncData(() => api.helpProductMcp(slug), [slug]);
+  const [url, setUrl] = useState('');
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  useEffect(() => {
+    if (query.data?.url) setUrl(query.data.url);
+  }, [query.data?.url]);
+
+  if (query.error && !query.data) return <ErrorState message={query.error} onRetry={query.reload} />;
+  if (!query.data) return <LoadingState label="載入產品說明連線…" />;
+  const data = query.data;
+  const canSave = user?.role === 'super_admin';
+
+  async function run(body: { url?: string; key?: string; sync?: boolean; test?: boolean }) {
+    setBusy(true); setMsg('');
+    try {
+      await api.saveHelpProductMcp(slug, body);
+      setKey('');
+      setMsg(body.sync || body.test ? '已測試並同步產品說明。' : '已儲存。');
+      query.reload();
+    } catch (e) {
+      setMsg(e instanceof ApiError ? e.message : '操作失敗');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <Card>
+        <strong>Homigo 產品說明 MCP</strong>
+        <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
+          怎麼操作以這裡同步的說明為準。金鑰在 Homigo cc-admin 產生。也可繼續用 Cloudflare 環境變數。
+        </p>
+        <div style={{ fontSize: 13, display: 'grid', gap: 4 }}>
+          <div>狀態：{!data.configured ? '尚未串接' : data.connected ? '已連線' : data.usingCache ? 'MCP 中斷，使用最後一版說明' : '尚未同步'}</div>
+          <div>版本：{data.version || '—'}</div>
+          <div>上次同步：{data.lastOkAt ? new Date(data.lastOkAt).toLocaleString('zh-TW') : '—'}</div>
+          <div>金鑰：{data.keySet ? '已設定' : '未設定'}{data.source === 'env' ? '（環境變數）' : data.source === 'database' ? '（後台儲存）' : ''}</div>
+          {data.lastError && !data.connected && <div>原因：{data.lastError}</div>}
+        </div>
+      </Card>
+      <Card>
+        <strong>串接設定</strong>
+        <div style={{ display: 'grid', gap: 8, marginTop: 8 }}>
+          <input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://housego-api.homigo.workers.dev/mcp/product-help" style={inputStyle} disabled={!canSave} />
+          <input value={key} onChange={(e) => setKey(e.target.value)} placeholder={data.keySet ? '金鑰已設定，若要更換再貼上新金鑰' : '貼上 MCP 金鑰'} style={inputStyle} disabled={!canSave} />
+          {!canSave && <p style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>只有集團管理者可以儲存 URL 與金鑰。</p>}
+          {msg && <p style={{ fontSize: 13 }}>{msg}</p>}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Button variant="primary" disabled={!canSave || busy || !url.trim()} onClick={() => void run({ url: url.trim(), key: key.trim() || undefined, test: true })}>
+              {busy ? '處理中…' : '儲存並測試'}
+            </Button>
+            <Button variant="secondary" disabled={busy || !data.configured} onClick={() => void run({ sync: true })}>
+              立即同步
+            </Button>
+          </div>
+        </div>
+      </Card>
+      <Card>
+        <strong>已同步功能</strong>
+        {data.docs.length === 0 && <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>還沒有同步到說明。先儲存並測試。</p>}
+        {data.docs.map((doc) => (
+          <div key={`${doc.role}-${doc.surface}-${doc.featureId}`} style={{ padding: '8px 0', borderTop: '1px solid var(--color-border)', fontSize: 13 }}>
+            <div style={{ fontWeight: 600 }}>{doc.title}</div>
+            <div style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>
+              {doc.role} · {doc.surface} · {doc.pagePath || '無路徑'} · {doc.version}
+            </div>
+          </div>
+        ))}
+      </Card>
     </div>
   );
 }
@@ -209,7 +303,7 @@ function DocsTab({ slug, roles, documents, onChanged }: {
         <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '0 0 12px' }}>
           接受 MD／TXT／PDF／Word（.docx）。抽出的是操作正文，不會進品牌行銷知識庫。發布後該角色的小幫手才能引用。
         </p>
-        {(slug === 'taskgo' || slug === 'homigo' || slug === 'washgo') && (
+        {(slug === 'taskgo' || slug === 'washgo') && (
           <div style={{ marginBottom: 12 }}>
             <Button
               variant="secondary"
@@ -222,6 +316,11 @@ function DocsTab({ slug, roles, documents, onChanged }: {
               {officialSyncHint(slug)}
             </p>
           </div>
+        )}
+        {slug === 'homigo' && (
+          <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '0 0 12px' }}>
+            Homigo 操作步驟以「產品說明」MCP 為準。這裡只放價格、政策、FAQ。舊的 21 份操作文件若還在，可能已過期。
+          </p>
         )}
         {message && <p style={{ fontSize: 13, color: 'var(--color-primary-dark)' }}>{message}</p>}
         <div style={{ display: 'grid', gap: 8 }}>
@@ -301,13 +400,33 @@ function DocsTab({ slug, roles, documents, onChanged }: {
   );
 }
 
+const TRY_PRESETS: Record<string, string[]> = {
+  landlord: ['我要怎麼新增物件？', '我這間房客這個月繳了沒？', '今天股價多少？'],
+  tenant: ['我要怎麼繳租？', '我這個月租金繳了沒？'],
+  manager: ['報修案件怎麼派？', '幫我改合約金額'],
+};
+
+function replyStatus(answered?: boolean, kind?: HelpChatResult['questionKind']): string {
+  if (kind === 'unrelated') return '無關題';
+  if (answered) return '已回答';
+  if (kind === 'personal' || kind === 'cannot_do') return '需留資';
+  return '找不到';
+}
+
 function TryTab({ slug, roles }: { slug: string; roles: HelpRoleOption[] }) {
   const [role, setRole] = useState(roles[0]?.id ?? '');
   const [sessionId, setSessionId] = useState<string | undefined>();
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
-  const [msgs, setMsgs] = useState<{ role: 'user' | 'assistant'; content: string; citations?: { title: string }[]; answered?: boolean }[]>([]);
+  const [msgs, setMsgs] = useState<Array<{
+    role: 'user' | 'assistant';
+    content: string;
+    citations?: { title: string }[];
+    answered?: boolean;
+    questionKind?: HelpChatResult['questionKind'];
+    sources?: HelpChatResult['sources'];
+  }>>([]);
 
   async function send(text?: string) {
     const message = (text ?? input).trim();
@@ -317,7 +436,14 @@ function TryTab({ slug, roles }: { slug: string; roles: HelpRoleOption[] }) {
     try {
       const res: HelpChatResult = await api.helpChat(slug, { role, message, sessionId });
       setSessionId(res.sessionId);
-      setMsgs((m) => [...m, { role: 'assistant', content: res.answer, citations: res.citations, answered: res.answered }]);
+      setMsgs((m) => [...m, {
+        role: 'assistant',
+        content: res.answer,
+        citations: res.citations,
+        answered: res.answered,
+        questionKind: res.questionKind,
+        sources: res.sources,
+      }]);
     } catch (e) {
       setErr(e instanceof ApiError ? e.message : '試問失敗');
     } finally {
@@ -328,18 +454,36 @@ function TryTab({ slug, roles }: { slug: string; roles: HelpRoleOption[] }) {
   return (
     <Card>
       <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap', alignItems: 'center' }}>
-        <strong>用已發布文件自測</strong>
+        <strong>試問並確認回覆</strong>
         <select value={role} onChange={(e) => { setRole(e.target.value); setSessionId(undefined); setMsgs([]); }} style={inputStyle}>
           {roles.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
         </select>
       </div>
+      <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 0 }}>
+        {slug === 'homigo' ? '會讀這個角色的 MCP 說明，以及 GO 的價格／政策／FAQ。' : '只會讀這個角色已發布的客服文件。'}
+        送出後會顯示完整回覆、是否已回答、引用來源。
+      </p>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
+        {(TRY_PRESETS[role] ?? []).map((q) => (
+          <Button key={q} variant="ghost" disabled={busy} onClick={() => void send(q)}>{q}</Button>
+        ))}
+      </div>
       <div style={{ display: 'grid', gap: 8, minHeight: 240, marginBottom: 12 }}>
-        {msgs.length === 0 && <p style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>只會讀這個角色已發布的客服文件。沒文件時會引導留資，不會編造功能。</p>}
+        {msgs.length === 0 && <p style={{ color: 'var(--color-text-muted)', fontSize: 13 }}>選角色後輸入問題，或按上方驗收題。</p>}
         {msgs.map((m, i) => (
           <div key={i} style={{ ...cardBoxStyle, background: m.role === 'user' ? 'var(--color-primary-soft)' : 'var(--color-bg)' }}>
-            <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 4 }}>{m.role === 'user' ? '你' : '小幫手'}</div>
+            <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 4 }}>
+              {m.role === 'user' ? `你 · ${roles.find((r) => r.id === role)?.label ?? role}` : `小幫手 · ${replyStatus(m.answered, m.questionKind)}`}
+            </div>
             <div style={{ whiteSpace: 'pre-wrap', fontSize: 14 }}>{m.content}</div>
-            {!!m.citations?.length && <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 6 }}>依 {m.citations.map((c) => `《${c.title}》`).join('、')}</div>}
+            {!!m.sources?.length && (
+              <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 6 }}>
+                來源：{m.sources.map((s) => `${s.kind === 'mcp' ? 'MCP' : 'GO 文件'}《${s.title}》`).join('、')}
+              </div>
+            )}
+            {!m.sources?.length && !!m.citations?.length && (
+              <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 6 }}>依 {m.citations.map((c) => `《${c.title}》`).join('、')}</div>
+            )}
           </div>
         ))}
       </div>
@@ -347,6 +491,15 @@ function TryTab({ slug, roles }: { slug: string; roles: HelpRoleOption[] }) {
       <div style={{ display: 'flex', gap: 8 }}>
         <input value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') void send(); }} placeholder="例如：報修送出後要去哪裡看進度？" style={inputStyle} />
         <Button variant="primary" disabled={busy || !input.trim()} onClick={() => void send()}>{busy ? '…' : '送出'}</Button>
+      </div>
+      <div style={{ ...cardBoxStyle, marginTop: 16 }}>
+        <strong style={{ fontSize: 13 }}>留資表單預覽</strong>
+        <p style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>前台必填：姓名、電話、諮詢問題。LINE、Email 選填。</p>
+        <div style={{ display: 'grid', gap: 6 }}>
+          <input disabled placeholder="姓名（必填）" style={inputStyle} />
+          <input disabled placeholder="電話（必填）" style={inputStyle} />
+          <textarea disabled placeholder="諮詢問題（必填）" style={{ ...inputStyle, minHeight: 64 }} />
+        </div>
       </div>
     </Card>
   );
@@ -361,6 +514,7 @@ function TicketsTab({ slug, roles, tickets, onChanged }: {
   const [filter, setFilter] = useState<HelpTicketStatus | ''>('new');
   const [openId, setOpenId] = useState<string | null>(null);
   const [note, setNote] = useState('');
+  const [reply, setReply] = useState('');
   const [busy, setBusy] = useState(false);
   const shown = useMemo(() => filter ? tickets.filter((t) => t.status === filter) : tickets, [tickets, filter]);
 
@@ -384,17 +538,17 @@ function TicketsTab({ slug, roles, tickets, onChanged }: {
         ))}
       </div>
       {shown.map((t) => (
-        <Card key={t.id} hoverable onClick={() => { setOpenId(openId === t.id ? null : t.id); setNote(t.followupNote ?? ''); }}>
+        <Card key={t.id} hoverable onClick={() => { setOpenId(openId === t.id ? null : t.id); setNote(t.followupNote ?? ''); setReply(t.staffReply ?? ''); }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <div>
               <strong>{t.name}</strong>
               <span style={{ marginLeft: 8, fontSize: 13, color: 'var(--color-text-muted)' }}>{t.phone}</span>
+              <div style={{ fontSize: 13, marginTop: 4 }}>諮詢問題：{t.requestNote}</div>
             </div>
             <Badge tone={t.status === 'new' ? 'danger' : t.status === 'contacted' ? 'accent' : 'default'}>
               {TICKET_STATUS.find((s) => s.id === t.status)?.label ?? t.status}
             </Badge>
           </div>
-          <div style={{ fontSize: 13, marginTop: 6 }}>{t.requestNote}</div>
           <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>
             {roles.find((r) => r.id === t.role)?.label ?? t.role} · {t.source} · {new Date(t.createdAt).toLocaleString('zh-TW')}
           </div>
@@ -409,8 +563,39 @@ function TicketsTab({ slug, roles, tickets, onChanged }: {
                   ))}
                 </div>
               )}
+              <textarea placeholder="客服回覆（使用者回到小幫手看得到）" value={reply} onChange={(e) => setReply(e.target.value)} style={{ ...inputStyle, minHeight: 88 }} />
               <textarea placeholder="內部備註（客戶看不到）" value={note} onChange={(e) => setNote(e.target.value)} style={{ ...inputStyle, minHeight: 72 }} />
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button
+                  variant="primary"
+                  disabled={busy || !reply.trim()}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.updateHelpTicket(slug, t.id, { staffReply: reply.trim(), followupNote: note || undefined, status: 'contacted' });
+                      onChanged();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  送出回覆
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={busy || !t.staffReply || Boolean(t.learnedDocumentId)}
+                  onClick={async () => {
+                    setBusy(true);
+                    try {
+                      await api.learnHelpTicket(slug, t.id);
+                      onChanged();
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  {t.learnedDocumentId ? '已納入學習草稿' : '納入客服學習'}
+                </Button>
                 <Button variant="secondary" disabled={busy} onClick={() => void setStatus(t.id, 'contacted')}>已聯繫</Button>
                 <Button variant="primary" disabled={busy} onClick={() => void setStatus(t.id, 'resolved')}>已結案</Button>
                 <Button variant="ghost" disabled={busy} onClick={() => void setStatus(t.id, 'cancelled')}>取消</Button>

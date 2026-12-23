@@ -23,6 +23,7 @@ export function BrandWorkspace() {
   const { brandBySlug, brandsLoading } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
   const [retrying, setRetrying] = useState<string | null>(null);
+  const [dismissing, setDismissing] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const brandQuery = useAsyncData(() => slug ? api.brand(slug) : Promise.reject(new Error('no slug')), [slug]);
@@ -62,11 +63,22 @@ export function BrandWorkspace() {
     }
   }
 
+  async function dismiss(jobId: string) {
+    if (!slug) return;
+    setDismissing(jobId);
+    try {
+      await api.dismissFailedJob(slug, jobId);
+      workspaceQuery.reload();
+    } finally {
+      setDismissing(null);
+    }
+  }
+
   return (
     <div>
       <PageHeader
-        title={`${brand.name} 行銷儀表板`}
-        subtitle="一眼看發文成敗、待審與近月互動。時段與單篇時間分別在發文時段、行程表調整。"
+        title={brand.slug === 'homigo' ? `${brand.name} 總覽` : `${brand.name} 行銷儀表板`}
+        subtitle={brand.slug === 'homigo' ? '先看待確認、即將發布與失敗。成效與學習在上方分頁。' : '一眼看發文成敗、待審與近月互動。時段與單篇時間分別在發文時段、行程表調整。'}
         actions={<Badge tone="primary">v{versionNumber ?? '-'} 已發布</Badge>}
       />
       <HubShortcuts
@@ -89,7 +101,7 @@ export function BrandWorkspace() {
       <div className="grid-4" style={{ marginBottom: 16 }}>
         <StatCard label="本月已發" value={stats.publishedMonth ?? 0} delay={0} tone="var(--color-primary-dark)" />
         <StatCard label="本月失敗" value={stats.failedMonth ?? 0} delay={0.03} tone="var(--color-danger)" />
-        <StatCard label="待審閱" value={stats.pendingContents} delay={0.06} tone="var(--color-accent)" />
+        <StatCard label={brand.slug === 'homigo' ? '待確認' : '待審閱'} value={brand.slug === 'homigo' ? (pendingQuery.data?.items.length ?? 0) : stats.pendingContents} delay={0.06} tone="var(--color-accent)" />
         <StatCard label="近 28 天曝光" value={data.last28?.impressions ?? 0} delay={0.09} />
       </div>
 
@@ -102,6 +114,20 @@ export function BrandWorkspace() {
           {(pendingQuery.data?.items ?? []).length === 0 && (
             <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>目前沒有待確認的稿。</div>
           )}
+          <div style={{ margin: '8px 0' }}>
+            <Button
+              variant="secondary"
+              onClick={async () => {
+                await pendingApi.createTest(brand.slug);
+                pendingQuery.reload();
+              }}
+            >
+              建立測試稿
+            </Button>
+            <span style={{ marginLeft: 8, fontSize: 12, color: 'var(--color-text-muted)' }}>
+              測試稿核准後不會對外發文。
+            </span>
+          </div>
           {(pendingQuery.data?.items ?? []).map((item) => (
             <div key={item.id} style={{ borderTop: '1px solid var(--color-border)', padding: '10px 0' }}>
               <div style={{ fontWeight: 600 }}>{item.title || item.body.slice(0, 40)}</div>
@@ -202,16 +228,31 @@ export function BrandWorkspace() {
       <div className="grid-2" style={{ gap: 16, marginBottom: 16 }}>
         <Card>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-            <strong>待審閱內容</strong>
-            <Link to={`/${brand.slug}/contents`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-primary-dark)', textDecoration: 'none' }}>去審閱 →</Link>
+            <strong>{brand.slug === 'homigo' ? '待確認' : '待審閱內容'}</strong>
+            {brand.slug === 'homigo'
+              ? <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>在上方待確認處理</span>
+              : <Link to={`/${brand.slug}/contents`} style={{ fontSize: 12, fontWeight: 700, color: 'var(--color-primary-dark)', textDecoration: 'none' }}>去審閱 →</Link>}
           </div>
-          {(data.pendingItems ?? []).map((item) => (
-            <div key={item.id} style={{ padding: '8px 0', borderTop: '1px solid var(--color-border)', fontSize: 13 }}>
-              {item.title ?? '(無標題)'}
-              <span style={{ color: 'var(--color-text-muted)' }}> · {platformLabel[item.platform ?? ''] ?? item.platform}</span>
-            </div>
-          ))}
-          {(data.pendingItems ?? []).length === 0 && <p style={{ fontSize: 13 }}>目前沒有待審內容。</p>}
+          {brand.slug === 'homigo'
+            ? ((pendingQuery.data?.items ?? []).length === 0
+              ? <p style={{ fontSize: 13 }}>目前沒有待確認的稿。</p>
+              : (pendingQuery.data?.items ?? []).map((item) => (
+                <div key={item.id} style={{ padding: '8px 0', borderTop: '1px solid var(--color-border)', fontSize: 13 }}>
+                  {item.title ?? '(無標題)'}
+                  <span style={{ color: 'var(--color-text-muted)' }}> · {item.platform ?? item.kind}</span>
+                </div>
+              )))
+            : (
+              <>
+                {(data.pendingItems ?? []).map((item) => (
+                  <div key={item.id} style={{ padding: '8px 0', borderTop: '1px solid var(--color-border)', fontSize: 13 }}>
+                    {item.title ?? '(無標題)'}
+                    <span style={{ color: 'var(--color-text-muted)' }}> · {platformLabel[item.platform ?? ''] ?? item.platform}</span>
+                  </div>
+                ))}
+                {(data.pendingItems ?? []).length === 0 && <p style={{ fontSize: 13 }}>目前沒有待審內容。</p>}
+              </>
+            )}
         </Card>
         <Card>
           <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
@@ -221,17 +262,32 @@ export function BrandWorkspace() {
           {(data.failedItems ?? []).map((item) => (
             <div key={item.id} style={{ padding: '8px 0', borderTop: '1px solid var(--color-border)' }}>
               <div style={{ fontSize: 13, fontWeight: 600 }}>{item.title ?? '(無標題)'} · {platformLabel[item.platform] ?? item.platform}</div>
+              {brand.slug === 'homigo' && item.platform === 'facebook' && item.lastLogDetail?.includes('憑證失效') && (
+                <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>
+                  這是 12 月初的舊失敗。Facebook 粉專目前已重新連線，之後的貼文已可發出。舊稿內容已過時，不要直接重發。
+                </div>
+              )}
               {item.lastLogDetail && (
                 <p style={{ fontSize: 12, marginTop: 4 }}>{item.lastLogDetail.slice(0, 140)}</p>
               )}
-              <Button
-                variant="ghost"
-                style={{ marginTop: 6 }}
-                disabled={retrying === item.id}
-                onClick={() => retry(item.id)}
-              >
-                {retrying === item.id ? '重試中…' : '重新排入'}
-              </Button>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+                {!(brand.slug === 'homigo' && item.platform === 'facebook' && item.lastLogDetail?.includes('憑證失效')) && (
+                  <Button
+                    variant="ghost"
+                    disabled={retrying === item.id}
+                    onClick={() => retry(item.id)}
+                  >
+                    {retrying === item.id ? '重試中…' : '重新排入'}
+                  </Button>
+                )}
+                <Button
+                  variant="ghost"
+                  disabled={dismissing === item.id}
+                  onClick={() => dismiss(item.id)}
+                >
+                  {dismissing === item.id ? '處理中…' : '從總覽拿掉'}
+                </Button>
+              </div>
             </div>
           ))}
           {(data.failedItems ?? []).length === 0 && <p style={{ fontSize: 13 }}>近期待發都成功。</p>}

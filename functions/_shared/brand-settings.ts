@@ -97,13 +97,16 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
   const row = (rows[0] ?? {}) as Record<string, unknown>;
   const review = await loadBrandReviewSettings(env, brand.id);
   const webhook = await grokbotWebhookStatus(env, brand.id);
+  const executorRows = await sql`SELECT executor_agent FROM brands WHERE id = ${brand.id}::uuid`.catch(() => []);
+  const executorAgent = ((executorRows[0] as { executor_agent?: string } | undefined)?.executor_agent === 'muse' ? 'muse' : 'grokbot') as 'muse' | 'grokbot';
   return {
     automationMode: (String(row.automation_mode ?? 'off') as AutomationMode),
     organizationId: (row.organization_id as string | null) ?? null,
     interviewCompletedAt: (row.interview_completed_at as string | null) ?? null,
     organizations,
     checklist,
-    reviewAgent: 'grokbot' as const,
+    reviewAgent: executorAgent,
+    executorAgent,
     mediaAgent: review.mediaAgent,
     museReviewIntervalMin: review.museReviewIntervalMin,
     museReviewPrompt: buildMuseReviewPrompt(brand.name ?? brand.slug, review.museReviewIntervalMin),
@@ -123,6 +126,7 @@ export async function updateBrandSettings(
     museReviewIntervalMin?: number;
     grokbotWebhookUrl?: string;
     grokbotWebhookAuth?: string;
+    executorAgent?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const sql = getSql(env);
@@ -141,10 +145,14 @@ export async function updateBrandSettings(
   }
   if (patch.reviewAgent !== undefined || patch.mediaAgent !== undefined || patch.museReviewIntervalMin !== undefined) {
     await saveBrandReviewSettings(env, brand.id, {
-      reviewAgent: 'grokbot',
+      reviewAgent: patch.reviewAgent,
       mediaAgent: patch.mediaAgent,
       museReviewIntervalMin: patch.museReviewIntervalMin,
     });
+  }
+  if (patch.executorAgent !== undefined) {
+    const executor = patch.executorAgent === 'muse' ? 'muse' : 'grokbot';
+    await sql`UPDATE brands SET executor_agent = ${executor}, review_agent = ${executor}, updated_at = now() WHERE id = ${brand.id}::uuid`;
   }
   if (patch.grokbotWebhookUrl !== undefined || patch.grokbotWebhookAuth !== undefined) {
     await saveGrokbotWebhook(env, brand.id, patch.grokbotWebhookUrl ?? '', patch.grokbotWebhookAuth ?? '');

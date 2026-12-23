@@ -379,7 +379,7 @@ export function BrandSettingsCenter() {
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
-      <PageHeader title="品牌設定中心" subtitle={`${brand.name} 的自動化、發文管道、時段、帳號與海巡規則都在這裡。日常審稿請回工作台。`} />
+      <PageHeader title="品牌設定中心" subtitle={slug === 'homigo' ? `${brand.name} 的自動化、發文管道、時段、帳號與執行端都在這裡。日常確認請回總覽的待確認。` : `${brand.name} 的自動化、發文管道、時段、帳號與海巡規則都在這裡。日常審稿請回工作台。`} />
 
       <Card style={{ display: 'grid', gap: 12 }}>
         <h3 style={{ fontSize: 16, margin: 0 }}>上線檢查</h3>
@@ -491,7 +491,7 @@ export function BrandSettingsCenter() {
         <Link to={`/${slug}/intelligence`}>品牌智慧</Link>
         <Link to={`/${slug}/help`}>客服資料庫</Link>
         <Link to={`/${slug}/website`}>官網工作台</Link>
-        <Link to={`/${slug}/contents`}>回工作台</Link>
+        <Link to={slug === 'homigo' ? `/${slug}/workspace` : `/${slug}/contents`}>{slug === 'homigo' ? '回總覽' : '回工作台'}</Link>
         <Link to="/settings">帳號與品牌</Link>
       </Card>
     </div>

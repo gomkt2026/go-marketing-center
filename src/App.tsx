@@ -14,6 +14,7 @@ import { LocaleProvider, useCopy } from '@/pages/public/locale';
 
 const Dashboard = lazyPage(() => import('@/pages/Dashboard'), 'Dashboard');
 const BrandWorkspace = lazyPage(() => import('@/pages/brand/BrandWorkspace'), 'BrandWorkspace');
+const BrandChief = lazyPage(() => import('@/pages/brand/BrandChief'), 'BrandChief');
 const BbboxCenter = lazyPage(() => import('@/pages/brand/BbboxCenter'), 'BbboxCenter');
 const BrandIntelligence = lazyPage(() => import('@/pages/brand/BrandIntelligence'), 'BrandIntelligence');
 const MarketIntelligence = lazyPage(() => import('@/pages/brand/MarketIntelligence'), 'MarketIntelligence');
@@ -156,6 +157,7 @@ function AppRoutes() {
         <Route path="/:brand/posting-times" element={<PostingTimes />} />
         <Route path="/:brand/briefings" element={<BrandBriefings />} />
         <Route path="/personas" element={<AdminOnly><AgentPersonas /></AdminOnly>} />
+        <Route path="/:brand/chief" element={<BrandChief />} />
         <Route path="/:brand/analytics" element={<Analytics />} />
         <Route path="/:brand/learning" element={<Learning />} />
 

@@ -108,7 +108,7 @@ export function Sidebar() {
 
         <nav style={{ flex: 1, padding: '4px 12px 20px' }}>
           <div style={{ marginBottom: 16 }}>
-            {mainItems.filter((item) => canSeeItem(item, isAdmin, scopedSlug)).map((item) => {
+            {mainItems.filter((item) => canSeeItem(item, isAdmin, scopedSlug) && scopedSlug !== 'homigo').map((item) => {
               const entry = item.path === '/office' && scopedSlug === 'bbbox'
                 ? { ...item, path: '/bbbox/center', brandScoped: false, adminOnly: false }
                 : item;

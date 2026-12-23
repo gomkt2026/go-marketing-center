@@ -32,6 +32,7 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     museReviewIntervalMin?: number;
     grokbotWebhookUrl?: string;
     grokbotWebhookAuth?: string;
+    executorAgent?: string;
   };
   const result = await updateBrandSettings(context.env, auth, brand, body);
   if (!result.ok) return error(result.error, 400);

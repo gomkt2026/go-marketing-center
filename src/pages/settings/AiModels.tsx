@@ -10,6 +10,7 @@ const PURPOSE_LABEL: Record<string, string> = {
   seo_article: '官網長文',
   seo_topic: '長文選題',
   market_filter: 'Homigo 時事篩選',
+  chief: 'Chief 建議',
 };
 
 export function AiModels() {

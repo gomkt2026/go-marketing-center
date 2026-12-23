@@ -6,6 +6,7 @@ import { getBrandBySlug } from '../../../_shared/queries';
 import { logActivity } from '../../../_shared/activity';
 import { rowsToCamel } from '../../../_shared/case';
 import { json, error, failLoad } from '../../../_shared/response';
+import { cacheDelete, cacheKeys } from '../../../_shared/cache';
 
 function parseHashtags(raw: unknown): string[] | undefined {
   if (raw === undefined) return undefined;
@@ -155,6 +156,27 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       afterState: { source: 'schedule', edited: true, jobId: job.id },
     });
     return json({ ok: true, status: 'updated' });
+  }
+
+  if (body.action === 'dismiss') {
+    if (!body.jobId) return error('jobId is required', 400);
+    const rows = await sql`
+      SELECT pj.id FROM publishing_jobs pj
+      JOIN contents c ON c.id = pj.content_id
+      WHERE pj.id = ${body.jobId}::uuid AND c.brand_id = ${brand.id}::uuid AND pj.status = 'failed'
+      LIMIT 1
+    `;
+    if (!rows.length) return error('找不到可從總覽拿掉的失敗排程', 404);
+    await sql`
+      UPDATE publishing_jobs SET status = 'cancelled', updated_at = now()
+      WHERE id = ${body.jobId}::uuid
+    `;
+    await sql`
+      INSERT INTO publishing_logs (publishing_job_id, event, detail)
+      VALUES (${body.jobId}::uuid, 'cancelled', '從總覽拿掉舊失敗紀錄，不重發')
+    `;
+    await cacheDelete(context.env, cacheKeys.workspace(slug));
+    return json({ ok: true, status: 'cancelled' });
   }
 
   if (body.action === 'unschedule') {

@@ -10,7 +10,7 @@ import { useBrand } from '@/context/BrandContext';
 import { useMeta } from '@/context/MetaContext';
 import { useAuth } from '@/context/AuthContext';
 import { ROLE_LABELS } from '@/lib/constants';
-import { api, ApiError, brandSettingsApi, type Organization } from '@/lib/api';
+import { api, ApiError, brandSettingsApi, orgApi, type Organization } from '@/lib/api';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import type { User, UserRole } from '@/types';
 
@@ -57,7 +57,7 @@ export function Settings() {
     { id: 'agents', label: 'AI Agents' },
     { id: 'line', label: 'Line 通知' },
     { id: 'permissions', label: '權限管理' },
-    ...(isAdmin ? [{ id: 'brands', label: '品牌' }, { id: 'accounts', label: '品牌帳號' }] : []),
+    ...(isAdmin ? [{ id: 'brands', label: '品牌' }, { id: 'accounts', label: '品牌帳號' }, { id: 'orgs', label: '組織成員' }] : []),
   ];
   const requestedTab = new URLSearchParams(window.location.search).get('tab');
   const [tab, setTab] = useState(requestedTab && tabs.some((t) => t.id === requestedTab) ? requestedTab : 'agents');
@@ -173,6 +173,7 @@ export function Settings() {
       )}
       {tab === 'brands' && isAdmin && <BrandsOnboardPanel />}
       {tab === 'accounts' && isAdmin && <BrandAccountsPanel />}
+      {tab === 'orgs' && isAdmin && <OrgMembersPanel />}
     </div>
   );
 }
@@ -894,6 +895,93 @@ function BrandAccountsPanel() {
             ))}
           </div>
         )}
+      </Card>
+    </div>
+  );
+}
+
+function OrgMembersPanel() {
+  const { brands } = useBrand();
+  const [orgs, setOrgs] = useState<Organization[]>([]);
+  const [orgId, setOrgId] = useState('');
+  const [users, setUsers] = useState<Array<{ id: string; displayName: string; username?: string | null }>>([]);
+  const [members, setMembers] = useState<Array<{ userId: string; role: string; displayName: string }>>([]);
+  const [userId, setUserId] = useState('');
+  const [role, setRole] = useState('brand_manager');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    void brandSettingsApi.organizations().then((r) => {
+      setOrgs(r.organizations);
+      if (r.organizations[0]) setOrgId(r.organizations[0].id);
+    }).catch((e) => setError(e instanceof Error ? e.message : '載入組織失敗'));
+    void api.adminUsers().then((r) => setUsers(r.users)).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!orgId) return;
+    void orgApi.members(orgId).then((r) => setMembers(r.members)).catch((e) => setError(e instanceof Error ? e.message : '載入成員失敗'));
+  }, [orgId]);
+
+  return (
+    <div style={{ display: 'grid', gap: 16 }}>
+      <Card>
+        <h3 style={{ fontSize: 15, marginBottom: 8 }}>組織成員</h3>
+        <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 12 }}>
+          組織管理者只能看到該組織底下的品牌。先把品牌歸到組織，再指定成員。
+        </p>
+        <label style={labelStyle}>
+          <span>組織</span>
+          <select value={orgId} onChange={(e) => setOrgId(e.target.value)} style={inputStyle}>
+            {orgs.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+          </select>
+        </label>
+        <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 8 }}>
+          品牌歸屬可在各品牌設定中心指定組織。目前系統品牌：{brands.map((b) => b.name).join('、')}
+        </div>
+      </Card>
+      <Card>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!orgId || !userId) return;
+            void orgApi.saveMember(orgId, userId, role)
+              .then(() => orgApi.members(orgId))
+              .then((r) => setMembers(r.members))
+              .catch((err) => setError(err instanceof Error ? err.message : '儲存失敗'));
+          }}
+          style={{ display: 'grid', gap: 12, maxWidth: 560 }}
+        >
+          <label style={labelStyle}>
+            <span>帳號</span>
+            <select value={userId} onChange={(e) => setUserId(e.target.value)} style={inputStyle}>
+              <option value="">選擇帳號</option>
+              {users.map((u) => <option key={u.id} value={u.id}>{u.displayName}</option>)}
+            </select>
+          </label>
+          <label style={labelStyle}>
+            <span>組織角色</span>
+            <select value={role} onChange={(e) => setRole(e.target.value)} style={inputStyle}>
+              <option value="brand_manager">組織管理者</option>
+              <option value="brand_editor">編輯</option>
+              <option value="viewer">唯讀</option>
+            </select>
+          </label>
+          {error && <div style={{ fontSize: 13, color: '#B85454' }}>{error}</div>}
+          <Button type="submit" variant="primary">加入組織</Button>
+        </form>
+      </Card>
+      <Card>
+        <h3 style={{ fontSize: 15, marginBottom: 12 }}>目前成員</h3>
+        {members.length === 0 && <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>尚無組織成員。</p>}
+        {members.map((m) => (
+          <div key={m.userId} style={{ display: 'flex', gap: 8, alignItems: 'center', padding: '8px 0', borderTop: '1px solid var(--color-border)' }}>
+            <div style={{ flex: 1, fontSize: 13 }}>{m.displayName} · {m.role === 'brand_manager' ? '組織管理者' : m.role}</div>
+            <Button variant="ghost" onClick={() => {
+              void orgApi.removeMember(orgId, m.userId).then(() => orgApi.members(orgId)).then((r) => setMembers(r.members));
+            }}>移除</Button>
+          </div>
+        ))}
       </Card>
     </div>
   );

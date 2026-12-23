@@ -32,6 +32,7 @@ export const homigoNavSteps: NavStep[] = [
     tabs: [
       b('總覽', '/workspace', { end: true }),
       b('成效', '/analytics'),
+      b('Chief', '/chief'),
       b('學習', '/learning'),
     ],
   },

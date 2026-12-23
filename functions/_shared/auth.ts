@@ -114,17 +114,39 @@ async function loadUserRowById(env: Env, userId: string): Promise<AuthUser | nul
   if (hit && Date.now() - hit.at < USER_ROW_TTL_MS) return hit.user;
 
   const sql = getSql(env);
-  const rows = await sql`
-    SELECT u.id, u.email, u.display_name, u.role, u.avatar_url,
-           coalesce(array_agg(b.id) FILTER (WHERE b.id IS NOT NULL), '{}'::uuid[]) AS brand_ids,
-           coalesce(array_agg(b.slug) FILTER (WHERE b.slug IS NOT NULL), '{}'::text[]) AS brand_slugs
-    FROM users u
-    LEFT JOIN brand_members m ON m.user_id = u.id
-    LEFT JOIN brands b ON b.id = m.brand_id AND b.is_active = true
-    WHERE u.id = ${userId}::uuid AND u.is_active = true
-    GROUP BY u.id
-    LIMIT 1
-  `;
+  let rows: unknown[];
+  try {
+    rows = await sql`
+      SELECT u.id, u.email, u.display_name, u.role, u.avatar_url,
+             coalesce(array_agg(DISTINCT b.id) FILTER (WHERE b.id IS NOT NULL), '{}'::uuid[]) AS brand_ids,
+             coalesce(array_agg(DISTINCT b.slug) FILTER (WHERE b.slug IS NOT NULL), '{}'::text[]) AS brand_slugs
+      FROM users u
+      LEFT JOIN (
+        SELECT m.user_id, br.id, br.slug
+        FROM brand_members m
+        JOIN brands br ON br.id = m.brand_id AND br.is_active = true
+        UNION
+        SELECT om.user_id, br.id, br.slug
+        FROM organization_members om
+        JOIN brands br ON br.organization_id = om.organization_id AND br.is_active = true
+      ) b ON b.user_id = u.id
+      WHERE u.id = ${userId}::uuid AND u.is_active = true
+      GROUP BY u.id
+      LIMIT 1
+    `;
+  } catch {
+    rows = await sql`
+      SELECT u.id, u.email, u.display_name, u.role, u.avatar_url,
+             coalesce(array_agg(b.id) FILTER (WHERE b.id IS NOT NULL), '{}'::uuid[]) AS brand_ids,
+             coalesce(array_agg(b.slug) FILTER (WHERE b.slug IS NOT NULL), '{}'::text[]) AS brand_slugs
+      FROM users u
+      LEFT JOIN brand_members m ON m.user_id = u.id
+      LEFT JOIN brands b ON b.id = m.brand_id AND b.is_active = true
+      WHERE u.id = ${userId}::uuid AND u.is_active = true
+      GROUP BY u.id
+      LIMIT 1
+    `;
+  }
   if (!rows.length) {
     userRowCache.set(userId, { at: Date.now(), user: null });
     return null;

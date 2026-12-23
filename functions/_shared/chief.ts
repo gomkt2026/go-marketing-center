@@ -1,0 +1,121 @@
+import type { Env } from './env';
+import { getSql } from './db';
+import { aiChatJson } from './ai';
+
+export interface ChiefMetrics {
+  published28: number | null;
+  failed28: number | null;
+  impressions28: number | null;
+  comments28: number | null;
+  pendingConfirmations: number | null;
+  scheduledUpcoming: number | null;
+}
+
+export interface ChiefAdvice {
+  title: string;
+  detail: string;
+  evidence: string;
+}
+
+export async function loadChiefMetrics(env: Env, brandId: string): Promise<{ metrics: ChiefMetrics; gaps: string[] }> {
+  const sql = getSql(env);
+  const gaps: string[] = [];
+  const jobRows = await sql`
+    SELECT
+      count(*) FILTER (WHERE pj.status = 'published' AND pj.published_at >= now() - interval '28 days')::int AS published28,
+      count(*) FILTER (WHERE pj.status = 'failed' AND pj.updated_at >= now() - interval '28 days')::int AS failed28,
+      count(*) FILTER (WHERE pj.status IN ('queued', 'scheduled'))::int AS scheduled_upcoming
+    FROM publishing_jobs pj
+    JOIN contents c ON c.id = pj.content_id
+    WHERE c.brand_id = ${brandId}::uuid
+  `;
+  const perfRows = await sql`
+    SELECT
+      sum(pr.impressions)::int AS impressions28,
+      sum(pr.comments)::int AS comments28,
+      count(*)::int AS reports
+    FROM performance_reports pr
+    JOIN publishing_jobs pj ON pj.id = pr.publishing_job_id
+    JOIN contents c ON c.id = pj.content_id
+    WHERE c.brand_id = ${brandId}::uuid
+      AND pj.published_at >= now() - interval '28 days'
+  `;
+  const pendingRows = await sql`
+    SELECT count(*)::int AS n FROM pending_confirmations
+    WHERE brand_id = ${brandId}::uuid AND status = 'pending'
+  `.catch(() => [{ n: 0 }]);
+
+  const jobs = (jobRows[0] ?? {}) as Record<string, number | null>;
+  const perf = (perfRows[0] ?? {}) as Record<string, number | null>;
+  const reports = Number(perf.reports ?? 0);
+  if (reports === 0) gaps.push('近 28 天沒有成效回報，曝光與留言不能當成 0。');
+
+  return {
+    metrics: {
+      published28: jobs.published28 ?? 0,
+      failed28: jobs.failed28 ?? 0,
+      impressions28: reports === 0 ? null : (perf.impressions28 ?? null),
+      comments28: reports === 0 ? null : (perf.comments28 ?? null),
+      pendingConfirmations: Number((pendingRows[0] as { n?: number } | undefined)?.n ?? 0),
+      scheduledUpcoming: jobs.scheduled_upcoming ?? 0,
+    },
+    gaps,
+  };
+}
+
+export async function buildChiefBrief(env: Env, brand: { id: string; name: string; slug: string }) {
+  const { metrics, gaps } = await loadChiefMetrics(env, brand.id);
+  let advice: ChiefAdvice[] = [];
+  if (gaps.length && metrics.published28 === 0) {
+    advice = [{
+      title: '資料不足，先不要下結論',
+      detail: '目前缺少足夠的發布或成效資料。',
+      evidence: gaps.join(' '),
+    }];
+  } else {
+    try {
+      const result = await aiChatJson<{ advice?: ChiefAdvice[] }>(env, 'chief', {
+        messages: [
+          {
+            role: 'system',
+            content: '你是品牌行銷 Chief。只能根據提供的數字說話。資料不足就明講，不要補數字。用繁體中文。回 JSON：{"advice":[{"title":"","detail":"","evidence":""}]}',
+          },
+          {
+            role: 'user',
+            content: JSON.stringify({ brand: brand.name, metrics, gaps }),
+          },
+        ],
+        maxTokens: 1200,
+      });
+      advice = Array.isArray(result.advice) ? result.advice.slice(0, 5) : [];
+    } catch (e) {
+      gaps.push(e instanceof Error ? e.message : 'Chief 模型暫時無法產生建議');
+    }
+  }
+
+  const sql = getSql(env);
+  await sql`
+    CREATE TABLE IF NOT EXISTS chief_briefs (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      brand_id UUID REFERENCES brands(id) ON DELETE CASCADE,
+      organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE,
+      model TEXT NOT NULL,
+      metrics JSONB NOT NULL DEFAULT '{}',
+      gaps JSONB NOT NULL DEFAULT '[]',
+      advice JSONB NOT NULL DEFAULT '[]',
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  const modelRows = await sql`SELECT model FROM ai_model_settings WHERE purpose = 'chief' LIMIT 1`.catch(() => []);
+  const model = (modelRows[0] as { model?: string } | undefined)?.model ?? 'claude-opus-5-6';
+  await sql`
+    INSERT INTO chief_briefs (brand_id, model, metrics, gaps, advice)
+    VALUES (
+      ${brand.id}::uuid, ${model},
+      ${JSON.stringify(metrics)}::jsonb,
+      ${JSON.stringify(gaps)}::jsonb,
+      ${JSON.stringify(advice)}::jsonb
+    )
+  `;
+  return { metrics, gaps, advice, model };
+}

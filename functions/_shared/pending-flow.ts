@@ -85,7 +85,13 @@ function mapPending(row: Record<string, unknown>): PendingItem {
     media: Array.isArray(row.media) ? row.media as Array<{ url: string; kind?: string }> : [],
     scheduledAt: row.scheduled_at ? String(row.scheduled_at) : null,
     sourceUrls: asStringArray(row.source_urls),
-    payload: (row.payload && typeof row.payload === 'object' ? row.payload : {}) as Record<string, unknown>,
+    payload: (() => {
+      if (row.payload && typeof row.payload === 'object') return row.payload as Record<string, unknown>;
+      if (typeof row.payload === 'string') {
+        try { return JSON.parse(row.payload) as Record<string, unknown>; } catch { return {}; }
+      }
+      return {};
+    })(),
     submittedByAgent: row.submitted_by_agent ? String(row.submitted_by_agent) : null,
     decidedBy: row.decided_by ? String(row.decided_by) : null,
     decidedAt: row.decided_at ? String(row.decided_at) : null,
@@ -313,6 +319,21 @@ export async function decidePending(
 
   let contentId: string | null = null;
   let scheduledAt: string | undefined;
+  if (item.payload?.dryRun) {
+    const updated = await sql`
+      UPDATE pending_confirmations
+      SET status = 'approved', decided_by = ${params.decidedBy}, decided_at = now(),
+          decision_comment = ${params.comment ?? '測試核准，未對外發布'}, updated_at = now()
+      WHERE id = ${item.id}::uuid
+      RETURNING *
+    `;
+    await notifyGrokbotWebhook(env, params.brandId, {
+      event: 'pending_decided',
+      pendingId: item.id,
+      decision: 'approve',
+    }).catch(() => false);
+    return { ok: true, item: mapPending(updated[0] as Record<string, unknown>) };
+  }
   if (item.kind === 'post') {
     const promoted = await promotePost(env, item);
     contentId = promoted.contentId;

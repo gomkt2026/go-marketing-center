@@ -39,7 +39,7 @@ export async function loadBrandReviewSettings(env: Env, brandId: string): Promis
   const row = (rows[0] ?? {}) as { review_agent?: string; media_agent?: string; muse_review_interval_min?: number };
   const interval = Number(row.muse_review_interval_min ?? 5);
   return {
-    reviewAgent: 'grokbot',
+    reviewAgent: row.review_agent === 'muse' ? 'muse' : 'grokbot',
     mediaAgent: row.media_agent === 'muse' ? 'muse' : 'grokbot',
     museReviewIntervalMin: [5, 10, 15].includes(interval) ? interval : 5,
   };
@@ -52,7 +52,7 @@ export async function saveBrandReviewSettings(
 ): Promise<BrandReviewSettings> {
   await ensureReviewSchema(env);
   const current = await loadBrandReviewSettings(env, brandId);
-  const reviewAgent: ReviewAgent = 'grokbot';
+  const reviewAgent: ReviewAgent = patch.reviewAgent === 'muse' ? 'muse' : (patch.reviewAgent === 'grokbot' ? 'grokbot' : current.reviewAgent);
   const mediaAgent: MediaAgent = patch.mediaAgent === 'muse' || patch.mediaAgent === 'grokbot'
     ? patch.mediaAgent
     : current.mediaAgent;

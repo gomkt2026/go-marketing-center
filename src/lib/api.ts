@@ -621,6 +621,12 @@ export const api = {
       body: JSON.stringify({ jobId }),
     }),
 
+  dismissFailedJob: (slug: string, jobId: string) =>
+    request<{ ok: boolean }>(`/api/brands/${slug}/schedule`, {
+      method: 'POST',
+      body: JSON.stringify({ action: 'dismiss', jobId }),
+    }),
+
   rescheduleJob: (slug: string, jobId: string, scheduledAt: string) =>
     request<{ ok: boolean }>(`/api/brands/${slug}/schedule`, {
       method: 'POST',
@@ -1856,6 +1862,7 @@ export interface BrandSettings {
   organizations: Organization[];
   checklist: ChecklistItem[];
   reviewAgent?: 'muse' | 'grokbot';
+  executorAgent?: 'muse' | 'grokbot';
   mediaAgent?: 'muse' | 'grokbot';
   museReviewIntervalMin?: number;
   museReviewPrompt?: string;
@@ -1958,6 +1965,7 @@ export const brandSettingsApi = {
     automationMode?: AutomationMode;
     organizationId?: string | null;
     reviewAgent?: 'muse' | 'grokbot';
+    executorAgent?: 'muse' | 'grokbot';
     mediaAgent?: 'muse' | 'grokbot';
     museReviewIntervalMin?: number;
     grokbotWebhookUrl?: string;
@@ -2164,6 +2172,50 @@ export const pendingApi = {
     request(`/api/brands/${slug}/pending`, { method: 'POST', body: JSON.stringify({ pendingId, decision, comment }) }),
   cancel: (slug: string, jobId: string) =>
     request(`/api/brands/${slug}/pending`, { method: 'POST', body: JSON.stringify({ jobId }) }),
+  createTest: (slug: string) =>
+    request(`/api/brands/${slug}/pending`, {
+      method: 'POST',
+      body: JSON.stringify({
+        create: true,
+        title: '測試待確認',
+        body: '這是一篇測試待確認稿。核准或不要都不會對外發文。',
+        platform: 'threads',
+      }),
+    }),
+};
+
+export const chiefApi = {
+  get: (slug: string) => request<{
+    metrics: {
+      published28: number | null;
+      failed28: number | null;
+      impressions28: number | null;
+      comments28: number | null;
+      pendingConfirmations: number | null;
+      scheduledUpcoming: number | null;
+    };
+    gaps: string[];
+    advice?: Array<{ title: string; detail: string; evidence: string }>;
+    latest: null | {
+      model: string;
+      metrics: unknown;
+      gaps: string[];
+      advice: Array<{ title: string; detail: string; evidence: string }>;
+      created_at: string;
+    };
+  }>(`/api/brands/${slug}/chief`),
+  build: (slug: string) => request(`/api/brands/${slug}/chief`, { method: 'POST', body: '{}' }),
+};
+
+export const orgApi = {
+  members: (organizationId: string) =>
+    request<{ members: Array<{ userId: string; role: string; displayName: string; username: string | null; email: string }> }>(
+      `/api/organizations/${organizationId}/members`,
+    ),
+  saveMember: (organizationId: string, userId: string, role: string) =>
+    request(`/api/organizations/${organizationId}/members`, { method: 'POST', body: JSON.stringify({ userId, role }) }),
+  removeMember: (organizationId: string, userId: string) =>
+    request(`/api/organizations/${organizationId}/members?userId=${encodeURIComponent(userId)}`, { method: 'DELETE' }),
 };
 
 export const aiModelsApi = {

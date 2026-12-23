@@ -15,6 +15,7 @@ export function ReviewAgentSettingsCard({
   onChanged: () => void;
 }) {
   const [mediaAgent, setMediaAgent] = useState<'muse' | 'grokbot'>(settings.mediaAgent ?? 'grokbot');
+  const [executorAgent, setExecutorAgent] = useState<'muse' | 'grokbot'>(settings.executorAgent ?? settings.reviewAgent ?? 'grokbot');
   const [intervalMin, setIntervalMin] = useState(settings.museReviewIntervalMin ?? 5);
   const [webhookUrl, setWebhookUrl] = useState('');
   const [webhookAuth, setWebhookAuth] = useState('');
@@ -27,7 +28,8 @@ export function ReviewAgentSettingsCard({
     setNotice(null);
     try {
       await brandSettingsApi.update(slug, {
-        reviewAgent: 'grokbot',
+        reviewAgent: executorAgent,
+        executorAgent,
         mediaAgent,
         museReviewIntervalMin: intervalMin,
         ...(webhookUrl || webhookAuth ? { grokbotWebhookUrl: webhookUrl, grokbotWebhookAuth: webhookAuth } : {}),
@@ -68,8 +70,24 @@ export function ReviewAgentSettingsCard({
     <Card style={{ display: 'grid', gap: 12 }}>
       <h3 style={{ fontSize: 16, margin: 0 }}>審核與圖影</h3>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-        審核固定由 Grokbot 推給品牌主。圖和影片可選 Grokbot 或 Muse 來做。Grokbot 用 webhook 叫醒；Muse 依間隔來領任務。
+        {slug === 'homigo'
+          ? '確認可在執行端或 GO 總覽完成，同一篇只確認一次。圖和影片由目前執行端製作。Grokbot 用 webhook 叫醒；Muse 依間隔來領任務。'
+          : '審核固定由 Grokbot 推給品牌主。圖和影片可選 Grokbot 或 Muse 來做。Grokbot 用 webhook 叫醒；Muse 依間隔來領任務。'}
       </p>
+      {slug === 'homigo' && (
+        <label style={{ fontSize: 14 }}>
+          目前執行端
+          <select
+            value={executorAgent}
+            disabled={!canManage}
+            onChange={(e) => setExecutorAgent(e.target.value === 'muse' ? 'muse' : 'grokbot')}
+            style={{ marginLeft: 8, padding: '6px 8px' }}
+          >
+            <option value="grokbot">Grokbot</option>
+            <option value="muse">Muse</option>
+          </select>
+        </label>
+      )}
       <label style={{ fontSize: 14 }}>
         圖影製作者
         <select

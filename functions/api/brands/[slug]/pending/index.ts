@@ -3,7 +3,7 @@ import type { Env } from '../../../../_shared/env';
 import { requireAuth, requireBrandAccess, requireReviewRole } from '../../../../_shared/auth';
 import { getBrandBySlug } from '../../../../_shared/queries';
 import { json, error } from '../../../../_shared/response';
-import { cancelScheduledPost, decidePending, listPending } from '../../../../_shared/pending-flow';
+import { cancelScheduledPost, decidePending, listPending, submitPending } from '../../../../_shared/pending-flow';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
@@ -29,7 +29,24 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     decision?: 'approve' | 'reject' | 'revise';
     comment?: string;
     jobId?: string;
+    create?: boolean;
+    title?: string;
+    body?: string;
+    platform?: string;
   };
+  if (body.create) {
+    const item = await submitPending(context.env, {
+      brandId: brand.id,
+      kind: 'post',
+      clientKey: `manual:${Date.now()}`,
+      platform: body.platform || 'threads',
+      title: body.title || '測試待確認',
+      body: body.body || '這是一篇測試待確認稿，確認流程用，不會自動對外發布。',
+      submittedByAgent: 'go',
+      payload: { dryRun: true, source: 'go_test' },
+    });
+    return json({ item });
+  }
   if (body.jobId) {
     const cancelled = await cancelScheduledPost(context.env, brand.id, body.jobId);
     if (!cancelled.ok) return error(cancelled.error ?? '取消失敗', 400);

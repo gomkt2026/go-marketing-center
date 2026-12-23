@@ -63,13 +63,14 @@ export function isDraftOnlyBrand(slug: string): boolean {
   return automationModeOf(slug) === 'draft_only';
 }
 
-/** 排程會產稿的品牌：auto 會發出去，draft_only 留在工作台。 */
+/** 排程會產稿的品牌：auto 會發出去，draft_only 留在工作台。Homigo 已改走執行端待確認，不再自動產稿。 */
 export function isScheduledBrand(slug: string): boolean {
+  if (slug === 'homigo') return false;
   return automationModeOf(slug) !== 'off';
 }
 
-/** 目前會依時段產稿的品牌：只產草稿與全自動都算。 */
+/** 目前會依時段產稿的品牌：只產草稿與全自動都算。Homigo 不走這條。 */
 export function scheduledBrandSlugs(): string[] {
   if (loadFailed || !modes) return [];
-  return [...modes.entries()].filter(([, mode]) => mode !== 'off').map(([slug]) => slug);
+  return [...modes.entries()].filter(([slug, mode]) => slug !== 'homigo' && mode !== 'off').map(([slug]) => slug);
 }

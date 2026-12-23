@@ -64,7 +64,36 @@ export async function ensurePendingSchema(env: Env): Promise<void> {
       UNIQUE (brand_id, client_key)
     )
   `;
+  await stopHomigoLegacySocial(env);
   schemaReady = true;
+}
+
+async function stopHomigoLegacySocial(env: Env): Promise<void> {
+  const sql = getSql(env);
+  await sql`
+    UPDATE brands
+    SET automation_mode = 'off', approved_flow = true, updated_at = now()
+    WHERE slug = 'homigo'
+  `.catch(() => undefined);
+  const archived = await sql`
+    UPDATE contents c
+    SET status = 'archived', updated_at = now()
+    FROM brands b
+    WHERE c.brand_id = b.id
+      AND b.slug = 'homigo'
+      AND c.status IN ('draft', 'pending_review', 'approved', 'scheduled', 'needs_revision')
+      AND c.target_platform IN ('facebook', 'instagram', 'threads')
+      AND coalesce(c.generation_prompt_meta->>'source', '') <> 'approved_flow'
+    RETURNING c.id
+  `.catch(() => []);
+  const ids = (archived as Array<{ id: string }>).map((row) => row.id);
+  if (!ids.length) return;
+  await sql`
+    UPDATE publishing_jobs
+    SET status = 'cancelled', updated_at = now()
+    WHERE content_id = ANY(${ids}::uuid[])
+      AND status IN ('queued', 'scheduled', 'failed')
+  `.catch(() => undefined);
 }
 
 function asStringArray(value: unknown): string[] {

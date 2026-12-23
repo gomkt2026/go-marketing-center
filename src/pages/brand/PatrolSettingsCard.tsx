@@ -25,12 +25,12 @@ function buildMusePatrolPrompt(params: {
     '1. 呼叫 GO 的 list_tasks。',
     '2. 若有「Threads 海巡回覆」任務，就 claim_task，並依任務說明完成。',
     '3. 搜尋公開貼文時，優先用這些關鍵字：' + (params.keywords.join('、') || '依 get_threads_reply_brief 回傳的關鍵字') + '。',
-    '4. 寫好的回覆用 submit_threads_reply_candidates 送回 GO 待審，不要自己 publish。',
-    '5. 若有已核准待發的回覆，再呼叫 list_approved_threads_replies，逐則 publish_threads_reply。',
+    '4. 寫好的回覆先拿給品牌主看。同意後用 decide_threads_reply 寫回 GO；品牌主也可以直接在 GO 留言紀錄審。',
+    '5. 同一則只確認一次。核准後再呼叫 list_approved_threads_replies，逐則 publish_threads_reply。不要自己決定發不發。',
     '6. 沒有任務就安靜結束，不要傳訊息給我，也不要重講一次。',
     '',
     '不要搜尋無關內容，不要自己發布未核准的回覆。',
-    '這段檢查用的是 Muse 自己的資源，不是 GO 的模型。',
+    '這段檢查用的是目前執行端自己的資源，不是 GO 的模型。',
   ].join('\n');
 }
 
@@ -61,7 +61,7 @@ async function copyText(text: string, fallbackEl?: HTMLElement | null): Promise<
   return false;
 }
 
-export function PatrolSettingsCard({ slug, brandName }: { slug: string; brandName: string }) {
+export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' }: { slug: string; brandName: string; executorLabel?: string }) {
   const { data, loading, error, reload } = useAsyncData(() => api.threadReplies(slug, 'pending'), [slug]);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -173,7 +173,7 @@ export function PatrolSettingsCard({ slug, brandName }: { slug: string; brandNam
               type="checkbox"
               checked={draft.canPatrol}
               onChange={(e) => setDraft((d) => ({ ...d, canPatrol: e.target.checked }))}
-            /> 開啟 Muse Threads 海巡
+            /> 開啟 Threads 海巡
           </label>
           <label>每天次數
             <input type="number" min={1} max={6} value={draft.dailyCount} onChange={(e) => setDraft((d) => ({ ...d, dailyCount: Number(e.target.value) || 1 }))} style={{ marginLeft: 8, width: 64 }} />
@@ -201,13 +201,13 @@ export function PatrolSettingsCard({ slug, brandName }: { slug: string; brandNam
       {!editing && data.canPatrol && (
         <div style={{ padding: 12, borderRadius: 10, background: 'var(--color-bg-soft)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <strong style={{ fontSize: 13 }}>給 Muse 的設定文</strong>
+            <strong style={{ fontSize: 13 }}>給 {executorLabel} 的設定文</strong>
             <Button
               variant="secondary"
               onClick={() => {
                 void copyText(musePrompt, document.getElementById('muse-patrol-prompt')).then((ok) => {
                   setCopied(ok);
-                  setNotice(ok ? '已複製給 Muse 的設定文，請貼到 Muse 對話。' : '複製失敗，已幫你選取設定文，請按 Cmd+C 再貼給 Muse');
+                  setNotice(ok ? `已複製給 ${executorLabel} 的設定文，請貼到 ${executorLabel} 對話。` : `複製失敗，已幫你選取設定文，請按 Cmd+C 再貼給 ${executorLabel}`);
                   window.setTimeout(() => setCopied(false), 1600);
                 });
               }}
@@ -216,7 +216,7 @@ export function PatrolSettingsCard({ slug, brandName }: { slug: string; brandNam
             </Button>
           </div>
           <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '8px 0' }}>
-            依目前海巡時段產生。貼給 Muse 後，它會在這些時段定時來 GO 領任務。
+            依目前海巡時段產生。貼給 {executorLabel} 後，它會在這些時段定時來 GO 領任務。
           </p>
           <pre id="muse-patrol-prompt" style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>{musePrompt}</pre>
         </div>

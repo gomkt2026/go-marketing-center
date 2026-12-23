@@ -326,6 +326,7 @@ export async function generateThreadsSlot(
     id: string; slug: string; name: string; last_at: string | null; today_count: number;
     recent_categories: (string | null)[] | null;
   }[]).filter((b) => {
+    if (b.slug === 'homigo') return false;
     if (opts?.slugs?.length) return opts.slugs.includes(b.slug);
     return isScheduledBrand(b.slug);
   });
@@ -396,6 +397,10 @@ export async function generateThreadsOfftopicSlot(
   const offtopicCaps = await countSlotsByBrand(env, 'threads');
 
   for (const slug of targetSlugs) {
+    if (slug === 'homigo') {
+      result.skipped.push({ slug, reason: 'Homigo 已改由執行端產稿' });
+      continue;
+    }
     try {
       const brandRows = await sql`SELECT id, slug, name FROM brands WHERE slug = ${slug} AND is_active = true LIMIT 1`;
       if (!brandRows.length) {
@@ -465,6 +470,10 @@ export async function generateThreadsGameSlot(
   const hourTW = (slotAt.getUTCHours() + 8) % 24;
 
   for (const slug of targetSlugs) {
+    if (slug === 'homigo') {
+      result.skipped.push({ slug, reason: 'Homigo 已改由執行端產稿' });
+      continue;
+    }
     try {
       const brandRows = await sql`SELECT id, slug FROM brands WHERE slug = ${slug} AND is_active = true LIMIT 1`;
       if (!brandRows.length) {
@@ -588,6 +597,9 @@ export async function generateThreadsDeskSlot(
   slug: string,
   hourTW: number,
 ): Promise<ThreadsSlotBatchResult> {
+  if (slug === 'homigo') {
+    return { generated: [], skipped: [{ slug, reason: 'Homigo 已改由執行端產稿' }] };
+  }
   const sql = getSql(env);
   const brandRows = await sql`SELECT id FROM brands WHERE slug = ${slug} AND is_active = true LIMIT 1`;
   const brandId = (brandRows[0] as { id: string } | undefined)?.id;
@@ -634,6 +646,7 @@ export async function promoteDueThreadsSafetyNet(env: Env): Promise<number> {
     JOIN brand_social_accounts acc
       ON acc.brand_id = c.brand_id AND acc.platform = 'threads' AND acc.is_primary
     WHERE c.target_platform = 'threads'
+      AND b.slug <> 'homigo'
       AND c.status = 'pending_review'
       AND coalesce(c.generation_prompt_meta->>'skipped', 'false') <> 'true'
       AND c.generation_prompt_meta->>'source' LIKE 'threads_%'

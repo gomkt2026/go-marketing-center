@@ -70,8 +70,12 @@ export async function getMuseReplyConnector(env: Env, brandId: string): Promise<
   await ensureMusePatrolSchema(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT id, mcp_key_id FROM brand_agent_connectors
-    WHERE brand_id = ${brandId}::uuid AND agent = 'muse' AND enabled AND NOT paused AND can_patrol
+    SELECT c.id, c.mcp_key_id
+    FROM brand_agent_connectors c
+    JOIN brands b ON b.id = c.brand_id
+    WHERE c.brand_id = ${brandId}::uuid
+      AND c.agent = CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
+      AND c.enabled AND NOT c.paused AND c.can_patrol
     LIMIT 1
   `;
   const row = rows[0] as { id: string; mcp_key_id: string | null } | undefined;
@@ -250,7 +254,11 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
     await sql`
       UPDATE brand_agent_connectors
       SET can_patrol = ${input.canPatrol}, updated_at = now()
-      WHERE brand_id = ${brandId}::uuid AND agent = 'muse'
+      WHERE brand_id = ${brandId}::uuid
+        AND agent = (
+          SELECT CASE WHEN executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
+          FROM brands WHERE id = ${brandId}::uuid
+        )
     `;
   }
   const count = Math.max(1, Math.min(6, Math.round(input.patrolDailyCount ?? 2) || 2));
@@ -271,7 +279,7 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
 }
 
 export async function approveReplyForMuse(env: Env, params: {
-  brandId: string; targetId: string; userId: string; replyText?: string;
+  brandId: string; targetId: string; userId?: string | null; replyText?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   const sql = getSql(env);
   const text = params.replyText?.trim() || null;
@@ -283,10 +291,10 @@ export async function approveReplyForMuse(env: Env, params: {
     UPDATE threads_reply_targets
     SET status = 'approved',
         reply_text = COALESCE(${text}, reply_text),
-        reviewed_by_user_id = ${params.userId}::uuid,
+        reviewed_by_user_id = ${params.userId ?? null}::uuid,
         updated_at = now()
     WHERE id = ${params.targetId}::uuid AND brand_id = ${params.brandId}::uuid
-      AND status IN ('pending', 'failed', 'approved')
+      AND status = 'pending'
     RETURNING id
   `;
   if (!rows.length) return { ok: false, error: '這則目前不能核准' };
@@ -322,29 +330,35 @@ export async function dispatchMuseThreadsScan(
 ): Promise<{ dispatched: boolean; detail: string }> {
   const muse = await getMuseReplyConnector(env, params.brandId);
   if (!muse) {
-    return { dispatched: false, detail: '這個品牌還沒接 Muse，或 Muse 未開啟回覆權限' };
+    return { dispatched: false, detail: '這個品牌還沒接目前執行端，或尚未開啟海巡' };
   }
   if (!muse.mcpKeyId) {
-    return { dispatched: false, detail: '請到品牌設定中心替 Muse 產生金鑰' };
+    return { dispatched: false, detail: '請到品牌設定中心替目前執行端產生金鑰' };
   }
   const sql = getSql(env);
+  const executorRows = await sql`
+    SELECT CASE WHEN executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END AS agent
+    FROM brands WHERE id = ${params.brandId}::uuid LIMIT 1
+  `;
+  const agent = ((executorRows[0] as { agent?: string } | undefined)?.agent === 'muse' ? 'muse' : 'grokbot');
   const active = await sql`
     SELECT id FROM agent_tasks
-    WHERE brand_id = ${params.brandId}::uuid AND agent = 'muse'
+    WHERE brand_id = ${params.brandId}::uuid AND agent = ${agent}
       AND kind = 'reply' AND status IN ('queued', 'claimed', 'in_progress')
       AND instruction LIKE '%Threads 熱門回覆%'
     LIMIT 1
   `;
   if (active.length) {
-    return { dispatched: true, detail: 'Muse 已在海巡中，請稍後刷新' };
+    return { dispatched: true, detail: '目前執行端已在海巡中，請稍後刷新' };
   }
   const creator = params.createdBy && /^[0-9a-f-]{36}$/i.test(params.createdBy) ? params.createdBy : null;
+  const instruction = MUSE_SCAN_INSTRUCTION.replace('Muse 海巡', `${agent === 'muse' ? 'Muse' : 'Grokbot'} 海巡`);
   await sql`
     INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, created_by)
-    VALUES (${params.brandId}::uuid, ${muse.id}::uuid, 'muse', 'reply', 'Threads 海巡回覆',
-            ${MUSE_SCAN_INSTRUCTION}, ${creator}::uuid)
+    VALUES (${params.brandId}::uuid, ${muse.id}::uuid, ${agent}, 'reply', 'Threads 海巡回覆',
+            ${instruction}, ${creator}::uuid)
   `;
-  return { dispatched: true, detail: '已請 Muse 去 Threads 搜尋相關貼文，完成後會出現在待審核' };
+  return { dispatched: true, detail: '已請目前執行端去 Threads 搜尋相關貼文，完成後會出現在待審核' };
 }
 
 function taipeiParts(now = new Date()) {
@@ -369,12 +383,15 @@ export async function dispatchDueMusePatrols(env: Env): Promise<number> {
   await ensureMusePatrolSchema(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT b.id, b.slug, b.name, a.patrol_times, a.patrol_daily_count
+    SELECT b.id, b.slug, b.name, a.patrol_times, a.patrol_daily_count,
+           CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END AS agent
     FROM brands b
-    JOIN brand_agent_connectors c ON c.brand_id = b.id AND c.agent = 'muse' AND c.enabled AND NOT c.paused AND c.can_patrol
+    JOIN brand_agent_connectors c ON c.brand_id = b.id
+      AND c.agent = CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
+      AND c.enabled AND NOT c.paused AND c.can_patrol
     LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
     WHERE b.is_active = true
-  ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null }>;
+  ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null; agent: string }>;
   const now = taipeiParts();
   let dispatched = 0;
   for (const brand of rows) {
@@ -387,7 +404,7 @@ export async function dispatchDueMusePatrols(env: Env): Promise<number> {
     if (!due) continue;
     const existing = await sql`
       SELECT id FROM agent_tasks
-      WHERE brand_id = ${brand.id}::uuid AND agent = 'muse' AND kind = 'reply'
+      WHERE brand_id = ${brand.id}::uuid AND agent = ${brand.agent} AND kind = 'reply'
         AND instruction LIKE '%Threads 熱門回覆%'
         AND created_at >= (${now.day}::date + ${due}::time) AT TIME ZONE 'Asia/Taipei'
       LIMIT 1

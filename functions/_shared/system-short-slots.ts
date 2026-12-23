@@ -91,6 +91,7 @@ export async function generateSystemShortSlot(
   params: { slug: string; platform: 'facebook' | 'instagram' | 'threads'; slotAt: Date },
 ): Promise<string | null> {
   const { slug, platform, slotAt } = params;
+  if (slug === 'homigo') return null;
   if (!hasSystemShorts(slug) || !isSystemShortDay(slotAt)) return null;
   const sql = getSql(env);
   const brands = await sql`SELECT id FROM brands WHERE slug = ${slug} AND is_active = true LIMIT 1`;

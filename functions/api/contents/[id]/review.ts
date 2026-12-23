@@ -54,6 +54,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       await client.query('ROLLBACK');
       return error('Forbidden', 403);
     }
+    const brandRes = await client.query('SELECT slug FROM brands WHERE id = $1', [content.brand_id]);
+    if (brandRes.rows[0]?.slug === 'homigo' && ['approve', 'modify'].includes(body.action ?? '')) {
+      await client.query('ROLLBACK');
+      return error('Homigo 舊稿已停用，請改走總覽待確認', 400);
+    }
 
     let versionId = body.contentVersionId ?? null;
     if (!versionId) {

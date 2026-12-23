@@ -220,8 +220,8 @@ function connectorAbilityLines(connector: AgentConnector): string[] {
     connector.canDraft ? '把寫好的稿送到 GO 待確認（submit_pending_post），使用者核准後再 decide_pending' : '',
     connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
-    connector.agent === 'muse' && connector.canPatrol
-      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → submit_threads_reply_candidates 送 GO 審核 → 核准後 list_approved_threads_replies → publish_threads_reply'
+    connector.canPatrol
+      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → 先拿給品牌主看 → submit_threads_reply_candidates 送 GO → 品牌主同意後 decide_threads_reply → 核准後 list_approved_threads_replies → publish_threads_reply'
       : '',
     '接 GO 主控台派的任務（list_tasks → claim_task → report_progress / report_asset）',
     '做圖卡與短影音：kind 是 card 或 video 的任務，claim_task 會給 brief（品牌色、Logo、產圖風格、貼文內文），照 brief 做，交件用 report_asset，再 report_progress status=needs_review',
@@ -236,7 +236,8 @@ export function buildAgentSystemInstructions(brand: { name: string }, connector:
     ...abilities.map((a) => `- ${a}`),
     '- 每做完一步就 report_progress，讓 GO 主控台看得到進度。',
     connector.canReply ? '- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。' : '',
-    connector.canPatrol ? '- Threads 海巡提交後一律等 GO 審核；核准後再 publish_threads_reply。達上限時先留著，不要重送。' : '',
+    connector.canPatrol ? '- Threads 海巡提交後先問品牌主；品牌主可在你這邊或 GO 留言紀錄確認。同一則只確認一次。核准後再 publish_threads_reply。達上限時先留著，不要重送。' : '',
+    '- 你不可自己決定發不發，一定要先問品牌主。',
     '- 使用者可在你這邊或 GO 待確認核准。同一篇只確認一次。',
     '- 核准後把預定發布時間告訴使用者。要取消就呼叫 cancel_scheduled_post。',
     '- 發完文一定要 report_publish_result，之後每天回報一次 report_metrics。',
@@ -640,12 +641,12 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'get_threads_reply_brief',
-    description: '（Muse）取得 Threads 海巡關鍵字、品牌回覆口吻、24 小時剩餘可發則數。',
+    description: '取得 Threads 海巡關鍵字、品牌回覆口吻、24 小時剩餘可發則數。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'submit_threads_reply_candidates',
-    description: '（Muse）提交你在 Threads 找到的貼文與是否要回、回什麼。decision 為 reply 時必填 reply_text。',
+    description: '提交你在 Threads 找到的貼文與是否要回、回什麼。decision 為 reply 時必填 reply_text。提交後先問品牌主，不要自己發布。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -673,13 +674,28 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
+    name: 'decide_threads_reply',
+    description: '把品牌主對一則海巡回覆的決定寫回 GO。decision 只能是 approve 或 skip。同一則只確認一次。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        target_id: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'skip'] },
+        reply_text: { type: 'string' },
+        decided_by: { type: 'string' },
+      },
+      required: ['target_id', 'decision'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'list_approved_threads_replies',
-    description: '（Muse）列出 GO 已核准、尚未發出的 Threads 回覆。核准後才能 publish_threads_reply。',
+    description: '列出 GO 已核准、尚未發出的 Threads 回覆。核准後才能 publish_threads_reply。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'publish_threads_reply',
-    description: '（Muse）發布一則 GO 已核准的 Threads 回覆。未核准會拒絕；達上限會警示並保留已核准狀態。',
+    description: '發布一則 GO 已核准的 Threads 回覆。未核准會拒絕；達上限會警示並保留已核准狀態。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -947,6 +963,12 @@ export async function callAgentTool(
     if (name === 'submit_pending_post') {
       const body = str(args.body, 6000);
       if (!body) return { ok: false, brandSlug, payload: { error: '內文是空的' } };
+      const platform = str(args.platform, 20) || 'threads';
+      const hashtags = Array.isArray(args.hashtags) ? args.hashtags.map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean).slice(0, 15) : [];
+      const issues = lintCaption(body, { platform, hashtags });
+      if (issues.some((issue) => issue.level === 'error')) {
+        return { ok: false, brandSlug, payload: { error: issues.filter((issue) => issue.level === 'error').map((issue) => issue.message).join('；'), issues } };
+      }
       const media = [
         str(args.image_url, 1000) ? { url: str(args.image_url, 1000), kind: 'image' } : null,
         str(args.video_url, 1000) ? { url: str(args.video_url, 1000), kind: 'video' } : null,
@@ -955,16 +977,16 @@ export async function callAgentTool(
         brandId,
         kind: 'post',
         clientKey: str(args.client_key, 180),
-        platform: str(args.platform, 20) || 'threads',
+        platform,
         title: str(args.title, 120) || body.split('\n')[0].slice(0, 40),
         body,
-        hashtags: Array.isArray(args.hashtags) ? args.hashtags.map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean).slice(0, 15) : [],
+        hashtags,
         media,
         scheduledAt: str(args.scheduled_at, 40) || null,
         sourceUrls: Array.isArray(args.source_urls) ? args.source_urls.map(String).slice(0, 8) : [],
         submittedByAgent: agent,
       });
-      return { ok: true, brandSlug, payload: { summary: '已送到 GO 待確認，核准前不會發布', pendingId: item.id, item } };
+      return { ok: true, brandSlug, payload: { summary: '已送到 GO 待確認，核准前不會發布', pendingId: item.id, item, issues } };
     }
     if (name === 'decide_pending' || name === 'approve_seo_article') {
       const decision = name === 'approve_seo_article' ? 'approve' : (['approve', 'reject', 'revise'].includes(String(args.decision)) ? String(args.decision) as 'approve' | 'reject' | 'revise' : null);
@@ -1192,8 +1214,11 @@ export async function callAgentTool(
   }
 
   if (name === 'get_threads_reply_brief') {
-    if (agent !== 'muse' || !connector.canPatrol) {
-      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
+    const { assertCurrentExecutor } = await import('./pending-flow');
+    const blocked = await assertCurrentExecutor(env, brandId, agent);
+    if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
+    if (!connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '這個品牌尚未開啟 Threads 海巡' } };
     }
     const brand = await sql`SELECT name, slug FROM brands WHERE id = ${brandId}::uuid`;
     const row = brand[0] as { name: string; slug: string } | undefined;
@@ -1203,8 +1228,11 @@ export async function callAgentTool(
   }
 
   if (name === 'submit_threads_reply_candidates') {
-    if (agent !== 'muse' || !connector.canPatrol) {
-      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
+    const { assertCurrentExecutor } = await import('./pending-flow');
+    const blocked = await assertCurrentExecutor(env, brandId, agent);
+    if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
+    if (!connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '這個品牌尚未開啟 Threads 海巡' } };
     }
     const raw = Array.isArray(args.candidates) ? args.candidates : [];
     const candidates: MuseReplyCandidate[] = raw.map((c) => {
@@ -1240,9 +1268,54 @@ export async function callAgentTool(
     };
   }
 
+  if (name === 'decide_threads_reply') {
+    const { assertCurrentExecutor } = await import('./pending-flow');
+    const blocked = await assertCurrentExecutor(env, brandId, agent);
+    if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
+    if (!connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '這個品牌尚未開啟 Threads 海巡' } };
+    }
+    const decision = str(args.decision, 20);
+    if (decision !== 'approve' && decision !== 'skip') {
+      return { ok: false, brandSlug, payload: { error: 'decision 只能是 approve 或 skip' } };
+    }
+    const targetId = str(args.target_id, 40);
+    if (!targetId) return { ok: false, brandSlug, payload: { error: '缺少 target_id' } };
+    const existing = await sql`
+      SELECT id, status FROM threads_reply_targets
+      WHERE id = ${targetId}::uuid AND brand_id = ${brandId}::uuid
+      LIMIT 1
+    `;
+    const row = existing[0] as { id: string; status: string } | undefined;
+    if (!row) return { ok: false, brandSlug, payload: { error: '找不到這則回覆' } };
+    if (row.status !== 'pending') {
+      return { ok: false, brandSlug, payload: { error: '這則已經確認過，不能再審一次' } };
+    }
+    if (decision === 'skip') {
+      await sql`
+        UPDATE threads_reply_targets
+        SET status = 'skipped', updated_at = now()
+        WHERE id = ${targetId}::uuid
+      `;
+      return { ok: true, brandSlug, payload: { summary: '已略過這則回覆' } };
+    }
+    const { approveReplyForMuse } = await import('./threads-muse-replies');
+    const approved = await approveReplyForMuse(env, {
+      brandId,
+      targetId,
+      userId: null,
+      replyText: str(args.reply_text, 500) || undefined,
+    });
+    if (!approved.ok) return { ok: false, brandSlug, payload: { error: approved.error ?? '核准失敗' } };
+    return { ok: true, brandSlug, payload: { summary: '已核准，可以 publish_threads_reply' } };
+  }
+
   if (name === 'list_approved_threads_replies') {
-    if (agent !== 'muse' || !connector.canPatrol) {
-      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
+    const { assertCurrentExecutor } = await import('./pending-flow');
+    const blocked = await assertCurrentExecutor(env, brandId, agent);
+    if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
+    if (!connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '這個品牌尚未開啟 Threads 海巡' } };
     }
     const replies = await listApprovedMuseReplies(env, brandId);
     return {
@@ -1264,8 +1337,11 @@ export async function callAgentTool(
   }
 
   if (name === 'publish_threads_reply') {
-    if (agent !== 'muse' || !connector.canPatrol) {
-      return { ok: false, brandSlug, payload: { error: '只有 Muse 且開啟 Threads 海巡時可用' } };
+    const { assertCurrentExecutor } = await import('./pending-flow');
+    const blocked = await assertCurrentExecutor(env, brandId, agent);
+    if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
+    if (!connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '這個品牌尚未開啟 Threads 海巡' } };
     }
     const account = await getThreadsAccount(env, brandId);
     const quota = await getReplyQuotaState(env, brandId);

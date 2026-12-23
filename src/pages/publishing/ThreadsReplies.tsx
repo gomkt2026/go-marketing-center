@@ -590,7 +590,7 @@ export function ThreadsReplies() {
                     ) : (
                       <>
                         <Button variant="primary" disabled={busy || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve')}>
-                          {busy ? '處理中...' : data.canPatrol ? '核准，等 Muse 發出' : '核准並發布'}
+                          {busy ? '處理中...' : data.canPatrol ? '核准，等目前執行端發出' : '核准並發布'}
                         </Button>
                         <Button
                           variant="ghost"
@@ -625,7 +625,7 @@ export function ThreadsReplies() {
       )}
 
       <Card style={{ marginTop: 16, background: 'var(--color-bg-soft)' }}>
-        <strong style={{ fontSize: 13 }}>{data?.canPatrol ? 'Muse 海巡怎麼跑' : '舊的 Threads 回覆怎麼開'}</strong>
+        <strong style={{ fontSize: 13 }}>{data?.canPatrol ? '目前執行端海巡怎麼跑' : '舊的 Threads 回覆怎麼開'}</strong>
         <ul style={{ fontSize: 12.5, color: 'var(--color-text-muted)', lineHeight: 1.9, paddingLeft: 18, marginTop: 6 }}>
           {data?.canPatrol ? (
             <>

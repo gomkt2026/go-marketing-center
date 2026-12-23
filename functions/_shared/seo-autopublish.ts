@@ -30,7 +30,7 @@ const SEO_AUTO_GAP_DAYS = 3;
 const LEGACY_ORDER = ['homigo', 'taskgo', 'washgo'];
 
 function brandOrder(): string[] {
-  const slugs = scheduledBrandSlugs();
+  const slugs = [...new Set(['homigo', ...scheduledBrandSlugs()])];
   return [...LEGACY_ORDER.filter((s) => slugs.includes(s)), ...slugs.filter((s) => !LEGACY_ORDER.includes(s)).sort()];
 }
 

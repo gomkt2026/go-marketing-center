@@ -281,6 +281,7 @@ async function ensureAutoPublishJobs(env: Env): Promise<number> {
       WHERE content_version_id = v.id AND asset_type IN ('image', 'video') LIMIT 1
     ) a ON true
     WHERE b.is_active = true
+      AND b.slug <> 'homigo'
       AND c.target_platform IN ('facebook', 'instagram', 'threads')
       AND c.status IN ('scheduled', 'approved')
       AND acc.auto_publish = true
@@ -785,6 +786,10 @@ async function generateDailyThemeForBrand(
   source: PostingSlotKind = 'source_news',
   mediaKind: 'text' | 'image' | 'video' = 'image',
 ): Promise<boolean> {
+  if (brand.slug === 'homigo') {
+    console.log('[themes] Homigo 已改由執行端產稿，略過舊主題檔');
+    return false;
+  }
   const sql = getSql(env);
   try {
     if (source === 'source_case' || source === 'source_scene') {
@@ -948,7 +953,7 @@ async function generateEcosystemCrossPromo(env: Env, slotAt: Date): Promise<void
         WHERE c.brand_id = b.id AND c.generation_prompt_meta->>'source' = ${ECOSYSTEM_CROSS_PROMO_SOURCE}
           AND c.created_at > now() - interval '7 days') AS recent_count
     FROM brands b
-    WHERE b.is_active = true AND b.slug IN ('homigo', 'taskgo', 'washgo')
+    WHERE b.is_active = true AND b.slug IN ('taskgo', 'washgo')
     ORDER BY recent_count ASC, b.slug ASC
     LIMIT 1
   `;
@@ -1368,7 +1373,9 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
         AND b.slug = ANY(${autoPostSlugs()}::text[])
         AND NOT EXISTS (
           SELECT 1 FROM brand_agent_connectors c
-          WHERE c.brand_id = b.id AND c.agent = 'muse' AND c.enabled AND NOT c.paused AND c.can_patrol
+          WHERE c.brand_id = b.id
+            AND c.agent = CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
+            AND c.enabled AND NOT c.paused AND c.can_patrol
         )
       ORDER BY b.slug
     `;

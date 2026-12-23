@@ -88,6 +88,8 @@ export async function goLiveChecklist(env: Env, brand: { id: string; slug: strin
 }
 
 export async function getBrandSettings(env: Env, brand: { id: string; slug: string; name?: string }) {
+  const { ensurePendingSchema } = await import('./pending-flow');
+  await ensurePendingSchema(env);
   const sql = getSql(env);
   const [rows, organizations, checklist] = await Promise.all([
     sql`SELECT automation_mode, organization_id, interview_completed_at FROM brands WHERE id = ${brand.id}::uuid`,
@@ -133,6 +135,9 @@ export async function updateBrandSettings(
   if (patch.automationMode !== undefined) {
     const mode = patch.automationMode;
     if (!['off', 'draft_only', 'auto'].includes(mode)) return { ok: false, error: '自動化模式不正確' };
+    if (brand.slug === 'homigo' && mode !== 'off') {
+      return { ok: false, error: 'Homigo 已改由執行端產稿，舊的自動產稿已停用' };
+    }
     if (mode === 'auto') {
       return { ok: false, error: '品牌主審核完成前，先用只產草稿。核准後才會發出。' };
     }
@@ -152,7 +157,19 @@ export async function updateBrandSettings(
   }
   if (patch.executorAgent !== undefined) {
     const executor = patch.executorAgent === 'muse' ? 'muse' : 'grokbot';
-    await sql`UPDATE brands SET executor_agent = ${executor}, review_agent = ${executor}, updated_at = now() WHERE id = ${brand.id}::uuid`;
+    await sql`UPDATE brands SET executor_agent = ${executor}, review_agent = ${executor}, media_agent = ${executor}, updated_at = now() WHERE id = ${brand.id}::uuid`;
+    const patrolOn = await sql`
+      SELECT 1 FROM brand_agent_connectors
+      WHERE brand_id = ${brand.id}::uuid AND can_patrol AND enabled AND NOT paused
+      LIMIT 1
+    `;
+    if (patrolOn.length) {
+      await sql`
+        UPDATE brand_agent_connectors
+        SET can_patrol = (agent = ${executor}), can_draft = CASE WHEN agent = ${executor} THEN true ELSE can_draft END, updated_at = now()
+        WHERE brand_id = ${brand.id}::uuid
+      `;
+    }
   }
   if (patch.grokbotWebhookUrl !== undefined || patch.grokbotWebhookAuth !== undefined) {
     await saveGrokbotWebhook(env, brand.id, patch.grokbotWebhookUrl ?? '', patch.grokbotWebhookAuth ?? '');

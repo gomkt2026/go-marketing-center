@@ -103,12 +103,13 @@ async function copyText(id: string, text: string, onCopied: (id: string) => void
   }
 }
 
-function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
+function ConnectorCard({ slug, agent, connector, canManage, onChanged, compact }: {
   slug: string;
   agent: AgentKind;
   connector: AgentConnector | undefined;
   canManage: boolean;
   onChanged: () => void;
+  compact?: boolean;
 }) {
   const [draft, setDraft] = useState<ConnectorInput>(() => connector ?? {
     agent,
@@ -146,8 +147,9 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
   const save = () => run(async () => {
     await brandSettingsApi.saveConnector(slug, {
       agent,
-      canPost: draft.canPost,
-      canDraft: draft.canDraft,
+      canPost: compact ? false : draft.canPost,
+      canDraft: compact ? true : draft.canDraft,
+      canPatrol: compact ? true : draft.canPatrol,
       platforms: draft.platforms,
       monthlyPostQuota: draft.monthlyPostQuota,
       priority: draft.priority,
@@ -202,22 +204,30 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged }: {
         {state ? <Badge tone={state.tone}>{state.label}</Badge> : <Badge>未接</Badge>}
         {connector && <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginLeft: 'auto' }}>本月代發 {connector.postsThisMonth} 篇</span>}
       </div>
-      <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>{AGENT_INFO[agent].hint}</p>
+      <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>
+        {compact
+          ? `${AGENT_INFO[agent].label} 負責這個品牌的圖文、影片與海巡。確認可在這裡或 GO 完成，同一篇只確認一次。`
+          : AGENT_INFO[agent].hint}
+      </p>
       {connector?.keyPrefix && !connector.lastSeenAt && (
         <p style={{ fontSize: 13, margin: 0 }}>
           請在 {AGENT_INFO[agent].label} 裡說：「請呼叫 GO 的 ping_go。」成功後，狀態會變成「已連線」。
         </p>
       )}
 
-      <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
-        <label><input type="checkbox" checked={false} disabled /> 代發貼文（已改由 GO 直發）</label>
-        <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿</label>
-      </div>
-      <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
-        回覆客人請到 <Link to={`/${slug}/help`}>客服資料庫</Link>；Threads 海巡規則在本頁下方。
-      </p>
+      {!compact && (
+        <>
+          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
+            <label><input type="checkbox" checked={false} disabled /> 代發貼文（已改由 GO 直發）</label>
+            <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿</label>
+          </div>
+          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
+            回覆客人請到 <Link to={`/${slug}/help`}>客服資料庫</Link>；Threads 海巡規則在本頁下方。
+          </p>
+        </>
+      )}
 
-      {draft.canPost && (
+      {!compact && draft.canPost && (
         <div style={{ display: 'grid', gap: 8 }}>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
             <span style={{ color: 'var(--color-text-muted)' }}>代發平台：</span>
@@ -334,6 +344,128 @@ function CopyField({
   );
 }
 
+function HomigoExecutorCard({
+  slug,
+  settings,
+  connectors,
+  canManage,
+  onChanged,
+}: {
+  slug: string;
+  settings: BrandSettings;
+  connectors: AgentConnector[];
+  canManage: boolean;
+  onChanged: () => void;
+}) {
+  const executor = (settings.executorAgent ?? 'grokbot') === 'muse' ? 'muse' : 'grokbot';
+  const [saving, setSaving] = useState(false);
+  const [webhookUrl, setWebhookUrl] = useState('');
+  const [webhookAuth, setWebhookAuth] = useState('');
+  const [intervalMin, setIntervalMin] = useState(settings.museReviewIntervalMin ?? 5);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const pickExecutor = async (next: AgentKind) => {
+    if (!canManage || next === executor) return;
+    setSaving(true);
+    setNotice(null);
+    try {
+      await brandSettingsApi.update(slug, { executorAgent: next, reviewAgent: next, mediaAgent: next });
+      onChanged();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : '切換失敗');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveBind = async () => {
+    setSaving(true);
+    setNotice(null);
+    try {
+      await brandSettingsApi.update(slug, {
+        executorAgent: executor,
+        reviewAgent: executor,
+        mediaAgent: executor,
+        museReviewIntervalMin: intervalMin,
+        ...(executor === 'grokbot' && (webhookUrl || webhookAuth)
+          ? { grokbotWebhookUrl: webhookUrl, grokbotWebhookAuth: webhookAuth }
+          : {}),
+      });
+      setWebhookUrl('');
+      setWebhookAuth('');
+      setNotice('已儲存執行端綁定');
+      onChanged();
+    } catch (e) {
+      setNotice(e instanceof ApiError ? e.message : '儲存失敗');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Card style={{ display: 'grid', gap: 16 }}>
+      <div>
+        <h3 style={{ fontSize: 16, margin: 0 }}>執行端</h3>
+        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '6px 0 0', lineHeight: 1.7 }}>
+          先選誰來做圖文、影片與海巡。選好後才出現該執行端的綁定欄位。貼文仍由 GO 直發。
+        </p>
+      </div>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {(['grokbot', 'muse'] as AgentKind[]).map((agent) => (
+          <Button
+            key={agent}
+            variant={executor === agent ? 'primary' : 'secondary'}
+            disabled={!canManage || saving}
+            onClick={() => void pickExecutor(agent)}
+          >
+            {agent === 'grokbot' ? 'Grokbot' : 'Muse'}
+          </Button>
+        ))}
+      </div>
+      <ConnectorCard
+        slug={slug}
+        agent={executor}
+        connector={connectors.find((c) => c.agent === executor)}
+        canManage={canManage}
+        onChanged={onChanged}
+        compact
+      />
+      {executor === 'grokbot' ? (
+        <div style={{ display: 'grid', gap: 8 }}>
+          <strong style={{ fontSize: 13 }}>Grokbot webhook</strong>
+          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
+            {settings.grokbotWebhook?.hasUrl && settings.grokbotWebhook?.hasAuth
+              ? '已儲存 webhook。若要更換，再貼一次新的 URL 與 Authorization。'
+              : '到 Grokbot 例行任務複製 webhook URL 與 Authorization，貼在這裡。'}
+          </p>
+          <input value={webhookUrl} disabled={!canManage} placeholder="Webhook URL" onChange={(e) => setWebhookUrl(e.target.value)} style={{ padding: '8px 10px' }} />
+          <input value={webhookAuth} disabled={!canManage} placeholder="Authorization: Bearer ..." onChange={(e) => setWebhookAuth(e.target.value)} style={{ padding: '8px 10px' }} />
+        </div>
+      ) : (
+        <label style={{ fontSize: 14 }}>
+          Muse 領任務間隔
+          <select
+            value={intervalMin}
+            disabled={!canManage}
+            onChange={(e) => setIntervalMin(Number(e.target.value))}
+            style={{ marginLeft: 8, padding: '6px 8px' }}
+          >
+            <option value={5}>每 5 分鐘</option>
+            <option value={10}>每 10 分鐘</option>
+            <option value={15}>每 15 分鐘</option>
+          </select>
+        </label>
+      )}
+      {canManage && (
+        <div>
+          <Button disabled={saving} onClick={() => void saveBind()}>{saving ? '儲存中…' : '儲存綁定'}</Button>
+        </div>
+      )}
+      {notice && <p style={{ fontSize: 13, margin: 0 }}>{notice}</p>}
+    </Card>
+  );
+}
+
 export function BrandSettingsCenter() {
   const { brand: slug } = useParams();
   const { brandBySlug, brandsLoading } = useBrand();
@@ -400,6 +532,14 @@ export function BrandSettingsCenter() {
         </div>
       </Card>
 
+      {slug === 'homigo' ? (
+        <Card style={{ display: 'grid', gap: 8 }}>
+          <h3 style={{ fontSize: 16, margin: 0 }}>舊的自動產稿已停用</h3>
+          <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
+            Homigo 不再用舊稿、舊素材自動發文。新的圖文、影片與海巡由目前執行端製作，確認後才由 GO 排程直發。
+          </p>
+        </Card>
+      ) : (
       <Card style={{ display: 'grid', gap: 12 }}>
         <h3 style={{ fontSize: 16, margin: 0 }}>自動化模式</h3>
         <div style={{ display: 'grid', gap: 8 }}>
@@ -440,29 +580,39 @@ export function BrandSettingsCenter() {
         )}
         {error && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{error}</p>}
       </Card>
+      )}
 
-      <Card style={{ display: 'grid', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <h3 style={{ fontSize: 16, margin: 0 }}>發文管道</h3>
-          <Link to={`/${slug}/social`} style={{ fontSize: 13, marginLeft: 'auto' }}>GO 直發帳號（FB／IG／Threads）</Link>
-        </div>
-        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-          貼文審過後由 GO 直發帳號發出。Muse 負責 Threads 海巡與回覆；Grokbot 負責審核推播，也可做圖和影片。
-          每個 Agent 有自己的金鑰，只看得到這個品牌。
-        </p>
-        <div className="grid-2" style={{ gap: 12 }}>
-          {(['muse', 'grokbot'] as AgentKind[]).map((agent) => (
-            <ConnectorCard
-              key={agent}
-              slug={slug}
-              agent={agent}
-              connector={connectors.find((c) => c.agent === agent)}
-              canManage={canManage}
-              onChanged={() => void load()}
-            />
-          ))}
-        </div>
-      </Card>
+      {slug === 'homigo' ? (
+        <HomigoExecutorCard
+          slug={slug}
+          settings={settings}
+          connectors={connectors}
+          canManage={canManage}
+          onChanged={() => void load()}
+        />
+      ) : (
+        <Card style={{ display: 'grid', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h3 style={{ fontSize: 16, margin: 0 }}>發文管道</h3>
+            <Link to={`/${slug}/social`} style={{ fontSize: 13, marginLeft: 'auto' }}>GO 直發帳號（FB／IG／Threads）</Link>
+          </div>
+          <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
+            貼文審過後由 GO 直發帳號發出。每個 Agent 有自己的金鑰，只看得到這個品牌。
+          </p>
+          <div className="grid-2" style={{ gap: 12 }}>
+            {(['muse', 'grokbot'] as AgentKind[]).map((agent) => (
+              <ConnectorCard
+                key={agent}
+                slug={slug}
+                agent={agent}
+                connector={connectors.find((c) => c.agent === agent)}
+                canManage={canManage}
+                onChanged={() => void load()}
+              />
+            ))}
+          </div>
+        </Card>
+      )}
 
       <Card style={{ display: 'grid', gap: 10 }}>
         <h3 style={{ fontSize: 16, margin: 0 }}>發文規則</h3>
@@ -476,16 +626,22 @@ export function BrandSettingsCenter() {
         </div>
       </Card>
 
-      <ReviewAgentSettingsCard
+      {slug !== 'homigo' && (
+        <ReviewAgentSettingsCard
+          slug={slug}
+          settings={settings}
+          canManage={canManage}
+          onChanged={() => void load()}
+        />
+      )}
+
+      {slug !== 'homigo' && <ThreadsPostingRulesCard slug={slug} />}
+
+      <PatrolSettingsCard
         slug={slug}
-        settings={settings}
-        canManage={canManage}
-        onChanged={() => void load()}
+        brandName={brand.name}
+        executorLabel={(settings.executorAgent ?? 'grokbot') === 'muse' ? 'Muse' : 'Grokbot'}
       />
-
-      <ThreadsPostingRulesCard slug={slug} />
-
-      <PatrolSettingsCard slug={slug} brandName={brand.name} />
 
       <Card style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14 }}>
         <Link to={`/${slug}/intelligence`}>品牌智慧</Link>

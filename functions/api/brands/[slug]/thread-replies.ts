@@ -222,7 +222,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return json({
         ok: dispatched.dispatched,
         status: 'muse_scan',
-        detail: `${dispatched.detail}。任務已排進 GO，要等 Muse 來領取後才會開始搜尋。`,
+        detail: `${dispatched.detail}。任務已排進 GO，要等目前執行端來領取後才會開始搜尋。`,
         queued: 0,
         published: 0,
       });
@@ -249,7 +249,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (body.action === 'set-auto-reply') {
     if (typeof body.autoReply !== 'boolean') return error('需要 autoReply: true / false', 400);
     if (body.autoReply && await getMuseReplyConnector(context.env, brand.id)) {
-      return error('這個品牌已改由 Muse 海巡，舊的自動回覆先關閉', 400);
+      return error('這個品牌已改由目前執行端海巡，舊的自動回覆先關閉', 400);
     }
     const sql = getSql(context.env);
     const accRows = await sql`
@@ -287,7 +287,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   if (body.action === 'generate-reply') {
     if (await getMuseReplyConnector(context.env, brand.id)) {
-      return error('這個品牌已改由 Muse 寫回覆，舊的 GO 產稿先關閉', 400);
+      return error('這個品牌已改由目前執行端寫回覆，舊的 GO 產稿先關閉', 400);
     }
     const postText = (body.text ?? '').trim();
     if (!postText) return error('需要原文才能產回覆', 400);
@@ -419,7 +419,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
     });
     if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
-    return json({ ok: true, status: 'approved', detail: '已核准，等 Muse 發出' });
+    return json({ ok: true, status: 'approved', detail: '已核准，等目前執行端發出' });
   }
 
   const account = await getThreadsAccount(context.env, brand.id);

@@ -10,10 +10,10 @@ import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { PublishingJobStatus, ScheduleItem } from '@/types';
 
 const statusTone: Record<PublishingJobStatus, BadgeTone> = {
-  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default',
+  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default', pending_reconcile: 'danger',
 };
 const statusLabel: Record<PublishingJobStatus, string> = {
-  queued: '排隊中', scheduled: '已排定', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消',
+  queued: '排隊中', scheduled: '已排定', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消', pending_reconcile: '待對帳',
 };
 const platformLabel: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', website: '官網' };
 const genSourceLabel: Record<string, string> = {

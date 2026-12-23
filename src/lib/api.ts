@@ -2147,3 +2147,35 @@ export interface WeeklyPlan {
 export const weeklyPlanApi = {
   generate: (slug: string) => request<WeeklyPlan>(`/api/brands/${slug}/weekly-plan`, { method: 'POST', timeoutMs: 90_000 }),
 };
+
+export interface PendingConfirmation {
+  id: string;
+  kind: 'post' | 'seo_article' | 'reply';
+  status: string;
+  platform: string | null;
+  title: string | null;
+  body: string;
+  scheduledAt: string | null;
+}
+
+export const pendingApi = {
+  list: (slug: string) => request<{ items: PendingConfirmation[] }>(`/api/brands/${slug}/pending`),
+  decide: (slug: string, pendingId: string, decision: 'approve' | 'reject' | 'revise', comment?: string) =>
+    request(`/api/brands/${slug}/pending`, { method: 'POST', body: JSON.stringify({ pendingId, decision, comment }) }),
+  cancel: (slug: string, jobId: string) =>
+    request(`/api/brands/${slug}/pending`, { method: 'POST', body: JSON.stringify({ jobId }) }),
+};
+
+export const aiModelsApi = {
+  get: () => request<{
+    catalog: Array<{ id: string; provider: string; label: string }>;
+    settings: Array<{ purpose: string; provider: string; model: string }>;
+    defaults: Record<string, { provider: string; model: string }>;
+  }>('/api/settings/ai-models'),
+  save: (purpose: string, model: string) =>
+    request('/api/settings/ai-models', { method: 'POST', body: JSON.stringify({ purpose, model }) }),
+  reset: (purpose: string) =>
+    request('/api/settings/ai-models', { method: 'POST', body: JSON.stringify({ purpose, reset: true }) }),
+  test: (model: string) =>
+    request<{ ok: boolean; detail: string }>('/api/settings/ai-models', { method: 'POST', body: JSON.stringify({ test: true, model }) }),
+};

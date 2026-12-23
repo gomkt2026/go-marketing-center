@@ -39,6 +39,29 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   await appendMessage(context.env, { sessionId, role: 'user', content: message });
 
   const docs = await loadPublishedDocsForRole(context.env, brand.id, role);
+  if (slug === 'homigo') {
+    const { loadHomigoGuideDocs } = await import('../../../../../_shared/homigo-product-mcp');
+    const guides = await loadHomigoGuideDocs(context.env, role);
+    for (const guide of guides) {
+      docs.push({
+        id: `mcp:${guide.title}`,
+        brandId: brand.id,
+        title: guide.title,
+        fileUrl: null,
+        fileName: null,
+        mimeType: null,
+        extractedText: guide.extractedText,
+        extractStatus: 'ready',
+        publishStatus: 'published',
+        pagePaths: guide.pagePaths,
+        roles: [role],
+        uploadedBy: null,
+        publishedBy: null,
+        publishedAt: null,
+        createdAt: new Date().toISOString(),
+      });
+    }
+  }
   const history = await loadSessionMessages(context.env, sessionId);
   try {
     const result = await answerFromDocs(context.env, {

@@ -282,7 +282,8 @@ async function pickTopic(
     throw new Error('沒有可寫的新題：素材、新聞、時事、知識與主題庫都已覆蓋');
   }
   try {
-    const picked = await chatCompleteJson<{
+    const { aiChatJson } = await import('./ai');
+    const picked = await aiChatJson<{
       index?: number;
       topic?: string;
       primaryKeyword?: string;
@@ -291,7 +292,7 @@ async function pickTopic(
       searchIntent?: SeoTopicSeed['searchIntent'];
       audience?: SeoTopicSeed['audience'];
       reason?: string;
-    }>(env, {
+    }>(env, 'seo_topic', {
       temperature: 0.2,
       maxTokens: 500,
       timeoutMs: 25_000,
@@ -299,7 +300,7 @@ async function pickTopic(
         {
           role: 'system',
           content: [
-            `你是${brand.name}官網 SEO 選題編輯。這篇會直接發布，沒有人工審閱。`,
+            `你是${brand.name}官網 SEO 選題編輯。這篇寫好後要先給使用者確認，核准後才發布。`,
             '只從候選編號裡選一個台灣人真的會搜、而且既有長文還沒寫過的題。',
             '優先：還沒寫過的時事或新聞 > 素材／知識裡的具體場景 > 主題庫。若上一篇來源類型相同，換一種類型。',
             '不可選洗車、全台第一、未核實客戶數、保證收租／接案／不縮水。政策題必須該候選有情報編號。',
@@ -501,10 +502,16 @@ async function publishToStudio(
 
 export async function runSeoAutoPublish(env: Env): Promise<SeoAutoResult> {
   await loadAutomationModes(env);
+  const { ensurePendingSchema } = await import('./pending-flow');
+  await ensurePendingSchema(env);
   const sql = getSql(env);
   const brands = await sql`
     SELECT id, slug, name FROM brands
-    WHERE is_active = true AND slug = ANY(${brandOrder()}::text[])
+    WHERE is_active = true
+      AND (
+        slug = ANY(${brandOrder()}::text[])
+        OR (slug = 'homigo' AND coalesce(seo_article_enabled, true) = true)
+      )
   `;
   const available = brands as { id: string; slug: string; name: string }[];
   if (!available.length) return { ok: false, skipped: '沒有可發文的品牌' };
@@ -597,6 +604,28 @@ async function publishBrandSeo(
     };
     const agentId = await findBrandAgent(env, brand.id);
     const article = await writeUntilValid(env, brandCtx, pick);
+    const { brandUsesApprovedFlow, submitPending } = await import('./pending-flow');
+    if (await brandUsesApprovedFlow(env, brand.id)) {
+      await submitPending(env, {
+        brandId: brand.id,
+        kind: 'seo_article',
+        clientKey: `seo:${brand.slug}:${pick.topic}`.slice(0, 180),
+        platform: 'website',
+        title: article.title,
+        body: article.body,
+        payload: { article, topic: pick.topic, reason: pick.reason },
+        submittedByAgent: 'go',
+      });
+      await logActivity(env, {
+        brandId: brand.id,
+        actorType: 'ai_agent',
+        actorAgentId: agentId,
+        action: 'seo.pending_created',
+        entityType: 'content',
+        afterState: { title: article.title, topic: pick.topic },
+      });
+      return { ok: true, brand: brand.slug, title: article.title };
+    }
     const { contentId, versionId } = await saveSeoArticle(env, {
       brandCtx,
       article,
@@ -645,4 +674,38 @@ async function publishBrandSeo(
     });
     return { ok: false, brand: brand.slug, error: error.slice(0, 300) };
   }
+}
+
+export async function publishBrandSeoApproved(env: Env, brandId: string, contentId: string): Promise<string> {
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT b.id, b.slug, c.title, v.id AS version_id, v.body, v.seo_meta, v.cta
+    FROM contents c
+    JOIN brands b ON b.id = c.brand_id
+    JOIN content_versions v ON v.content_id = c.id
+    WHERE c.id = ${contentId}::uuid AND c.brand_id = ${brandId}::uuid
+    ORDER BY v.version_number DESC
+    LIMIT 1
+  `;
+  const row = rows[0] as {
+    id: string; slug: string; title: string; version_id: string; body: string;
+    seo_meta: SeoArticleResult['seoMeta']; cta: string | null;
+  } | undefined;
+  if (!row) throw new Error('找不到已核准長文');
+  const seoMeta = row.seo_meta ?? {};
+  const article: SeoArticleResult = {
+    title: row.title,
+    description: String(seoMeta.seo_description ?? seoMeta.description ?? ''),
+    body: row.body,
+    outline: [],
+    faq: (seoMeta.faq ?? []) as SeoArticleResult['faq'],
+    cta: row.cta ?? '',
+    answer_box: seoMeta.answer_box,
+    related_terms: seoMeta.related_terms,
+    primary_keyword: seoMeta.primary_keyword,
+    seoMeta,
+  };
+  const problems = articleProblems(row.slug, article);
+  if (problems.length) throw new Error(`未通過發布規範：${problems.slice(0, 6).join('；')}`);
+  return publishNow(env, { id: row.id, slug: row.slug }, contentId, row.version_id, article);
 }

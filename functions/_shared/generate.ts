@@ -1695,7 +1695,7 @@ export async function saveSeoArticle(
     article: SeoArticleResult;
     generatedByAgentId?: string | null;
     promptMeta?: Record<string, unknown>;
-    status?: 'draft' | 'pending_review' | 'published' | 'archived';
+    status?: 'draft' | 'pending_review' | 'approved' | 'published' | 'archived';
     sourceMarketSignalId?: string | null;
   },
 ): Promise<SavedContent> {

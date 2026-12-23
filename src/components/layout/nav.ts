@@ -24,6 +24,68 @@ export const mainItems: MenuItem[] = [
 
 const b = (label: string, path: string, extra: Partial<MenuItem> = {}): MenuItem => ({ label, path, brandScoped: true, ...extra });
 
+/** Homigo 上線後的側欄：總覽、品牌、行銷、社群、官網、客服、設定。 */
+export const homigoNavSteps: NavStep[] = [
+  {
+    title: '總覽',
+    items: [b('總覽', '/workspace', { end: true })],
+    tabs: [
+      b('總覽', '/workspace', { end: true }),
+      b('成效', '/analytics'),
+      b('學習', '/learning'),
+    ],
+  },
+  {
+    title: '品牌',
+    items: [b('品牌', '/intelligence')],
+    tabs: [
+      b('品牌智慧', '/intelligence'),
+      b('發文時段', '/posting-times'),
+      b('直發帳號', '/social'),
+    ],
+  },
+  {
+    title: '行銷',
+    items: [b('行銷', '/inspire', { matchPaths: ['/market', '/trending'] })],
+    tabs: [
+      b('靈感', '/inspire'),
+      b('時事', '/market'),
+      b('熱門', '/trending'),
+    ],
+  },
+  {
+    title: '社群',
+    items: [b('社群', '/schedule', { matchPaths: ['/publishing', '/thread-replies'] })],
+    tabs: [
+      b('行程表', '/schedule'),
+      b('發布紀錄', '/publishing'),
+      b('留言紀錄', '/thread-replies'),
+    ],
+  },
+  {
+    title: '官網',
+    items: [b('官網', '/website')],
+    tabs: [b('官網工作台', '/website'), b('SEO 長文', '/seo'), b('場域地圖', '/geo')],
+  },
+  {
+    title: '客服',
+    items: [b('客服', '/help')],
+    tabs: [b('客服資料庫', '/help')],
+  },
+  {
+    title: '設定',
+    items: [b('設定', '/brand-settings', { matchPaths: ['/social'] })],
+    tabs: [
+      b('品牌設定', '/brand-settings'),
+      b('直發帳號', '/social'),
+    ],
+  },
+];
+
+export function navStepsFor(slug?: string): NavStep[] {
+  return slug === 'homigo' ? homigoNavSteps : navSteps;
+}
+
 /** 照「品牌智慧 → 靈感 → 工作台 → 行程表 → 官網 → 客服」排，再加成效與設定。 */
 export const navSteps: NavStep[] = [
   {
@@ -88,13 +150,14 @@ export const navSteps: NavStep[] = [
       { label: '帳號與品牌', path: '/settings', end: true },
       { label: 'AI 連接器', path: '/settings/mcp' },
       { label: 'Token 成本', path: '/settings/usage', adminOnly: true },
+      { label: 'AI 模型', path: '/settings/ai-models', adminOnly: true },
     ],
   },
 ];
 
 /** 不在五步驟裡的工具，只給管理員看。 */
 export const otherItems: MenuItem[] = [
-  { label: '交給 Grokbot 做圖', path: '/media', brandScoped: true },
+  { label: '交給 Grokbot 做圖', path: '/media', brandScoped: true, hideFor: ['homigo'] },
   { label: '自己剪短影音', path: '/shorts', brandScoped: true },
   { label: '教學 Short', path: '/tutorials', brandScoped: true, onlySlug: 'homigo' },
   { label: '行銷活動', path: '/campaigns', brandScoped: true },
@@ -149,7 +212,7 @@ export function adjustItem(item: MenuItem, scopedSlug?: string): MenuItem {
 }
 
 export function activeStep(pathname: string, isAdmin: boolean, scopedSlug?: string): NavStep | undefined {
-  return navSteps.find((step) => step.tabs
+  return navStepsFor(scopedSlug).find((step) => step.tabs
     .filter((t) => canSeeItem(t, isAdmin, scopedSlug))
     .some((t) => itemMatches(pathname, t, scopedSlug)));
 }

@@ -18,10 +18,10 @@ const contentStatusTone: Partial<Record<ContentStatus, BadgeTone>> = {
   rejected: 'default', scheduled: 'accent', published: 'primary', archived: 'default',
 };
 const jobStatusLabel: Record<PublishingJobStatus, string> = {
-  queued: '排隊中', scheduled: '已排程', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消',
+  queued: '排隊中', scheduled: '已排程', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消', pending_reconcile: '待對帳',
 };
 const jobStatusTone: Record<PublishingJobStatus, BadgeTone> = {
-  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default',
+  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default', pending_reconcile: 'danger',
 };
 
 function padHour(hour: number): string {

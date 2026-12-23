@@ -137,6 +137,8 @@ function sourceLabel(source: string | null | undefined): string {
 
 export async function dispatchPendingReviews(env: Env): Promise<number> {
   await ensureReviewSchema(env);
+  const { ensurePendingSchema } = await import('./pending-flow');
+  await ensurePendingSchema(env);
   const sql = getSql(env);
   const rows = await sql`
     SELECT c.id, c.brand_id, c.title, c.target_platform, c.content_type, c.generation_prompt_meta,
@@ -149,6 +151,8 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
     FROM contents c
     JOIN brands b ON b.id = c.brand_id
     WHERE c.status = 'pending_review'
+      AND coalesce(b.approved_flow, false) = false
+      AND b.slug <> 'homigo'
       AND (
         c.target_platform IN ('facebook', 'instagram', 'threads')
         OR (c.content_type = 'article' AND (c.target_platform = 'website' OR c.target_platform IS NULL))

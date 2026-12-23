@@ -10,7 +10,7 @@ import {
   adjustItem,
   canSeeItem,
   mainItems,
-  navSteps,
+  navStepsFor,
   otherItems,
   pathMatches,
   resolveTo,
@@ -67,7 +67,7 @@ export function Sidebar() {
   const scopedBrand = currentBrand ?? brands[0];
   const scopedSlug = scopedBrand?.slug;
 
-  const stepLinks = navSteps.flatMap((step) => sidebarLinks(step, isAdmin, scopedSlug));
+  const stepLinks = navStepsFor(scopedSlug).flatMap((step) => sidebarLinks(step, isAdmin, scopedSlug));
   const others = otherItems
     .filter((item) => canSeeItem(item, isAdmin, scopedSlug))
     .map((item) => adjustItem(item, scopedSlug));

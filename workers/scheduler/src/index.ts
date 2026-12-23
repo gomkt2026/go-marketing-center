@@ -600,20 +600,20 @@ async function generateDailyThemePlatforms(
   }
 }
 
-/** 卡住的 publishing(Worker 逾時)重設回 scheduled,讓下一輪能再發 */
+/** 卡住的 publishing 標成待對帳，不自動重發，避免同一篇發兩次。 */
 async function recoverStuckPublishingJobs(env: Env): Promise<number> {
   const sql = getSql(env);
   const rows = await sql`
-    UPDATE publishing_jobs SET status = 'scheduled', updated_at = now()
+    UPDATE publishing_jobs SET status = 'pending_reconcile', updated_at = now()
     WHERE status = 'publishing' AND updated_at < now() - interval '2 minutes'
     RETURNING id, platform
   `;
   for (const row of rows as { id: string; platform: string }[]) {
     await sql`
       INSERT INTO publishing_logs (publishing_job_id, event, detail)
-      VALUES (${row.id}::uuid, 'retried', '發布逾時,系統重設後再發')
+      VALUES (${row.id}::uuid, 'failed', '發布逾時，標為待對帳，不自動重發')
     `;
-    console.log(`[catchup] 已重設卡住的 ${row.platform} job ${row.id}`);
+    console.log(`[catchup] ${row.platform} job ${row.id} 待對帳`);
   }
   return rows.length;
 }
@@ -1391,12 +1391,12 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
 //   - 依平台呼叫對應的 Graph API / Threads API,成功寫回 published_at + external_post_id、
 //     失敗則標記 failed 並把錯誤訊息記到 publishing_logs(行程表會顯示這個原因)
 // ============================================================================
-/** 把近期失敗的 Threads 排程重設回 scheduled,讓本輪 publishDueJobs 立刻重發 */
+/** 近期失敗的 Threads 先確認沒有發出，才重排。已有外部貼文編號的改待對帳。 */
 async function requeueRecentFailedThreads(env: Env): Promise<void> {
   const sql = getSql(env);
   try {
     const rows = await sql`
-      SELECT pj.id FROM publishing_jobs pj
+      SELECT pj.id, pj.external_post_id FROM publishing_jobs pj
       WHERE pj.platform = 'threads' AND pj.status = 'failed'
         AND pj.updated_at > now() - interval '48 hours'
         AND (
@@ -1411,7 +1411,18 @@ async function requeueRecentFailedThreads(env: Env): Promise<void> {
       ORDER BY pj.scheduled_at ASC
       LIMIT 1
     `;
-    for (const row of rows as { id: string }[]) {
+    for (const row of rows as { id: string; external_post_id: string | null }[]) {
+      if (row.external_post_id) {
+        await sql`
+          UPDATE publishing_jobs SET status = 'pending_reconcile', updated_at = now()
+          WHERE id = ${row.id}::uuid
+        `;
+        await sql`
+          INSERT INTO publishing_logs (publishing_job_id, event, detail)
+          VALUES (${row.id}::uuid, 'failed', 'Threads 失敗但已有貼文編號，改待對帳，不自動重發')
+        `;
+        continue;
+      }
       await sql`
         UPDATE publishing_jobs SET status = 'scheduled', scheduled_at = now(), updated_at = now()
         WHERE id = ${row.id}::uuid
@@ -1716,20 +1727,7 @@ async function cleanupOldMedia(env: Env): Promise<void> {
   } catch (e) {
     console.warn('[cleanup] 清理 social_api_requests 失敗', e instanceof Error ? e.message : e);
   }
-  if (!env.MEDIA) return;
-  const cutoff = Date.now() - 31 * 24 * 60 * 60 * 1000;
-  let cursor: string | undefined;
-  let deleted = 0;
-  do {
-    const listing = await env.MEDIA.list({ prefix: 'generated/', cursor, limit: 500 });
-    const oldKeys = listing.objects.filter((o) => o.uploaded.getTime() < cutoff).map((o) => o.key);
-    if (oldKeys.length) {
-      await env.MEDIA.delete(oldKeys);
-      deleted += oldKeys.length;
-    }
-    cursor = listing.truncated ? listing.cursor : undefined;
-  } while (cursor);
-  if (deleted) console.log(`[cleanup] 已刪除 ${deleted} 個超過 31 天的媒體檔案`);
+  console.log('[cleanup] 已暫停 31 天自動刪圖，待補上引用檢查後再恢復');
 }
 
 export default {
@@ -1748,6 +1746,12 @@ export default {
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext) {
     await loadAutomationModes(env);
+    try {
+      const { expirePending } = await import('../../../functions/_shared/pending-flow');
+      await expirePending(env);
+    } catch (e) {
+      console.error('[pending] 清理過期待確認失敗', e);
+    }
     switch (controller.cron) {
       case '0 0,6,12,18 * * *':
         ctx.waitUntil(runOfficeStandup(env).catch((e) => console.error('[office] 晨會失敗', e)));

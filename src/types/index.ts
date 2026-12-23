@@ -764,7 +764,7 @@ export interface ThreadsDeskData {
   musePatrol?: boolean;
 }
 
-export type PublishingJobStatus = 'queued' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled';
+export type PublishingJobStatus = 'queued' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled' | 'pending_reconcile';
 
 /** 發布管理頁:各平台待發布佇列項目 */
 export interface PublishingQueueItem {

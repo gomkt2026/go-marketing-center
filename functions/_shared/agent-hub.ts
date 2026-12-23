@@ -217,6 +217,7 @@ export async function issueConnectorKey(
 function connectorAbilityLines(connector: AgentConnector): string[] {
   return [
     connector.canPost ? '代發 GO 排好的貼文（list_ready_posts → claim_post → report_publish_result）' : '',
+    connector.canDraft ? '把寫好的稿送到 GO 待確認（submit_pending_post），使用者核准後再 decide_pending' : '',
     connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
     connector.agent === 'muse' && connector.canPatrol
@@ -236,6 +237,8 @@ export function buildAgentSystemInstructions(brand: { name: string }, connector:
     '- 每做完一步就 report_progress，讓 GO 主控台看得到進度。',
     connector.canReply ? '- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。' : '',
     connector.canPatrol ? '- Threads 海巡提交後一律等 GO 審核；核准後再 publish_threads_reply。達上限時先留著，不要重送。' : '',
+    '- 使用者可在你這邊或 GO 待確認核准。同一篇只確認一次。',
+    '- 核准後把預定發布時間告訴使用者。要取消就呼叫 cancel_scheduled_post。',
     '- 發完文一定要 report_publish_result，之後每天回報一次 report_metrics。',
   ].filter(Boolean).join('\n');
 }
@@ -429,6 +432,81 @@ export const AGENT_MCP_TOOLS = [
         reach: { type: 'number' },
       },
       required: ['job_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'submit_pending_post',
+    description: '把寫好的圖文送到 GO 待確認。尚未核准，不會進入正式內容庫。同一 client_key 重送不會重複建立。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        client_key: { type: 'string' },
+        platform: { type: 'string', enum: ['threads', 'facebook', 'instagram'] },
+        title: { type: 'string' },
+        body: { type: 'string' },
+        hashtags: { type: 'array', items: { type: 'string' } },
+        image_url: { type: 'string' },
+        video_url: { type: 'string' },
+        scheduled_at: { type: 'string' },
+        source_urls: { type: 'array', items: { type: 'string' } },
+      },
+      required: ['client_key', 'platform', 'body'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'decide_pending',
+    description: '把使用者對一篇待確認稿的決定寫回 GO。decision 只能是 approve、reject 或 revise。核准後 GO 才排程。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        pending_id: { type: 'string' },
+        decision: { type: 'string', enum: ['approve', 'reject', 'revise'] },
+        decided_by: { type: 'string' },
+        comment: { type: 'string' },
+      },
+      required: ['pending_id', 'decision', 'decided_by'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_pending',
+    description: '列出這個品牌尚未確認的稿件。',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  },
+  {
+    name: 'cancel_scheduled_post',
+    description: '依使用者指示取消尚未發布的貼文。',
+    inputSchema: {
+      type: 'object',
+      properties: { job_id: { type: 'string' } },
+      required: ['job_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'get_seo_article',
+    description: '取得目前待確認的官網長文。',
+    inputSchema: { type: 'object', properties: { pending_id: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'revise_seo_article',
+    description: '請 GO 依使用者意見修改待確認長文。',
+    inputSchema: {
+      type: 'object',
+      properties: { pending_id: { type: 'string' }, instruction: { type: 'string' } },
+      required: ['pending_id', 'instruction'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'approve_seo_article',
+    description: '使用者核准長文後呼叫。GO 會檢查 SEO 並發布到官網。',
+    inputSchema: {
+      type: 'object',
+      properties: { pending_id: { type: 'string' }, decided_by: { type: 'string' } },
+      required: ['pending_id', 'decided_by'],
       additionalProperties: false,
     },
   },
@@ -854,6 +932,69 @@ export async function callAgentTool(
     return { ok: true, brandSlug, payload: { summary: '已記錄成效' } };
   }
 
+  if (['submit_pending_post', 'decide_pending', 'list_pending', 'cancel_scheduled_post', 'get_seo_article', 'revise_seo_article', 'approve_seo_article', 'submit_draft', 'submit_review_decision'].includes(name)) {
+    const { assertCurrentExecutor, brandUsesApprovedFlow, submitPending, decidePending, listPending, cancelScheduledPost } = await import('./pending-flow');
+    const blocked = await assertCurrentExecutor(env, brandId, agent);
+    if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
+    const approvedFlow = await brandUsesApprovedFlow(env, brandId);
+    if (approvedFlow && (name === 'submit_draft' || name === 'submit_review_decision')) {
+      return { ok: false, brandSlug, payload: { error: '這個品牌已改走待確認流程，請改用 submit_pending_post 與 decide_pending' } };
+    }
+    if (name === 'list_pending') {
+      const items = await listPending(env, brandId);
+      return { ok: true, brandSlug, payload: { items } };
+    }
+    if (name === 'submit_pending_post') {
+      const body = str(args.body, 6000);
+      if (!body) return { ok: false, brandSlug, payload: { error: '內文是空的' } };
+      const media = [
+        str(args.image_url, 1000) ? { url: str(args.image_url, 1000), kind: 'image' } : null,
+        str(args.video_url, 1000) ? { url: str(args.video_url, 1000), kind: 'video' } : null,
+      ].filter(Boolean) as Array<{ url: string; kind: string }>;
+      const item = await submitPending(env, {
+        brandId,
+        kind: 'post',
+        clientKey: str(args.client_key, 180),
+        platform: str(args.platform, 20) || 'threads',
+        title: str(args.title, 120) || body.split('\n')[0].slice(0, 40),
+        body,
+        hashtags: Array.isArray(args.hashtags) ? args.hashtags.map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean).slice(0, 15) : [],
+        media,
+        scheduledAt: str(args.scheduled_at, 40) || null,
+        sourceUrls: Array.isArray(args.source_urls) ? args.source_urls.map(String).slice(0, 8) : [],
+        submittedByAgent: agent,
+      });
+      return { ok: true, brandSlug, payload: { summary: '已送到 GO 待確認，核准前不會發布', pendingId: item.id, item } };
+    }
+    if (name === 'decide_pending' || name === 'approve_seo_article') {
+      const decision = name === 'approve_seo_article' ? 'approve' : (['approve', 'reject', 'revise'].includes(String(args.decision)) ? String(args.decision) as 'approve' | 'reject' | 'revise' : null);
+      if (!decision) return { ok: false, brandSlug, payload: { error: 'decision 只能是 approve、reject 或 revise' } };
+      const result = await decidePending(env, {
+        brandId,
+        pendingId: str(args.pending_id, 40),
+        decision,
+        decidedBy: str(args.decided_by, 80) || agent,
+        comment: str(args.comment, 500) || undefined,
+      });
+      if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+      return { ok: true, brandSlug, payload: { summary: decision === 'approve' ? `已核准，預定 ${result.scheduledAt ?? '稍後'} 發布` : '已記錄決定', ...result } };
+    }
+    if (name === 'cancel_scheduled_post') {
+      const result = await cancelScheduledPost(env, brandId, str(args.job_id, 40));
+      if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+      return { ok: true, brandSlug, payload: { summary: '已取消排程' } };
+    }
+    if (name === 'get_seo_article') {
+      const items = (await listPending(env, brandId)).filter((item) => item.kind === 'seo_article');
+      const item = args.pending_id ? items.find((row) => row.id === str(args.pending_id, 40)) : items[0];
+      if (!item) return { ok: false, brandSlug, payload: { error: '目前沒有待確認長文' } };
+      return { ok: true, brandSlug, payload: { item } };
+    }
+    if (name === 'revise_seo_article') {
+      return { ok: false, brandSlug, payload: { error: '請把修改意見告訴使用者，由 GO 待確認退回後重寫', instruction: str(args.instruction, 500) } };
+    }
+  }
+
   if (name === 'submit_draft') {
     if (!connector.canDraft) return { ok: false, brandSlug, payload: { error: '這個 Agent 沒有交稿權限' } };
     const platform = VALID_PLATFORMS.includes(str(args.platform, 20)) ? str(args.platform, 20) : 'threads';
@@ -934,6 +1075,29 @@ export async function callAgentTool(
     let answered = false;
     try {
       const docs = await withProductHelp(env, () => loadPublishedDocsForRole(env, brandId, roleId));
+      if (brandSlug === 'homigo') {
+        const { loadHomigoGuideDocs } = await import('./homigo-product-mcp');
+        const guides = await loadHomigoGuideDocs(env, roleId);
+        for (const guide of guides) {
+          docs.push({
+            id: `mcp:${guide.title}`,
+            brandId,
+            title: guide.title,
+            fileUrl: null,
+            fileName: null,
+            mimeType: null,
+            extractedText: guide.extractedText,
+            extractStatus: 'ready',
+            publishStatus: 'published',
+            pagePaths: guide.pagePaths,
+            roles: [roleId],
+            uploadedBy: null,
+            publishedBy: null,
+            publishedAt: null,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
       const result = await answerFromDocs(env, { brandName, roleLabel, question, history: [], docs });
       answer = result.answer;
       answered = result.answered;

@@ -103,15 +103,16 @@ export async function collectSignalsForBrand(
 
   const voice = getBrandVoice(brand.slug);
   const listText = fresh.map((c, i) => `${i}. [${c.source}] ${c.title}${c.snippet ? ` — ${c.snippet.slice(0, 120)}` : ''}`).join('\n');
-  const selection = await chatCompleteJson<{ selections: SignalSelection[] }>(env, {
+  const { aiChatJson } = await import('./ai');
+  const selectionParams = {
     temperature: 0.2,
     messages: [
       {
-        role: 'system',
+        role: 'system' as const,
         content: `你是品牌「${brand.name}」的市場情報分析師。${voice.frontlinePersona}\n這個行業關心的議題:${voice.dailyConcerns}`,
       },
       {
-        role: 'user',
+        role: 'user' as const,
         content: [
           '以下是剛抓到的熱門議題清單,請挑出對這個品牌社群操作「真正有價值」的項目(最多 5 個;跟行業無關又難跟風的不要選,relevance 至少 0.6 才列入):',
           listText,
@@ -120,7 +121,10 @@ export async function collectSignalsForBrand(
         ].join('\n'),
       },
     ],
-  });
+  };
+  const selection = brand.slug === 'homigo'
+    ? await aiChatJson<{ selections: SignalSelection[] }>(env, 'market_filter', selectionParams)
+    : await chatCompleteJson<{ selections: SignalSelection[] }>(env, selectionParams);
 
   const picked = (selection.selections ?? [])
     .filter((sel) => fresh[sel.index] && sel.relevance >= MIN_RELEVANCE)

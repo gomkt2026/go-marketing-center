@@ -52,6 +52,9 @@ export interface Env {
   TOKEN_ENCRYPTION_KEY?: string;
   /** 官網 ingest 金鑰備援（品牌智慧未填時仍可發布） */
   HOMIGO_INGEST_KEY?: string;
+  /** Homigo 產品說明唯讀 MCP。未設定時客服只用資料庫。 */
+  HOMIGO_PRODUCT_MCP_URL?: string;
+  HOMIGO_PRODUCT_MCP_KEY?: string;
   TASKGO_INGEST_KEY?: string;
   WASHGO_INGEST_KEY?: string;
   /** X(Twitter) OAuth2 App 的 Client ID / Client Secret(Go 生態系共用帳號 token 續期用) */

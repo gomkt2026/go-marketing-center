@@ -37,10 +37,10 @@ function PostBody({ body, hashtags, imageUrl }: { body?: string | null; hashtags
 }
 
 const statusTone: Record<PublishingJobStatus, BadgeTone> = {
-  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default',
+  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default', pending_reconcile: 'danger',
 };
 const statusLabel: Record<PublishingJobStatus, string> = {
-  queued: '排隊中', scheduled: '已排程', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消',
+  queued: '排隊中', scheduled: '已排程', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消', pending_reconcile: '待對帳',
 };
 const contentStatusLabel: Partial<Record<ContentStatus, string>> = {
   draft: '草稿', pending_review: '待審閱', approved: '已批准', needs_revision: '修改中', scheduled: '已排程',

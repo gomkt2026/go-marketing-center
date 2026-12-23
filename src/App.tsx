@@ -61,6 +61,7 @@ const Jiangcheng = lazyPage(() => import('@/pages/public/site/Jiangcheng'), 'Jia
 const Center = lazyPage(() => import('@/pages/public/site/Center'), 'Center');
 const GameSeasons = lazyPage(() => import('@/pages/settings/GameSeasons'), 'GameSeasons');
 const TokenSpend = lazyPage(() => import('@/pages/settings/TokenSpend'), 'TokenSpend');
+const AiModels = lazyPage(() => import('@/pages/settings/AiModels'), 'AiModels');
 const Inquiries = lazyPage(() => import('@/pages/inquiries/Inquiries'), 'Inquiries');
 const BriefingHub = lazyPage(() => import('@/pages/briefings/BriefingHub'), 'BriefingHub');
 const BriefingPlay = lazyPage(() => import('@/pages/briefings/BriefingPlay'), 'BriefingPlay');
@@ -106,6 +107,12 @@ function RetiredEditor() {
   return <Navigate to={brand ? `/${brand}/workspace` : '/home'} replace />;
 }
 
+function HomigoContentsRedirect() {
+  const { brand } = useParams();
+  if (brand === 'homigo') return <Navigate to="/homigo/workspace" replace />;
+  return <ContentCenter />;
+}
+
 function BrandQueueRedirect({ queue }: { queue: 'posts' | 'threads' | 'patrol' }) {
   const { brand } = useParams();
   return <Navigate to={brand ? `/${brand}/contents?queue=${queue}` : '/home'} replace />;
@@ -138,7 +145,7 @@ function AppRoutes() {
         <Route path="/:brand/campaigns" element={<Campaigns />} />
         <Route path="/:brand/events" element={<EventList />} />
         <Route path="/:brand/events/:id" element={<EventDetail />} />
-        <Route path="/:brand/contents" element={<ContentCenter />} />
+        <Route path="/:brand/contents" element={<HomigoContentsRedirect />} />
         <Route path="/:brand/shorts" element={<Shorts />} />
         <Route path="/:brand/tutorials" element={<HomigoTutorials />} />
         <Route path="/:brand/publishing" element={<Publishing />} />
@@ -166,6 +173,7 @@ function AppRoutes() {
         <Route path="/settings/meta-threads" element={<MetaThreadsPlaybook />} />
         <Route path="/settings/game" element={<AdminOnly><GameSeasons /></AdminOnly>} />
         <Route path="/settings/usage" element={<AdminOnly><TokenSpend /></AdminOnly>} />
+        <Route path="/settings/ai-models" element={<AdminOnly><AiModels /></AdminOnly>} />
         <Route path="/inquiries" element={<AdminOnly><Inquiries /></AdminOnly>} />
         <Route path="/crew-leads" element={<AdminOnly><CrewLeads /></AdminOnly>} />
         <Route path="/crew-video-requests" element={<AdminOnly><CrewVideoRequests /></AdminOnly>} />

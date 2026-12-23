@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { StatCard } from '@/components/ui/StatCard';
 import { HubShortcuts } from '@/components/layout/HubShortcuts';
 import { useBrand } from '@/context/BrandContext';
-import { api } from '@/lib/api';
+import { api, pendingApi, type PendingConfirmation } from '@/lib/api';
 import type { BrandUsage } from '@/types';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import {
@@ -28,6 +28,11 @@ export function BrandWorkspace() {
   const brandQuery = useAsyncData(() => slug ? api.brand(slug) : Promise.reject(new Error('no slug')), [slug]);
   const workspaceQuery = useAsyncData(() => slug ? api.brandWorkspace(slug) : Promise.reject(new Error('no slug')), [slug]);
   const usageQuery = useAsyncData(() => slug ? api.brandUsage(slug) : Promise.reject(new Error('no slug')), [slug]);
+  const pendingQuery = useAsyncData(
+    () => slug === 'homigo' ? pendingApi.list(slug) : Promise.resolve({ items: [] as PendingConfirmation[] }),
+    [slug],
+  );
+  const [deciding, setDeciding] = useState<string | null>(null);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
   if (workspaceQuery.error && !workspaceQuery.data) {
@@ -65,7 +70,13 @@ export function BrandWorkspace() {
         actions={<Badge tone="primary">v{versionNumber ?? '-'} 已發布</Badge>}
       />
       <HubShortcuts
-        items={[
+        items={brand.slug === 'homigo' ? [
+          { to: `/${brand.slug}/schedule`, label: '社群' },
+          { to: `/${brand.slug}/website`, label: '官網' },
+          { to: `/${brand.slug}/help`, label: '客服' },
+          { to: `/${brand.slug}/analytics`, label: '成效' },
+          { to: `/${brand.slug}/intelligence`, label: '品牌' },
+        ] : [
           { to: `/${brand.slug}/contents`, label: '工作台' },
           { to: `/${brand.slug}/contents?queue=threads`, label: 'Threads 今日' },
           { to: `/${brand.slug}/publishing`, label: '發布' },
@@ -81,6 +92,57 @@ export function BrandWorkspace() {
         <StatCard label="待審閱" value={stats.pendingContents} delay={0.06} tone="var(--color-accent)" />
         <StatCard label="近 28 天曝光" value={data.last28?.impressions ?? 0} delay={0.09} />
       </div>
+
+      {brand.slug === 'homigo' && (
+        <Card style={{ marginBottom: 16 }}>
+          <div style={{ fontWeight: 700, marginBottom: 8 }}>待確認</div>
+          <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 0 }}>
+            執行端送來、尚未核准的稿。可在這裡或 Grokbot 確認一次。
+          </p>
+          {(pendingQuery.data?.items ?? []).length === 0 && (
+            <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>目前沒有待確認的稿。</div>
+          )}
+          {(pendingQuery.data?.items ?? []).map((item) => (
+            <div key={item.id} style={{ borderTop: '1px solid var(--color-border)', padding: '10px 0' }}>
+              <div style={{ fontWeight: 600 }}>{item.title || item.body.slice(0, 40)}</div>
+              <div style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 8px' }}>
+                {item.kind === 'seo_article' ? '官網長文' : item.platform || item.kind}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <Button
+                  disabled={deciding === item.id}
+                  onClick={async () => {
+                    setDeciding(item.id);
+                    try {
+                      await pendingApi.decide(brand.slug, item.id, 'approve');
+                      pendingQuery.reload();
+                    } finally {
+                      setDeciding(null);
+                    }
+                  }}
+                >
+                  核准
+                </Button>
+                <Button
+                  variant="secondary"
+                  disabled={deciding === item.id}
+                  onClick={async () => {
+                    setDeciding(item.id);
+                    try {
+                      await pendingApi.decide(brand.slug, item.id, 'reject');
+                      pendingQuery.reload();
+                    } finally {
+                      setDeciding(null);
+                    }
+                  }}
+                >
+                  不要
+                </Button>
+              </div>
+            </div>
+          ))}
+        </Card>
+      )}
 
       <UsageStrip usage={usageQuery.data ?? undefined} />
 

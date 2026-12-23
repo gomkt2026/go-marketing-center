@@ -1,0 +1,371 @@
+import type { Env } from './env';
+import { getSql } from './db';
+import { logActivity } from './activity';
+import { notifyGrokbotWebhook } from './review-flow';
+
+export type PendingKind = 'post' | 'seo_article' | 'reply';
+export type PendingStatus = 'pending' | 'approved' | 'rejected' | 'revise' | 'expired';
+
+export interface PendingItem {
+  id: string;
+  brandId: string;
+  kind: PendingKind;
+  status: PendingStatus;
+  clientKey: string;
+  platform: string | null;
+  title: string | null;
+  body: string;
+  hashtags: string[];
+  media: Array<{ url: string; kind?: string }>;
+  scheduledAt: string | null;
+  sourceUrls: string[];
+  payload: Record<string, unknown>;
+  submittedByAgent: string | null;
+  decidedBy: string | null;
+  decidedAt: string | null;
+  decisionComment: string | null;
+  contentId: string | null;
+  expiresAt: string;
+  createdAt: string;
+}
+
+let schemaReady = false;
+
+export async function ensurePendingSchema(env: Env): Promise<void> {
+  if (schemaReady) return;
+  const sql = getSql(env);
+  await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS executor_agent TEXT NOT NULL DEFAULT 'grokbot'`;
+  await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS publish_channel TEXT NOT NULL DEFAULT 'go'`;
+  await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS seo_article_enabled BOOLEAN NOT NULL DEFAULT true`;
+  await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS approved_flow BOOLEAN NOT NULL DEFAULT false`;
+  await sql`
+    CREATE TABLE IF NOT EXISTS pending_confirmations (
+      id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      brand_id            UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+      kind                TEXT NOT NULL,
+      status              TEXT NOT NULL DEFAULT 'pending',
+      client_key          TEXT NOT NULL,
+      platform            TEXT,
+      title               TEXT,
+      body                TEXT NOT NULL DEFAULT '',
+      hashtags            JSONB NOT NULL DEFAULT '[]',
+      media               JSONB NOT NULL DEFAULT '[]',
+      scheduled_at        TIMESTAMPTZ,
+      source_urls         JSONB NOT NULL DEFAULT '[]',
+      payload             JSONB NOT NULL DEFAULT '{}',
+      submitted_by_agent  TEXT,
+      decided_by          TEXT,
+      decided_at          TIMESTAMPTZ,
+      decision_comment    TEXT,
+      content_id          UUID,
+      expires_at          TIMESTAMPTZ NOT NULL DEFAULT (now() + interval '7 days'),
+      created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+      updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+      UNIQUE (brand_id, client_key)
+    )
+  `;
+  schemaReady = true;
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(String).filter(Boolean) : [];
+}
+
+function mapPending(row: Record<string, unknown>): PendingItem {
+  return {
+    id: String(row.id),
+    brandId: String(row.brand_id),
+    kind: row.kind as PendingKind,
+    status: row.status as PendingStatus,
+    clientKey: String(row.client_key),
+    platform: row.platform ? String(row.platform) : null,
+    title: row.title ? String(row.title) : null,
+    body: String(row.body ?? ''),
+    hashtags: asStringArray(row.hashtags),
+    media: Array.isArray(row.media) ? row.media as Array<{ url: string; kind?: string }> : [],
+    scheduledAt: row.scheduled_at ? String(row.scheduled_at) : null,
+    sourceUrls: asStringArray(row.source_urls),
+    payload: (row.payload && typeof row.payload === 'object' ? row.payload : {}) as Record<string, unknown>,
+    submittedByAgent: row.submitted_by_agent ? String(row.submitted_by_agent) : null,
+    decidedBy: row.decided_by ? String(row.decided_by) : null,
+    decidedAt: row.decided_at ? String(row.decided_at) : null,
+    decisionComment: row.decision_comment ? String(row.decision_comment) : null,
+    contentId: row.content_id ? String(row.content_id) : null,
+    expiresAt: String(row.expires_at),
+    createdAt: String(row.created_at),
+  };
+}
+
+export async function brandUsesApprovedFlow(env: Env, brandId: string): Promise<boolean> {
+  await ensurePendingSchema(env);
+  const sql = getSql(env);
+  const rows = await sql`SELECT approved_flow, slug FROM brands WHERE id = ${brandId}::uuid`;
+  const row = rows[0] as { approved_flow?: boolean; slug?: string } | undefined;
+  return Boolean(row?.approved_flow) || row?.slug === 'homigo';
+}
+
+export async function currentExecutor(env: Env, brandId: string): Promise<string> {
+  await ensurePendingSchema(env);
+  const sql = getSql(env);
+  const rows = await sql`SELECT executor_agent FROM brands WHERE id = ${brandId}::uuid`;
+  const agent = (rows[0] as { executor_agent?: string } | undefined)?.executor_agent;
+  return agent === 'muse' ? 'muse' : 'grokbot';
+}
+
+export async function assertCurrentExecutor(env: Env, brandId: string, agent: string): Promise<string | null> {
+  if (!(await brandUsesApprovedFlow(env, brandId))) return null;
+  const current = await currentExecutor(env, brandId);
+  if (agent !== current) return `目前執行端是 ${current}，這個連線不能送件`;
+  return null;
+}
+
+export async function expirePending(env: Env): Promise<number> {
+  await ensurePendingSchema(env);
+  const sql = getSql(env);
+  const rows = await sql`
+    UPDATE pending_confirmations
+    SET status = 'expired', updated_at = now()
+    WHERE status = 'pending' AND expires_at < now()
+    RETURNING id
+  `;
+  return rows.length;
+}
+
+export async function listPending(env: Env, brandId: string, status: PendingStatus | 'all' = 'pending'): Promise<PendingItem[]> {
+  await ensurePendingSchema(env);
+  await expirePending(env);
+  const sql = getSql(env);
+  const rows = status === 'all'
+    ? await sql`
+        SELECT * FROM pending_confirmations
+        WHERE brand_id = ${brandId}::uuid
+        ORDER BY created_at DESC
+        LIMIT 80
+      `
+    : await sql`
+        SELECT * FROM pending_confirmations
+        WHERE brand_id = ${brandId}::uuid AND status = ${status}
+        ORDER BY created_at DESC
+        LIMIT 80
+      `;
+  return (rows as Record<string, unknown>[]).map(mapPending);
+}
+
+export async function submitPending(
+  env: Env,
+  params: {
+    brandId: string;
+    kind: PendingKind;
+    clientKey: string;
+    platform?: string | null;
+    title?: string | null;
+    body: string;
+    hashtags?: string[];
+    media?: Array<{ url: string; kind?: string }>;
+    scheduledAt?: string | null;
+    sourceUrls?: string[];
+    payload?: Record<string, unknown>;
+    submittedByAgent?: string | null;
+  },
+): Promise<PendingItem> {
+  await ensurePendingSchema(env);
+  const sql = getSql(env);
+  const existing = await sql`
+    SELECT * FROM pending_confirmations
+    WHERE brand_id = ${params.brandId}::uuid AND client_key = ${params.clientKey}
+    LIMIT 1
+  `;
+  if (existing[0]) return mapPending(existing[0] as Record<string, unknown>);
+
+  const rows = await sql`
+    INSERT INTO pending_confirmations (
+      brand_id, kind, client_key, platform, title, body, hashtags, media,
+      scheduled_at, source_urls, payload, submitted_by_agent
+    ) VALUES (
+      ${params.brandId}::uuid, ${params.kind}, ${params.clientKey},
+      ${params.platform ?? null}, ${params.title ?? null}, ${params.body},
+      ${JSON.stringify(params.hashtags ?? [])}::jsonb,
+      ${JSON.stringify(params.media ?? [])}::jsonb,
+      ${params.scheduledAt ?? null},
+      ${JSON.stringify(params.sourceUrls ?? [])}::jsonb,
+      ${JSON.stringify(params.payload ?? {})}::jsonb,
+      ${params.submittedByAgent ?? null}
+    )
+    RETURNING *
+  `;
+  const item = mapPending(rows[0] as Record<string, unknown>);
+  await notifyGrokbotWebhook(env, params.brandId, {
+    event: 'pending_confirmation',
+    pendingId: item.id,
+    kind: item.kind,
+  }).catch(() => false);
+  return item;
+}
+
+function publishAt(requested?: string | null): string {
+  const min = Date.now() + 10 * 60 * 1000;
+  const want = requested ? Date.parse(requested) : min;
+  return new Date(Number.isFinite(want) ? Math.max(want, min) : min).toISOString();
+}
+
+async function promotePost(env: Env, item: PendingItem): Promise<{ contentId: string; scheduledAt: string }> {
+  const sql = getSql(env);
+  const platform = item.platform || 'threads';
+  const title = item.title || item.body.split('\n')[0].slice(0, 40);
+  const scheduledAt = publishAt(item.scheduledAt);
+  const contentRows = await sql`
+    INSERT INTO contents (
+      brand_id, content_type, target_platform, title, status, source_agent, generation_prompt_meta
+    ) VALUES (
+      ${item.brandId}::uuid,
+      ${platform === 'instagram' ? 'image' : 'article'},
+      ${platform},
+      ${title},
+      'scheduled',
+      ${item.submittedByAgent},
+      ${JSON.stringify({ source: 'approved_flow', pendingId: item.id, clientKey: item.clientKey })}::jsonb
+    ) RETURNING id
+  `;
+  const contentId = (contentRows[0] as { id: string }).id;
+  const versionRows = await sql`
+    INSERT INTO content_versions (content_id, version_number, body, hashtags, cta)
+    VALUES (${contentId}::uuid, 1, ${item.body}, ${JSON.stringify(item.hashtags)}::jsonb, '')
+    RETURNING id
+  `;
+  const versionId = (versionRows[0] as { id: string }).id;
+  for (const media of item.media) {
+    if (!media.url) continue;
+    await sql`
+      INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
+      VALUES (
+        ${versionId}::uuid,
+        ${media.kind === 'video' ? 'video' : 'image'},
+        ${media.url},
+        ${JSON.stringify({ source: 'approved_flow' })}::jsonb
+      )
+    `;
+  }
+  await sql`
+    INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)
+    VALUES (${contentId}::uuid, ${versionId}::uuid, ${platform}, 'scheduled', ${scheduledAt})
+  `;
+  return { contentId, scheduledAt };
+}
+
+async function promoteSeo(env: Env, item: PendingItem): Promise<{ contentId: string; scheduledAt: string }> {
+  const { saveSeoArticle, findBrandAgent } = await import('./generate');
+  const article = item.payload.article as Parameters<typeof saveSeoArticle>[1]['article'] | undefined;
+  if (!article) throw new Error('長文暫存缺少正文');
+  const brandRows = await getSql(env)`SELECT id, slug, name FROM brands WHERE id = ${item.brandId}::uuid`;
+  const brand = brandRows[0] as { id: string; slug: string; name: string };
+  const agentId = await findBrandAgent(env, brand.id);
+  const saved = await saveSeoArticle(env, {
+    brandCtx: { brandId: brand.id, slug: brand.slug, name: brand.name, systemPrompt: '' },
+    article,
+    generatedByAgentId: agentId,
+    status: 'approved',
+    promptMeta: { source: 'seo_auto', pendingId: item.id },
+  });
+  return { contentId: saved.contentId, scheduledAt: publishAt(item.scheduledAt) };
+}
+
+export async function decidePending(
+  env: Env,
+  params: {
+    brandId: string;
+    pendingId: string;
+    decision: 'approve' | 'reject' | 'revise';
+    decidedBy: string;
+    comment?: string;
+  },
+): Promise<{ ok: boolean; error?: string; item?: PendingItem; scheduledAt?: string }> {
+  await ensurePendingSchema(env);
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT * FROM pending_confirmations
+    WHERE id = ${params.pendingId}::uuid AND brand_id = ${params.brandId}::uuid
+    LIMIT 1
+  `;
+  if (!rows[0]) return { ok: false, error: '找不到這篇待確認' };
+  const item = mapPending(rows[0] as Record<string, unknown>);
+  if (item.status !== 'pending') return { ok: false, error: '這篇已經確認過，不能再審一次', item };
+  if (Date.parse(item.expiresAt) < Date.now()) {
+    await sql`UPDATE pending_confirmations SET status = 'expired', updated_at = now() WHERE id = ${item.id}::uuid`;
+    return { ok: false, error: '這篇已過期，請重寫' };
+  }
+
+  if (params.decision !== 'approve') {
+    const status = params.decision === 'revise' ? 'revise' : 'rejected';
+    const updated = await sql`
+      UPDATE pending_confirmations
+      SET status = ${status}, decided_by = ${params.decidedBy}, decided_at = now(),
+          decision_comment = ${params.comment ?? null}, updated_at = now()
+      WHERE id = ${item.id}::uuid
+      RETURNING *
+    `;
+    await notifyGrokbotWebhook(env, params.brandId, {
+      event: 'pending_decided',
+      pendingId: item.id,
+      decision: params.decision,
+    }).catch(() => false);
+    return { ok: true, item: mapPending(updated[0] as Record<string, unknown>) };
+  }
+
+  let contentId: string | null = null;
+  let scheduledAt: string | undefined;
+  if (item.kind === 'post') {
+    const promoted = await promotePost(env, item);
+    contentId = promoted.contentId;
+    scheduledAt = promoted.scheduledAt;
+  } else if (item.kind === 'seo_article') {
+    const promoted = await promoteSeo(env, item);
+    contentId = promoted.contentId;
+    scheduledAt = promoted.scheduledAt;
+    const { publishBrandSeoApproved } = await import('./seo-autopublish');
+    await publishBrandSeoApproved(env, item.brandId, promoted.contentId);
+  }
+
+  const updated = await sql`
+    UPDATE pending_confirmations
+    SET status = 'approved', decided_by = ${params.decidedBy}, decided_at = now(),
+        decision_comment = ${params.comment ?? null}, content_id = ${contentId}::uuid, updated_at = now()
+    WHERE id = ${item.id}::uuid
+    RETURNING *
+  `;
+  await logActivity(env, {
+    brandId: params.brandId,
+    actorType: params.decidedBy.startsWith('user:') ? 'user' : 'ai_agent',
+    action: 'pending.approved',
+    entityType: 'content',
+    entityId: contentId ?? item.id,
+    afterState: { pendingId: item.id, decidedBy: params.decidedBy, scheduledAt },
+  });
+  await notifyGrokbotWebhook(env, params.brandId, {
+    event: 'pending_decided',
+    pendingId: item.id,
+    decision: 'approve',
+    scheduledAt,
+  }).catch(() => false);
+  return { ok: true, item: mapPending(updated[0] as Record<string, unknown>), scheduledAt };
+}
+
+export async function cancelScheduledPost(
+  env: Env,
+  brandId: string,
+  jobId: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT pj.id, pj.content_id, pj.status::text AS status
+    FROM publishing_jobs pj
+    JOIN contents c ON c.id = pj.content_id
+    WHERE pj.id = ${jobId}::uuid AND c.brand_id = ${brandId}::uuid
+    LIMIT 1
+  `;
+  const job = rows[0] as { id: string; content_id: string; status: string } | undefined;
+  if (!job) return { ok: false, error: '找不到這則排程' };
+  if (!['queued', 'scheduled'].includes(job.status)) return { ok: false, error: '這則已不能取消' };
+  await sql`UPDATE publishing_jobs SET status = 'cancelled', updated_at = now() WHERE id = ${job.id}::uuid`;
+  await sql`UPDATE contents SET status = 'approved', updated_at = now() WHERE id = ${job.content_id}::uuid`;
+  return { ok: true };
+}

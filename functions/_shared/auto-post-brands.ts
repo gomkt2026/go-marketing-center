@@ -14,6 +14,7 @@ export const DRAFT_ONLY_BRAND_SLUGS = FALLBACK_DRAFT_ONLY as readonly string[];
 const CACHE_MS = 60_000;
 let modes: Map<string, AutomationMode> | null = null;
 let loadedAt = 0;
+let loadFailed = false;
 
 /** 每個 cron tick / API 入口先呼叫一次；60 秒內重複呼叫直接用快取。 */
 export async function loadAutomationModes(env: Env, force = false): Promise<void> {
@@ -28,26 +29,29 @@ export async function loadAutomationModes(env: Env, force = false): Promise<void
     }
     modes = next;
     loadedAt = Date.now();
+    loadFailed = false;
   } catch (e) {
-    console.error('[automation] 讀取品牌自動化模式失敗，沿用後備清單', e);
+    loadFailed = true;
+    modes = new Map();
+    loadedAt = Date.now();
+    console.error('[automation] 讀取品牌自動化模式失敗，停止自動對外動作', e);
   }
 }
 
 export function automationModeOf(slug: string): AutomationMode {
+  if (loadFailed) return 'off';
   if (modes) return modes.get(slug) ?? 'off';
-  if (FALLBACK_AUTO.includes(slug)) return 'auto';
-  if (FALLBACK_DRAFT_ONLY.includes(slug)) return 'draft_only';
   return 'off';
 }
 
 /** 目前設定為自動發文的品牌 slug。 */
 export function autoPostSlugs(): string[] {
-  if (!modes) return [...FALLBACK_AUTO];
+  if (loadFailed || !modes) return [];
   return [...modes.entries()].filter(([, mode]) => mode === 'auto').map(([slug]) => slug);
 }
 
 export function draftOnlySlugs(): string[] {
-  if (!modes) return [...FALLBACK_DRAFT_ONLY];
+  if (loadFailed || !modes) return [];
   return [...modes.entries()].filter(([, mode]) => mode === 'draft_only').map(([slug]) => slug);
 }
 
@@ -66,6 +70,6 @@ export function isScheduledBrand(slug: string): boolean {
 
 /** 目前會依時段產稿的品牌：只產草稿與全自動都算。 */
 export function scheduledBrandSlugs(): string[] {
-  if (!modes) return [...FALLBACK_AUTO, ...FALLBACK_DRAFT_ONLY];
+  if (loadFailed || !modes) return [];
   return [...modes.entries()].filter(([, mode]) => mode !== 'off').map(([slug]) => slug);
 }

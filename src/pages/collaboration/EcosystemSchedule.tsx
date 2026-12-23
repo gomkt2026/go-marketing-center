@@ -10,10 +10,10 @@ import type { CollaborationScheduleItem, PublishingJobStatus } from '@/types';
 // jobStatus 為 null 代表這篇還沒有 publishing_jobs(通常是 auto_publish 關閉時的 pending_review 草稿),
 // 用一個額外的「待審核」視覺狀態呈現,不強套一個假的 PublishingJobStatus 值進資料型別。
 const statusTone: Record<PublishingJobStatus, BadgeTone> = {
-  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default',
+  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default', pending_reconcile: 'danger',
 };
 const statusLabel: Record<PublishingJobStatus, string> = {
-  queued: '排隊中', scheduled: '已排定', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消',
+  queued: '排隊中', scheduled: '已排定', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消', pending_reconcile: '待對帳',
 };
 const platformLabel: Record<string, string> = { facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', x: 'X (Twitter)' };
 const genSourceLabel: Record<string, string> = { ecosystem_x: 'Go 生態系 X 貼文', ecosystem_cross_promo: '跨品牌導流' };

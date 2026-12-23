@@ -177,6 +177,15 @@ export function requireBrandAccess(user: AuthUser, brandId: string): true | Resp
   return forbidden();
 }
 
+export function canReviewBrand(user: AuthUser): boolean {
+  return user.role === 'super_admin' || user.role === 'brand_manager';
+}
+
+export function requireReviewRole(user: AuthUser): true | Response {
+  if (canReviewBrand(user)) return true;
+  return forbidden('只有品牌負責人可以核准、發布或取消');
+}
+
 export function canAccessAnyBrand(user: AuthUser, brandIds: Array<string | null | undefined>): boolean {
   if (isSuperAdmin(user)) return true;
   return brandIds.some((id) => Boolean(id) && user.brandIds.includes(id as string));

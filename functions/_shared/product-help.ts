@@ -233,12 +233,18 @@ export async function loadPublishedDocsForRole(env: Env, brandId: string, role: 
 }
 
 function tokenize(q: string): string[] {
-  return q
-    .toLowerCase()
-    .split(/[^\u4e00-\u9fffa-z0-9]+/i)
-    .map((t) => t.trim())
-    .filter((t) => t.length >= 2)
-    .slice(0, 12);
+  const text = q.toLowerCase();
+  const parts = text.split(/[^\u4e00-\u9fffa-z0-9]+/i).map((t) => t.trim()).filter(Boolean);
+  const tokens = new Set<string>();
+  for (const part of parts) {
+    if (/^[a-z0-9]+$/i.test(part) && part.length >= 2) tokens.add(part);
+    const chars = [...part].filter((ch) => /[\u4e00-\u9fff]/.test(ch));
+    for (let i = 0; i < chars.length - 1; i++) tokens.add(chars[i] + chars[i + 1]);
+    if (chars.length >= 3) {
+      for (let i = 0; i < chars.length - 2; i++) tokens.add(chars[i] + chars[i + 1] + chars[i + 2]);
+    }
+  }
+  return [...tokens].slice(0, 24);
 }
 
 export function scoreDocument(doc: CsDocument, query: string, pagePath?: string | null): number {
@@ -276,8 +282,7 @@ function pickDocs(docs: CsDocument[], query: string, pagePath?: string | null, l
   const ranked = docs
     .map((d) => ({ d, s: scoreDocument(d, query, pagePath) }))
     .sort((a, b) => b.s - a.s);
-  const picked = ranked.filter((x) => x.s > 0).slice(0, limit).map((x) => x.d);
-  return picked.length ? picked : docs.slice(0, Math.min(limit, docs.length));
+  return ranked.filter((x) => x.s > 0).slice(0, limit).map((x) => x.d);
 }
 
 function clipDoc(doc: CsDocument, max = 5000): string {
@@ -304,17 +309,26 @@ export async function answerFromDocs(env: Env, params: {
   }
 
   const picked = pickDocs(params.docs, params.question, params.pagePath);
+  if (!picked.length) {
+    return {
+      answer: '這題我在目前的說明裡找不到對應步驟。請換個問法，或點「請客服聯繫我」。',
+      answered: false,
+      citations: [],
+      suggestedFollowups: suggestedQuestions(params.docs, 3),
+    };
+  }
   const context = picked.map((d) => clipDoc(d)).join('\n\n----\n\n');
   const historyLines = params.history.slice(-8).map((m) => `${m.role === 'user' ? '使用者' : '小幫手'}: ${m.content}`).join('\n');
 
-  const result = await chatCompleteJson<{
+  const { aiChatJson } = await import('./ai');
+  const result = await aiChatJson<{
     answer?: string;
     answered?: boolean;
     citations?: { title?: string }[];
     suggestedFollowups?: string[];
-  }>(env, {
+  }>(env, 'support', {
     temperature: 0.2,
-    maxTokens: 900,
+    maxTokens: 1400,
     messages: [
       {
         role: 'system',

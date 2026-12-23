@@ -20,6 +20,9 @@ function isLegacyModel(model: string): boolean {
  * 這裡只要一次回 JSON，關掉事前思考。Sonnet 不收 disabled，要用 between_tools。
  */
 function modernModelOptions(model: string): Record<string, unknown> {
+  if (/^claude-(haiku|sonnet|opus|fable)-5-6/.test(model) || /^claude-fable-/.test(model)) {
+    return { output_config: { effort: 'medium' } };
+  }
   if (/^claude-haiku-/.test(model)) {
     return { thinking: { type: 'disabled' }, output_config: { effort: 'low' } };
   }

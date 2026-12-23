@@ -142,6 +142,15 @@ export const onRequest: PagesFunction<Env> = async (context) => {
           continue;
         }
         await touchMcpKey(env, principal.keyId);
+        if ((toolName === 'draft_post' || toolName === 'schedule_post') && principal.brandId) {
+          const { brandUsesApprovedFlow } = await import('./_shared/pending-flow');
+          if (await brandUsesApprovedFlow(env, principal.brandId)) {
+            const blocked = { ok: false, brandSlug: principal.brandSlug, payload: { error: '這個品牌已改走待確認流程，請改用 submit_pending_post' } };
+            await logMcpCall(env, principal.keyId, toolName, blocked.brandSlug, false);
+            if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: toolResponse(blocked.payload, true) });
+            continue;
+          }
+        }
         const outcome = AGENT_TOOL_NAMES.has(toolName)
           ? await callAgentTool(env, principal, toolName, toolArgs)
           : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);

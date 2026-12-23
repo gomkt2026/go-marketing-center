@@ -21,6 +21,9 @@ const STATUS_MAP: Record<string, string> = {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
+  const { requireReviewRole } = await import('../../../_shared/auth');
+  const roleCheck = requireReviewRole(auth);
+  if (roleCheck !== true) return roleCheck;
 
   const contentId = context.params.id as string;
   const body = await context.request.json() as {
@@ -46,6 +49,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return error('Content not found', 404);
     }
     const content = contentRes.rows[0];
+    const { canAccessBrand } = await import('../../../_shared/auth');
+    if (!canAccessBrand(auth, content.brand_id)) {
+      await client.query('ROLLBACK');
+      return error('Forbidden', 403);
+    }
 
     let versionId = body.contentVersionId ?? null;
     if (!versionId) {

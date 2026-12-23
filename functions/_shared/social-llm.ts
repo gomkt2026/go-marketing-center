@@ -33,6 +33,12 @@ export async function seoChatJson<T>(
   params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number },
 ): Promise<T> {
   const timed = { ...params, timeoutMs: 55_000, maxTokens: Math.min(params.maxTokens ?? 3200, 3200) };
+  try {
+    const { aiChatJson } = await import('./ai');
+    return await aiChatJson<T>(env, 'seo_article', timed);
+  } catch (e) {
+    console.error('[seo-llm] 設定模型失敗，改走舊路徑', e instanceof Error ? e.message : e);
+  }
   if (env.OPENAI_API_KEY) {
     try {
       return await chatCompleteJson<T>(env, timed);

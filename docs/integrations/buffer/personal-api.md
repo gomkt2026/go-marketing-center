@@ -93,7 +93,7 @@ Authorization: Bearer <該品牌的 Personal API Key>
 3. 確認畫面列出 Facebook、Instagram、Threads。
 4. 之後產稿、待審、核准流程不變。核准後由 GO 送 Buffer，不會再走 GO 對 Meta 的直發。
 
-若要換 Key：重貼一把新 Key 再儲存。若要停用 Buffer：按 **清除 Key**，該品牌會回到舊的 GO 直發通道。正式社群貼文請維持 Buffer。
+若要換 Key：重貼一把新 Key 再儲存。若要停用 Buffer：按 **清除 Key**。該品牌會維持 `publish_channel = buffer`，發布暫停，不會退回舊的 GO 直發。
 
 ---
 

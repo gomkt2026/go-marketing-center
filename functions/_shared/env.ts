@@ -48,7 +48,7 @@ export interface Env {
   ELEVENLABS_TASKGO_AGENT_ID?: string;
   /** 小編工作台 webhook tools 共用密鑰 */
   ELEVENLABS_TOOL_SECRET?: string;
-  /** 選填:社群 token 加密金鑰,未設定則以 SESSION_SECRET 衍生 */
+  /** 社群 token 與 Buffer Key 加密金鑰。正式環境必填，不可退回 SESSION_SECRET。 */
   TOKEN_ENCRYPTION_KEY?: string;
   /** 官網 ingest 金鑰備援（品牌智慧未填時仍可發布） */
   HOMIGO_INGEST_KEY?: string;
@@ -73,6 +73,8 @@ export interface Env {
   MEDIA?: R2Bucket;
   /** 選填:站台公開網址(組媒體絕對 URL 給 Meta API 抓圖用),預設 Pages 網域 */
   PUBLIC_BASE_URL?: string;
+  /** Cloudflare Pages 注入的部署網址 */
+  CF_PAGES_URL?: string;
   /** FIXERCOWORK 人脈 Bot(LINE Messaging API)。正式環境用 wrangler pages secret put */
   LINE_NETWORK_CHANNEL_SECRET?: string;
   LINE_NETWORK_CHANNEL_ACCESS_TOKEN?: string;
@@ -90,6 +92,16 @@ export function getSessionSecret(env: Env): string {
   return env.SESSION_SECRET ?? `${env.ADMIN_PASSWORD}:gmc-session-v1`;
 }
 
+function isLocalEncryptionFallbackAllowed(env: Env): boolean {
+  const base = `${env.CF_PAGES_URL ?? ''} ${env.PUBLIC_BASE_URL ?? ''}`.toLowerCase();
+  if (!base.trim()) return true;
+  return base.includes('localhost') || base.includes('127.0.0.1');
+}
+
 export function getTokenEncryptionSecret(env: Env): string {
-  return env.TOKEN_ENCRYPTION_KEY ?? `${getSessionSecret(env)}:gmc-token-enc-v1`;
+  if (env.TOKEN_ENCRYPTION_KEY?.trim()) return env.TOKEN_ENCRYPTION_KEY.trim();
+  if (!isLocalEncryptionFallbackAllowed(env)) {
+    throw new Error('正式環境必須設定 TOKEN_ENCRYPTION_KEY，不可退回 SESSION_SECRET');
+  }
+  return `${getSessionSecret(env)}:gmc-token-enc-v1`;
 }

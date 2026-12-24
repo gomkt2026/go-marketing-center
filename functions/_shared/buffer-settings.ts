@@ -153,6 +153,6 @@ export async function clearBufferApiKey(env: Env, brandId: string): Promise<Buff
     SET api_key_enc = NULL, api_key_set_at = NULL, key_status = 'unset', last_error = NULL, updated_at = now()
     WHERE brand_id = ${brandId}::uuid
   `;
-  await sql`UPDATE brands SET publish_channel = 'go', updated_at = now() WHERE id = ${brandId}::uuid`;
+  await sql`UPDATE brands SET publish_channel = 'buffer', updated_at = now() WHERE id = ${brandId}::uuid`;
   return getBufferSettingsPublic(env, brandId);
 }

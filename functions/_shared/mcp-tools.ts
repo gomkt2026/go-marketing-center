@@ -188,10 +188,10 @@ export const MCP_TOOLS = [
   },
   {
     name: 'list_pending_posts',
-    description: '列出待審貼文。可指定 brand；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
+    description: '列出待審貼文。可指定 brand_slug；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
     inputSchema: {
       type: 'object',
-      properties: { brand: { type: 'string' } },
+      properties: { brand_slug: { type: 'string' } },
       additionalProperties: false,
     },
   },
@@ -201,7 +201,7 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        brand: { type: 'string' },
+        brand_slug: { type: 'string' },
         post_id: { type: 'string' },
         body: { type: 'string' },
         scheduled_at: { type: 'string' },
@@ -216,7 +216,7 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        brand: { type: 'string' },
+        brand_slug: { type: 'string' },
         post_id: { type: 'string' },
         decision: { type: 'string', enum: ['reject', 'revise'] },
         comment: { type: 'string' },
@@ -976,31 +976,33 @@ export async function callMcpTool(
 
   if (name === 'list_pending_posts' || name === 'approve_and_schedule_post' || name === 'reject_or_revise_post') {
     const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost } = await import('./review-publish-tools');
+    const brandSlug = text(args.brand_slug, 40) || text(args.brand, 40) || undefined;
     if (name === 'list_pending_posts') {
-      const items = await listPendingPosts(env, user, text(args.brand, 40) || undefined);
-      return { ok: true, brandSlug: text(args.brand, 40) || null, payload: { items } };
+      const listed = await listPendingPosts(env, user, brandSlug);
+      if ('error' in listed) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: listed.error, status: listed.status } };
+      return { ok: true, brandSlug: brandSlug ?? null, payload: listed };
     }
     if (name === 'approve_and_schedule_post') {
       const result = await approveAndSchedulePost(env, user, {
-        brandSlug: text(args.brand, 40) || undefined,
+        brandSlug,
         postId: text(args.post_id, 40),
         body: text(args.body, 6000) || undefined,
         scheduledAt: text(args.scheduled_at, 40) || undefined,
         decidedBy: `mcp:${keyId}`,
       });
-      if (!result.ok) return { ok: false, brandSlug: text(args.brand, 40) || null, payload: { error: result.error } };
+      if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
       return { ok: true, brandSlug: result.brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 由 GO 送 Buffer`, scheduledAt: result.scheduledAt } };
     }
     const decision = args.decision === 'reject' ? 'reject' as const : 'revise' as const;
     const result = await rejectOrRevisePost(env, user, {
-      brandSlug: text(args.brand, 40) || undefined,
+      brandSlug,
       postId: text(args.post_id, 40),
       decision,
       comment: text(args.comment, 500) || undefined,
       asRule: Boolean(args.as_rule),
       decidedBy: `mcp:${keyId}`,
     });
-    if (!result.ok) return { ok: false, brandSlug: text(args.brand, 40) || null, payload: { error: result.error } };
+    if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
     return { ok: true, brandSlug: result.brandSlug, payload: { summary: decision === 'reject' ? '已退件' : '已退回重寫' } };
   }
 

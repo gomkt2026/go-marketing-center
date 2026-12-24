@@ -994,31 +994,36 @@ export async function callAgentTool(
 
   if (['list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post'].includes(name)) {
     const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost } = await import('./review-publish-tools');
+    const requestedSlug = str(args.brand_slug, 40) || str(args.brand, 40) || brandSlug;
+    if (requestedSlug !== brandSlug) {
+      return { ok: false, brandSlug, payload: { error: '沒有這個品牌的權限', status: 403 } };
+    }
     if (name === 'list_pending_posts') {
-      const items = await listPendingPosts(env, principal.user, brandSlug);
-      return { ok: true, brandSlug, payload: { items } };
+      const listed = await listPendingPosts(env, principal.user, brandSlug);
+      if ('error' in listed) return { ok: false, brandSlug, payload: { error: listed.error, status: listed.status } };
+      return { ok: true, brandSlug, payload: listed };
     }
     if (name === 'approve_and_schedule_post') {
       const result = await approveAndSchedulePost(env, principal.user, {
-        brandSlug: str(args.brand_slug, 40) || brandSlug,
+        brandSlug,
         postId: str(args.post_id, 40),
         body: str(args.body, 6000) || undefined,
         scheduledAt: str(args.scheduled_at, 40) || undefined,
         decidedBy: agent,
       });
-      if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+      if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
       return { ok: true, brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 由 GO 送 Buffer`, scheduledAt: result.scheduledAt } };
     }
     const decision = args.decision === 'reject' ? 'reject' : 'revise';
     const result = await rejectOrRevisePost(env, principal.user, {
-      brandSlug: str(args.brand_slug, 40) || brandSlug,
+      brandSlug,
       postId: str(args.post_id, 40),
       decision,
       comment: str(args.comment, 500) || undefined,
       asRule: Boolean(args.as_rule),
       decidedBy: agent,
     });
-    if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+    if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
     return { ok: true, brandSlug, payload: { summary: decision === 'reject' ? '已退件' : '已退回重寫' } };
   }
 

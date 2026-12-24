@@ -79,7 +79,7 @@ export function BufferSettingsCard({ slug, canManage }: { slug: string; canManag
               setApiKey('');
             })}>儲存並綁定頻道</Button>
             <Button variant="secondary" disabled={busy || !settings?.keySet} onClick={() => void run(async () => { await bufferApi.refresh(slug); })}>重新檢查頻道</Button>
-            <Button variant="ghost" disabled={busy || !settings?.keySet} onClick={() => void run(async () => { await bufferApi.clearKey(slug); })}>清除 Key</Button>
+            <Button variant="ghost" disabled={busy || !settings?.keySet} onClick={() => void run(async () => { await bufferApi.clearKey(slug); })}>清除 Key（暫停 Buffer 發布）</Button>
           </div>
         </>
       )}

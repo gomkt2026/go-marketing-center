@@ -25,24 +25,36 @@ function previewItem(env: Env, brandSlug: string, item: PendingItem) {
   };
 }
 
+async function assertBrandAccess(env: Env, user: AuthUser, brandSlug: string) {
+  const brand = await getBrandBySlug(env, brandSlug);
+  if (!brand) return { error: '找不到這個品牌', status: 404 as const };
+  if (!canAccessBrandSlug(user, brand.slug)) return { error: '沒有這個品牌的權限', status: 403 as const };
+  return { brand };
+}
+
 export async function listPendingPosts(
   env: Env,
   user: AuthUser,
   brandSlug?: string,
 ) {
-  const brands = brandSlug
-    ? [await getBrandBySlug(env, brandSlug)].filter(Boolean)
-    : await getBrandsForUser(env, user);
+  if (brandSlug) {
+    const access = await assertBrandAccess(env, user, brandSlug);
+    if ('error' in access) return access;
+    const pending = await listPending(env, access.brand.id);
+    return {
+      items: pending.filter((row) => row.kind === 'post').map((item) => previewItem(env, access.brand.slug, item)),
+    };
+  }
+  const brands = await getBrandsForUser(env, user);
   const items = [];
   for (const brand of brands) {
-    if (!brand) continue;
     if (!canAccessBrandSlug(user, brand.slug)) continue;
     const pending = await listPending(env, brand.id);
     for (const item of pending.filter((row) => row.kind === 'post')) {
       items.push(previewItem(env, brand.slug, item));
     }
   }
-  return items;
+  return { items };
 }
 
 async function resolvePendingBrand(env: Env, user: AuthUser, brandSlug: string | undefined, postId: string) {
@@ -55,9 +67,9 @@ async function resolvePendingBrand(env: Env, user: AuthUser, brandSlug: string |
     LIMIT 1
   `;
   const row = rows[0] as { id: string; brand_id: string; slug: string } | undefined;
-  if (!row) return { error: '找不到這篇待審貼文' };
-  if (brandSlug && brandSlug !== row.slug) return { error: '品牌與貼文不一致' };
-  if (!canAccessBrandSlug(user, row.slug)) return { error: '沒有這個品牌的權限' };
+  if (!row) return { error: '找不到這篇待審貼文', status: 404 as const };
+  if (brandSlug && brandSlug !== row.slug) return { error: '品牌與貼文不一致', status: 403 as const };
+  if (!canAccessBrandSlug(user, row.slug)) return { error: '沒有這個品牌的權限', status: 403 as const };
   return { brandId: row.brand_id, brandSlug: row.slug };
 }
 
@@ -67,7 +79,7 @@ export async function approveAndSchedulePost(
   params: { brandSlug?: string; postId: string; body?: string; scheduledAt?: string; decidedBy: string },
 ) {
   const resolved = await resolvePendingBrand(env, user, params.brandSlug, params.postId);
-  if ('error' in resolved) return { ok: false as const, error: resolved.error };
+  if ('error' in resolved) return { ok: false as const, error: resolved.error, status: resolved.status };
   if (params.body || params.scheduledAt) {
     const sql = getSql(env);
     await sql`
@@ -101,7 +113,7 @@ export async function rejectOrRevisePost(
   },
 ) {
   const resolved = await resolvePendingBrand(env, user, params.brandSlug, params.postId);
-  if ('error' in resolved) return { ok: false as const, error: resolved.error };
+  if ('error' in resolved) return { ok: false as const, error: resolved.error, status: resolved.status };
   const result = await decidePending(env, {
     brandId: resolved.brandId,
     pendingId: params.postId,

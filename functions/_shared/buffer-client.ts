@@ -87,19 +87,45 @@ export async function fetchBufferChannels(apiKey: string, organizationId: string
 }
 
 export async function countScheduledPosts(apiKey: string, organizationId: string, channelId: string): Promise<number> {
-  const data = await bufferGraphql<{ posts?: { edges?: unknown[] } }>(
+  let count = 0;
+  let after: string | null = null;
+  for (let page = 0; page < 10; page += 1) {
+    const data = await bufferGraphql<{
+      posts?: { edges?: unknown[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } };
+    }>(
+      apiKey,
+      `query($organizationId: String!, $channelId: String!, $after: String) {
+        posts(first: 50, after: $after, input: {
+          organizationId: $organizationId
+          filter: { status: [scheduled], channelIds: [$channelId] }
+        }) {
+          edges { node { id } }
+          pageInfo { hasNextPage endCursor }
+        }
+      }`,
+      { organizationId, channelId, after },
+    );
+    count += data.posts?.edges?.length ?? 0;
+    if (!data.posts?.pageInfo?.hasNextPage || !data.posts.pageInfo.endCursor) break;
+    after = data.posts.pageInfo.endCursor;
+  }
+  return count;
+}
+
+export async function deleteBufferPost(apiKey: string, postId: string): Promise<void> {
+  const data = await bufferGraphql<{ deletePost?: Record<string, unknown> }>(
     apiKey,
-    `query($organizationId: String!, $channelId: String!) {
-      posts(first: 20, input: {
-        organizationId: $organizationId
-        filter: { status: [scheduled], channelIds: [$channelId] }
-      }) {
-        edges { node { id } }
+    `mutation($input: DeletePostInput!) {
+      deletePost(input: $input) {
+        ... on DeletePostSuccess { id }
+        ... on MutationError { message }
+        ... on VoidMutationError { message }
       }
     }`,
-    { organizationId, channelId },
+    { input: { id: postId } },
   );
-  return data.posts?.edges?.length ?? 0;
+  const result = data.deletePost ?? {};
+  if (result.message) throw new Error(String(result.message));
 }
 
 function filenameFromUrl(url: string, fallback: string): string {

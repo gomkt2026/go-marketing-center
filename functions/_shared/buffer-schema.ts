@@ -38,10 +38,14 @@ export async function ensureBufferSchema(env: Env): Promise<void> {
       last_error          TEXT,
       attempt_count       INTEGER NOT NULL DEFAULT 0,
       published_at        TIMESTAMPTZ,
+      video_kind          TEXT,
+      last_metrics_sync_at TIMESTAMPTZ,
       created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
       updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `;
+  await sql`ALTER TABLE buffer_publish_queue ADD COLUMN IF NOT EXISTS video_kind TEXT`.catch(() => undefined);
+  await sql`ALTER TABLE buffer_publish_queue ADD COLUMN IF NOT EXISTS last_metrics_sync_at TIMESTAMPTZ`.catch(() => undefined);
   await sql`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_buffer_publish_queue_pending_platform
       ON buffer_publish_queue (pending_id, platform)
@@ -55,9 +59,15 @@ export async function ensureBufferSchema(env: Env): Promise<void> {
       platform            TEXT NOT NULL,
       captured_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
       metrics             JSONB NOT NULL DEFAULT '{}',
-      metrics_updated_at  TIMESTAMPTZ
+      metrics_updated_at  TIMESTAMPTZ,
+      snapshot_date       DATE
     )
   `;
+  await sql`ALTER TABLE buffer_metric_snapshots ADD COLUMN IF NOT EXISTS snapshot_date DATE`.catch(() => undefined);
+  await sql`
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_buffer_metric_snapshots_post_day
+      ON buffer_metric_snapshots (buffer_post_id, snapshot_date)
+  `.catch(() => undefined);
   await sql`ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS video_kind TEXT`.catch(() => undefined);
   await sql`ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS platforms JSONB NOT NULL DEFAULT '[]'`.catch(() => undefined);
   schemaReady = true;

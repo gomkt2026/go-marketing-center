@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS buffer_publish_queue (
   last_error          TEXT,
   attempt_count       INTEGER NOT NULL DEFAULT 0,
   published_at        TIMESTAMPTZ,
+  video_kind          TEXT,
+  last_metrics_sync_at TIMESTAMPTZ,
   created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
   UNIQUE (pending_id, platform)
@@ -53,11 +55,15 @@ CREATE TABLE IF NOT EXISTS buffer_metric_snapshots (
   platform            TEXT NOT NULL,
   captured_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
   metrics             JSONB NOT NULL DEFAULT '{}',
-  metrics_updated_at  TIMESTAMPTZ
+  metrics_updated_at  TIMESTAMPTZ,
+  snapshot_date       DATE NOT NULL DEFAULT CURRENT_DATE
 );
 
 CREATE INDEX IF NOT EXISTS idx_buffer_metric_snapshots_post
   ON buffer_metric_snapshots (brand_id, buffer_post_id, captured_at DESC);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_buffer_metric_snapshots_post_day
+  ON buffer_metric_snapshots (buffer_post_id, snapshot_date);
 
 ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS video_kind TEXT;
 ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS platforms JSONB NOT NULL DEFAULT '[]';

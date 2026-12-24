@@ -3,7 +3,7 @@ import { getSql } from './db';
 import { logActivity } from './activity';
 import { notifyGrokbotWebhook } from './review-flow';
 import { brandPublishChannel } from './buffer-schema';
-import { enqueueApprovedPost, type PlatformVariant } from './buffer-publish';
+import { cancelBufferQueueItem, enqueueApprovedPost, type PlatformVariant } from './buffer-publish';
 
 export type PendingKind = 'post' | 'seo_article' | 'reply';
 export type PendingStatus = 'pending' | 'approved' | 'rejected' | 'revise' | 'expired';
@@ -355,9 +355,10 @@ export async function decidePending(
       UPDATE pending_confirmations
       SET status = ${status}, decided_by = ${params.decidedBy}, decided_at = now(),
           decision_comment = ${params.comment ?? null}, updated_at = now()
-      WHERE id = ${item.id}::uuid
+      WHERE id = ${item.id}::uuid AND status = 'pending'
       RETURNING *
     `;
+    if (!updated[0]) return { ok: false, error: '這篇已經確認過，不能再審一次' };
     await notifyGrokbotWebhook(env, params.brandId, {
       event: 'pending_decided',
       pendingId: item.id,
@@ -373,9 +374,10 @@ export async function decidePending(
       UPDATE pending_confirmations
       SET status = 'approved', decided_by = ${params.decidedBy}, decided_at = now(),
           decision_comment = ${params.comment ?? '測試核准，未對外發布'}, updated_at = now()
-      WHERE id = ${item.id}::uuid
+      WHERE id = ${item.id}::uuid AND status = 'pending'
       RETURNING *
     `;
+    if (!updated[0]) return { ok: false, error: '這篇已經確認過，不能再審一次' };
     await notifyGrokbotWebhook(env, params.brandId, {
       event: 'pending_decided',
       pendingId: item.id,
@@ -383,12 +385,23 @@ export async function decidePending(
     }).catch(() => false);
     return { ok: true, item: mapPending(updated[0] as Record<string, unknown>) };
   }
+  const claimed = await sql`
+    UPDATE pending_confirmations
+    SET status = 'approved', decided_by = ${params.decidedBy}, decided_at = now(),
+        decision_comment = ${params.comment ?? null}, updated_at = now()
+    WHERE id = ${item.id}::uuid AND status = 'pending'
+    RETURNING *
+  `;
+  if (!claimed[0]) return { ok: false, error: '這篇已經確認過，不能再審一次' };
   if (item.kind === 'post') {
     try {
       const channel = await brandPublishChannel(env, item.brandId);
       if (channel === 'buffer') {
         const scheduled = publishAt(item.scheduledAt);
         const variants = Array.isArray(item.payload.variants) ? item.payload.variants as PlatformVariant[] : undefined;
+        const platforms = item.platforms.length
+          ? item.platforms
+          : (item.platform && item.platform !== 'all' ? [item.platform] : ['facebook', 'instagram', 'threads']);
         const queued = await enqueueApprovedPost(env, {
           brandId: item.brandId,
           pendingId: item.id,
@@ -398,6 +411,7 @@ export async function decidePending(
           scheduledAt: scheduled,
           variants,
           videoKind: item.videoKind,
+          platforms,
         });
         scheduledAt = queued.scheduledAt;
       } else {
@@ -406,6 +420,12 @@ export async function decidePending(
         scheduledAt = promoted.scheduledAt;
       }
     } catch (e) {
+      await sql`
+        UPDATE pending_confirmations
+        SET status = 'pending', decided_by = NULL, decided_at = NULL, decision_comment = NULL, updated_at = now()
+        WHERE id = ${item.id}::uuid AND status = 'approved'
+      `;
+      await cancelBufferQueueItem(env, item.brandId, item.id).catch(() => undefined);
       return { ok: false, error: e instanceof Error ? e.message : '核准後排程失敗', item };
     }
   } else if (item.kind === 'seo_article') {
@@ -418,9 +438,8 @@ export async function decidePending(
 
   const updated = await sql`
     UPDATE pending_confirmations
-    SET status = 'approved', decided_by = ${params.decidedBy}, decided_at = now(),
-        decision_comment = ${params.comment ?? null}, content_id = ${contentId}::uuid, updated_at = now()
-    WHERE id = ${item.id}::uuid
+    SET content_id = ${contentId}::uuid, updated_at = now()
+    WHERE id = ${item.id}::uuid AND status = 'approved'
     RETURNING *
   `;
   await logActivity(env, {
@@ -445,6 +464,7 @@ export async function cancelScheduledPost(
   brandId: string,
   jobId: string,
 ): Promise<{ ok: boolean; error?: string }> {
+  if (!/^[0-9a-f-]{36}$/i.test(jobId)) return { ok: false, error: '找不到這則排程' };
   const sql = getSql(env);
   const rows = await sql`
     SELECT pj.id, pj.content_id, pj.status::text AS status
@@ -454,9 +474,11 @@ export async function cancelScheduledPost(
     LIMIT 1
   `;
   const job = rows[0] as { id: string; content_id: string; status: string } | undefined;
-  if (!job) return { ok: false, error: '找不到這則排程' };
-  if (!['queued', 'scheduled'].includes(job.status)) return { ok: false, error: '這則已不能取消' };
-  await sql`UPDATE publishing_jobs SET status = 'cancelled', updated_at = now() WHERE id = ${job.id}::uuid`;
-  await sql`UPDATE contents SET status = 'approved', updated_at = now() WHERE id = ${job.content_id}::uuid`;
-  return { ok: true };
+  if (job) {
+    if (!['queued', 'scheduled'].includes(job.status)) return { ok: false, error: '這則已不能取消' };
+    await sql`UPDATE publishing_jobs SET status = 'cancelled', updated_at = now() WHERE id = ${job.id}::uuid`;
+    await sql`UPDATE contents SET status = 'approved', updated_at = now() WHERE id = ${job.content_id}::uuid`;
+    return { ok: true };
+  }
+  return cancelBufferQueueItem(env, brandId, jobId);
 }

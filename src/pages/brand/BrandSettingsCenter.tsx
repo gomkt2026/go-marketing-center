@@ -19,6 +19,7 @@ import {
 import { PatrolSettingsCard } from '@/pages/brand/PatrolSettingsCard';
 import { ThreadsPostingRulesCard } from '@/pages/brand/ThreadsPostingRulesCard';
 import { ReviewAgentSettingsCard } from '@/pages/brand/ReviewAgentSettingsCard';
+import { BufferSettingsCard } from '@/pages/brand/BufferSettingsCard';
 
 const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
   { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
@@ -218,7 +219,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged, compact }
       {!compact && (
         <>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
-            <label><input type="checkbox" checked={false} disabled /> 代發貼文（已改由 GO 直發）</label>
+            <label><input type="checkbox" checked={false} disabled /> 代發貼文（已改由 GO 送 Buffer）</label>
             <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿</label>
           </div>
           <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
@@ -240,7 +241,7 @@ function ConnectorCard({ slug, agent, connector, canManage, onChanged, compact }
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14, alignItems: 'center' }}>
             <label>優先順序 <input type="number" min={1} max={99} value={draft.priority ?? 10} disabled={!canManage} onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /></label>
             <label>每月上限 <input type="number" min={0} value={draft.monthlyPostQuota ?? 0} disabled={!canManage} onChange={(e) => setDraft({ ...draft, monthlyPostQuota: Number(e.target.value) })} style={{ ...inputStyle, width: 80 }} /> 篇（0＝不限）</label>
-            <label>逾時 <input type="number" min={5} value={draft.claimTimeoutMin ?? 30} disabled={!canManage} onChange={(e) => setDraft({ ...draft, claimTimeoutMin: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /> 分鐘沒領就改 GO 直發</label>
+            <label>逾時 <input type="number" min={5} value={draft.claimTimeoutMin ?? 30} disabled={!canManage} onChange={(e) => setDraft({ ...draft, claimTimeoutMin: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /> 分鐘沒領就改由 GO 送 Buffer</label>
           </div>
         </div>
       )}
@@ -407,7 +408,7 @@ function HomigoExecutorCard({
       <div>
         <h3 style={{ fontSize: 16, margin: 0 }}>執行端</h3>
         <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '6px 0 0', lineHeight: 1.7 }}>
-          先選誰來做圖文、影片與海巡。選好後才出現該執行端的綁定欄位。貼文仍由 GO 直發。
+          先選誰來做圖文、影片與海巡。選好後才出現該執行端的綁定欄位。貼文核准後由 GO 送 Buffer。
         </p>
       </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -536,7 +537,7 @@ export function BrandSettingsCenter() {
         <Card style={{ display: 'grid', gap: 8 }}>
           <h3 style={{ fontSize: 16, margin: 0 }}>舊的自動產稿已停用</h3>
           <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-            Homigo 不再用舊稿、舊素材自動發文。新的圖文、影片與海巡由目前執行端製作，確認後才由 GO 排程直發。
+            Homigo 不再用舊稿、舊素材自動發文。新的圖文、影片與海巡由目前執行端製作，確認後由 GO 送 Buffer 排程發布。
           </p>
         </Card>
       ) : (
@@ -582,6 +583,8 @@ export function BrandSettingsCenter() {
       </Card>
       )}
 
+      <BufferSettingsCard slug={slug} canManage={canManage} />
+
       {slug === 'homigo' ? (
         <HomigoExecutorCard
           slug={slug}
@@ -594,10 +597,10 @@ export function BrandSettingsCenter() {
         <Card style={{ display: 'grid', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <h3 style={{ fontSize: 16, margin: 0 }}>發文管道</h3>
-            <Link to={`/${slug}/social`} style={{ fontSize: 13, marginLeft: 'auto' }}>GO 直發帳號（FB／IG／Threads）</Link>
+            <Link to={`/${slug}/social`} style={{ fontSize: 13, marginLeft: 'auto' }}>舊的 GO 直發帳號（僅未接 Buffer 時使用）</Link>
           </div>
           <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-            貼文審過後由 GO 直發帳號發出。每個 Agent 有自己的金鑰，只看得到這個品牌。
+            接好 Buffer 後，貼文審過由 GO 送 Buffer 發布。每個 Agent 有自己的金鑰，只看得到這個品牌。
           </p>
           <div className="grid-2" style={{ gap: 12 }}>
             {(['muse', 'grokbot'] as AgentKind[]).map((agent) => (
@@ -617,11 +620,11 @@ export function BrandSettingsCenter() {
       <Card style={{ display: 'grid', gap: 10 }}>
         <h3 style={{ fontSize: 16, margin: 0 }}>發文規則</h3>
         <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-          各平台幾點發、Threads 每檔寫什麼主題，在發文時段設定。帳號連線在直發帳號。行程表只負責看已排好的內容。
+          各平台幾點發、Threads 每檔寫什麼主題，在發文時段設定。社群帳號在 Buffer 綁定。行程表只負責看已排好的內容。
         </p>
         <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14 }}>
           <Link to={`/${slug}/posting-times`}>發文時段</Link>
-          <Link to={`/${slug}/social`}>直發帳號</Link>
+          <Link to={`/${slug}/brand-settings`}>Buffer 發布</Link>
           <Link to={`/${slug}/schedule`}>看行程表</Link>
         </div>
       </Card>

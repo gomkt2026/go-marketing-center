@@ -42,7 +42,7 @@ export const homigoNavSteps: NavStep[] = [
     tabs: [
       b('品牌智慧', '/intelligence'),
       b('發文時段', '/posting-times'),
-      b('直發帳號', '/social'),
+      b('Buffer 發布', '/brand-settings'),
     ],
   },
   {
@@ -78,7 +78,6 @@ export const homigoNavSteps: NavStep[] = [
     items: [b('設定', '/brand-settings', { matchPaths: ['/social'] })],
     tabs: [
       b('品牌設定', '/brand-settings'),
-      b('直發帳號', '/social'),
     ],
   },
 ];
@@ -96,7 +95,7 @@ export const navSteps: NavStep[] = [
       b('品牌智慧', '/intelligence'),
       b('品牌設定', '/brand-settings', { matchPaths: ['/posting-times', '/social'] }),
       b('發文時段', '/posting-times'),
-      b('直發帳號', '/social'),
+      b('Buffer 發布', '/brand-settings'),
     ],
   },
   {

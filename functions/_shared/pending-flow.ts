@@ -2,6 +2,8 @@ import type { Env } from './env';
 import { getSql } from './db';
 import { logActivity } from './activity';
 import { notifyGrokbotWebhook } from './review-flow';
+import { brandPublishChannel } from './buffer-schema';
+import { enqueueApprovedPost, type PlatformVariant } from './buffer-publish';
 
 export type PendingKind = 'post' | 'seo_article' | 'reply';
 export type PendingStatus = 'pending' | 'approved' | 'rejected' | 'revise' | 'expired';
@@ -20,6 +22,8 @@ export interface PendingItem {
   scheduledAt: string | null;
   sourceUrls: string[];
   payload: Record<string, unknown>;
+  videoKind: string | null;
+  platforms: string[];
   submittedByAgent: string | null;
   decidedBy: string | null;
   decidedAt: string | null;
@@ -64,6 +68,8 @@ export async function ensurePendingSchema(env: Env): Promise<void> {
       UNIQUE (brand_id, client_key)
     )
   `;
+  await sql`ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS video_kind TEXT`.catch(() => undefined);
+  await sql`ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS platforms JSONB NOT NULL DEFAULT '[]'`.catch(() => undefined);
   await stopHomigoLegacySocial(env);
   schemaReady = true;
 }
@@ -114,6 +120,8 @@ function mapPending(row: Record<string, unknown>): PendingItem {
     media: Array.isArray(row.media) ? row.media as Array<{ url: string; kind?: string }> : [],
     scheduledAt: row.scheduled_at ? String(row.scheduled_at) : null,
     sourceUrls: asStringArray(row.source_urls),
+    videoKind: row.video_kind ? String(row.video_kind) : null,
+    platforms: asStringArray(row.platforms),
     payload: (() => {
       if (row.payload && typeof row.payload === 'object') return row.payload as Record<string, unknown>;
       if (typeof row.payload === 'string') {
@@ -201,10 +209,20 @@ export async function submitPending(
     sourceUrls?: string[];
     payload?: Record<string, unknown>;
     submittedByAgent?: string | null;
+    videoKind?: string | null;
+    platforms?: string[];
   },
 ): Promise<PendingItem> {
   await ensurePendingSchema(env);
   const sql = getSql(env);
+  const videoKind = params.videoKind ?? (typeof params.payload?.videoKind === 'string' ? params.payload.videoKind : null);
+  const hasVideo = (params.media ?? []).some((item) => item.kind === 'video');
+  if (params.kind === 'post' && hasVideo && !videoKind) {
+    throw new Error('影片工單必須標註類型：short_drama、pain_point_video、repair_weekly 或 tutorial');
+  }
+  if (params.kind === 'post' && videoKind === 'tutorial') {
+    throw new Error('教學片只歸檔，不進社群待審');
+  }
   const existing = await sql`
     SELECT * FROM pending_confirmations
     WHERE brand_id = ${params.brandId}::uuid AND client_key = ${params.clientKey}
@@ -215,16 +233,18 @@ export async function submitPending(
   const rows = await sql`
     INSERT INTO pending_confirmations (
       brand_id, kind, client_key, platform, title, body, hashtags, media,
-      scheduled_at, source_urls, payload, submitted_by_agent
+      scheduled_at, source_urls, payload, submitted_by_agent, video_kind, platforms
     ) VALUES (
       ${params.brandId}::uuid, ${params.kind}, ${params.clientKey},
-      ${params.platform ?? null}, ${params.title ?? null}, ${params.body},
+      ${params.platform ?? 'all'}, ${params.title ?? null}, ${params.body},
       ${JSON.stringify(params.hashtags ?? [])}::jsonb,
       ${JSON.stringify(params.media ?? [])}::jsonb,
       ${params.scheduledAt ?? null},
       ${JSON.stringify(params.sourceUrls ?? [])}::jsonb,
-      ${JSON.stringify(params.payload ?? {})}::jsonb,
-      ${params.submittedByAgent ?? null}
+      ${JSON.stringify({ ...(params.payload ?? {}), videoKind })}::jsonb,
+      ${params.submittedByAgent ?? null},
+      ${videoKind},
+      ${JSON.stringify(params.platforms?.length ? params.platforms : ['facebook', 'instagram', 'threads'])}::jsonb
     )
     RETURNING *
   `;
@@ -364,9 +384,30 @@ export async function decidePending(
     return { ok: true, item: mapPending(updated[0] as Record<string, unknown>) };
   }
   if (item.kind === 'post') {
-    const promoted = await promotePost(env, item);
-    contentId = promoted.contentId;
-    scheduledAt = promoted.scheduledAt;
+    try {
+      const channel = await brandPublishChannel(env, item.brandId);
+      if (channel === 'buffer') {
+        const scheduled = publishAt(item.scheduledAt);
+        const variants = Array.isArray(item.payload.variants) ? item.payload.variants as PlatformVariant[] : undefined;
+        const queued = await enqueueApprovedPost(env, {
+          brandId: item.brandId,
+          pendingId: item.id,
+          body: item.body,
+          hashtags: item.hashtags,
+          media: item.media,
+          scheduledAt: scheduled,
+          variants,
+          videoKind: item.videoKind,
+        });
+        scheduledAt = queued.scheduledAt;
+      } else {
+        const promoted = await promotePost(env, item);
+        contentId = promoted.contentId;
+        scheduledAt = promoted.scheduledAt;
+      }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : '核准後排程失敗', item };
+    }
   } else if (item.kind === 'seo_article') {
     const promoted = await promoteSeo(env, item);
     contentId = promoted.contentId;

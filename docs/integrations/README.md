@@ -8,6 +8,8 @@
 
 之後 TaskGo、Washgo 若也要接產品說明接口，沿用本總則，並在各自子目錄新增溝通稿。
 
+社群發文改走 Buffer Personal API，說明見 [buffer/personal-api.md](buffer/personal-api.md)。
+
 ---
 
 ## 1. 分工

@@ -1499,6 +1499,13 @@ async function rehostBrokenMedia(env: Env): Promise<void> {
 }
 
 async function publishDueJobs(env: Env): Promise<void> {
+  try {
+    const { refillBufferQueue } = await import('../../../functions/_shared/buffer-publish');
+    const pushed = await refillBufferQueue(env);
+    if (pushed) console.log(`[buffer] 補送 ${pushed} 則排程`);
+  } catch (e) {
+    console.error('[buffer] 補位失敗', e);
+  }
   await rehostBrokenMedia(env);
   try {
     const routed = await routePublishingJobs(env);
@@ -1530,6 +1537,10 @@ async function publishDueJobs(env: Env): Promise<void> {
     ) v ON true
     WHERE pj.status = 'scheduled' AND pj.scheduled_at <= now()
       AND coalesce(to_jsonb(pj)->>'provider', 'go_direct') = 'go_direct'
+      AND NOT (
+        coalesce(b.publish_channel, 'go') = 'buffer'
+        AND pj.platform::text IN ('facebook', 'instagram', 'threads')
+      )
     ORDER BY pj.scheduled_at ASC
     LIMIT 10
   `;
@@ -1788,6 +1799,11 @@ export default {
           ctx.waitUntil(
             syncRecentPerformanceInsights(env)
               .catch((e) => console.error('[insights] 近期成效回收失敗', e)),
+          );
+          ctx.waitUntil(
+            import('../../../functions/_shared/buffer-publish')
+              .then(({ syncBufferMetrics }) => syncBufferMetrics(env))
+              .catch((e) => console.error('[buffer] 成效落地失敗', e)),
           );
         }
         break;

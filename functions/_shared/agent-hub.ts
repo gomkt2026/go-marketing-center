@@ -438,21 +438,25 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'submit_pending_post',
-    description: '把寫好的圖文送到 GO 待確認。尚未核准，不會進入正式內容庫。同一 client_key 重送不會重複建立。',
+    description: '把寫好的圖文或影片送到 GO 待確認。預設三平台一起發。尚未核准，不會進入正式內容庫。同一 client_key 重送不會重複建立。影片必須帶 video_kind。',
     inputSchema: {
       type: 'object',
       properties: {
         client_key: { type: 'string' },
-        platform: { type: 'string', enum: ['threads', 'facebook', 'instagram'] },
+        platform: { type: 'string', enum: ['threads', 'facebook', 'instagram', 'all'] },
         title: { type: 'string' },
         body: { type: 'string' },
         hashtags: { type: 'array', items: { type: 'string' } },
         image_url: { type: 'string' },
         video_url: { type: 'string' },
+        video_kind: { type: 'string', enum: ['short_drama', 'pain_point_video', 'repair_weekly', 'tutorial'] },
         scheduled_at: { type: 'string' },
         source_urls: { type: 'array', items: { type: 'string' } },
+        threads_body: { type: 'string' },
+        facebook_body: { type: 'string' },
+        instagram_body: { type: 'string' },
       },
-      required: ['client_key', 'platform', 'body'],
+      required: ['client_key', 'body'],
       additionalProperties: false,
     },
   },
@@ -467,7 +471,7 @@ export const AGENT_MCP_TOOLS = [
         decided_by: { type: 'string' },
         comment: { type: 'string' },
       },
-      required: ['pending_id', 'decision', 'decided_by'],
+      required: ['pending_id', 'decision'],
       additionalProperties: false,
     },
   },
@@ -702,6 +706,46 @@ export const AGENT_MCP_TOOLS = [
         target_id: { type: 'string' },
         post_id: { type: 'string' },
       },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'list_pending_posts',
+    description: '列出待審貼文。可指定 brand_slug；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
+    inputSchema: {
+      type: 'object',
+      properties: { brand_slug: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'approve_and_schedule_post',
+    description: '核准一篇待審貼文並交給 GO 排程。可改文案或排程時間。真正發文由 GO 呼叫 Buffer，不會回傳 Buffer Key。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        body: { type: 'string' },
+        scheduled_at: { type: 'string' },
+      },
+      required: ['post_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'reject_or_revise_post',
+    description: '退件或要求重寫一篇待審貼文。若是品牌規則修正，把 as_rule 設為 true。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        decision: { type: 'string', enum: ['reject', 'revise'] },
+        comment: { type: 'string' },
+        as_rule: { type: 'boolean' },
+      },
+      required: ['post_id', 'decision'],
       additionalProperties: false,
     },
   },
@@ -948,6 +992,36 @@ export async function callAgentTool(
     return { ok: true, brandSlug, payload: { summary: '已記錄成效' } };
   }
 
+  if (['list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post'].includes(name)) {
+    const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost } = await import('./review-publish-tools');
+    if (name === 'list_pending_posts') {
+      const items = await listPendingPosts(env, principal.user, brandSlug);
+      return { ok: true, brandSlug, payload: { items } };
+    }
+    if (name === 'approve_and_schedule_post') {
+      const result = await approveAndSchedulePost(env, principal.user, {
+        brandSlug: str(args.brand_slug, 40) || brandSlug,
+        postId: str(args.post_id, 40),
+        body: str(args.body, 6000) || undefined,
+        scheduledAt: str(args.scheduled_at, 40) || undefined,
+        decidedBy: agent,
+      });
+      if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+      return { ok: true, brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 由 GO 送 Buffer`, scheduledAt: result.scheduledAt } };
+    }
+    const decision = args.decision === 'reject' ? 'reject' : 'revise';
+    const result = await rejectOrRevisePost(env, principal.user, {
+      brandSlug: str(args.brand_slug, 40) || brandSlug,
+      postId: str(args.post_id, 40),
+      decision,
+      comment: str(args.comment, 500) || undefined,
+      asRule: Boolean(args.as_rule),
+      decidedBy: agent,
+    });
+    if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+    return { ok: true, brandSlug, payload: { summary: decision === 'reject' ? '已退件' : '已退回重寫' } };
+  }
+
   if (['submit_pending_post', 'decide_pending', 'list_pending', 'cancel_scheduled_post', 'get_seo_article', 'revise_seo_article', 'approve_seo_article', 'submit_draft', 'submit_review_decision'].includes(name)) {
     const { assertCurrentExecutor, brandUsesApprovedFlow, submitPending, decidePending, listPending, cancelScheduledPost } = await import('./pending-flow');
     const blocked = await assertCurrentExecutor(env, brandId, agent);
@@ -963,9 +1037,10 @@ export async function callAgentTool(
     if (name === 'submit_pending_post') {
       const body = str(args.body, 6000);
       if (!body) return { ok: false, brandSlug, payload: { error: '內文是空的' } };
-      const platform = str(args.platform, 20) || 'threads';
+      const platform = str(args.platform, 20) || 'all';
+      const videoKind = str(args.video_kind, 40) || null;
       const hashtags = Array.isArray(args.hashtags) ? args.hashtags.map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean).slice(0, 15) : [];
-      const issues = lintCaption(body, { platform, hashtags });
+      const issues = lintCaption(body, { platform: platform === 'all' ? 'threads' : platform, hashtags });
       if (issues.some((issue) => issue.level === 'error')) {
         return { ok: false, brandSlug, payload: { error: issues.filter((issue) => issue.level === 'error').map((issue) => issue.message).join('；'), issues } };
       }
@@ -973,20 +1048,35 @@ export async function callAgentTool(
         str(args.image_url, 1000) ? { url: str(args.image_url, 1000), kind: 'image' } : null,
         str(args.video_url, 1000) ? { url: str(args.video_url, 1000), kind: 'video' } : null,
       ].filter(Boolean) as Array<{ url: string; kind: string }>;
-      const item = await submitPending(env, {
-        brandId,
-        kind: 'post',
-        clientKey: str(args.client_key, 180),
-        platform,
-        title: str(args.title, 120) || body.split('\n')[0].slice(0, 40),
-        body,
-        hashtags,
-        media,
-        scheduledAt: str(args.scheduled_at, 40) || null,
-        sourceUrls: Array.isArray(args.source_urls) ? args.source_urls.map(String).slice(0, 8) : [],
-        submittedByAgent: agent,
-      });
-      return { ok: true, brandSlug, payload: { summary: '已送到 GO 待確認，核准前不會發布', pendingId: item.id, item, issues } };
+      if (videoKind === 'tutorial') {
+        return { ok: false, brandSlug, payload: { error: '教學片只歸檔，請存進素材庫，不要送社群待審' } };
+      }
+      const variants = [
+        str(args.facebook_body, 5000) ? { platform: 'facebook', body: str(args.facebook_body, 5000), hashtags } : null,
+        str(args.instagram_body, 2200) ? { platform: 'instagram', body: str(args.instagram_body, 2200), hashtags } : null,
+        str(args.threads_body, 500) ? { platform: 'threads', body: str(args.threads_body, 500), hashtags } : null,
+      ].filter(Boolean);
+      try {
+        const item = await submitPending(env, {
+          brandId,
+          kind: 'post',
+          clientKey: str(args.client_key, 180),
+          platform,
+          title: str(args.title, 120) || body.split('\n')[0].slice(0, 40),
+          body,
+          hashtags,
+          media,
+          scheduledAt: str(args.scheduled_at, 40) || null,
+          sourceUrls: Array.isArray(args.source_urls) ? args.source_urls.map(String).slice(0, 8) : [],
+          submittedByAgent: agent,
+          videoKind,
+          platforms: platform === 'all' ? ['facebook', 'instagram', 'threads'] : [platform],
+          payload: variants.length ? { variants } : {},
+        });
+        return { ok: true, brandSlug, payload: { summary: '已送到 GO 待確認，核准前不會發布', pendingId: item.id, item, issues } };
+      } catch (e) {
+        return { ok: false, brandSlug, payload: { error: e instanceof Error ? e.message : '送審失敗' } };
+      }
     }
     if (name === 'decide_pending' || name === 'approve_seo_article') {
       const decision = name === 'approve_seo_article' ? 'approve' : (['approve', 'reject', 'revise'].includes(String(args.decision)) ? String(args.decision) as 'approve' | 'reject' | 'revise' : null);

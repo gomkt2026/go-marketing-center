@@ -118,7 +118,6 @@ export async function deleteBufferPost(apiKey: string, postId: string): Promise<
     `mutation($input: DeletePostInput!) {
       deletePost(input: $input) {
         ... on DeletePostSuccess { id }
-        ... on MutationError { message }
         ... on VoidMutationError { message }
       }
     }`,

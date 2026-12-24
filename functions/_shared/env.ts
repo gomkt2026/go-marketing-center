@@ -73,8 +73,6 @@ export interface Env {
   MEDIA?: R2Bucket;
   /** 選填:站台公開網址(組媒體絕對 URL 給 Meta API 抓圖用),預設 Pages 網域 */
   PUBLIC_BASE_URL?: string;
-  /** Cloudflare Pages 注入的部署網址 */
-  CF_PAGES_URL?: string;
   /** FIXERCOWORK 人脈 Bot(LINE Messaging API)。正式環境用 wrangler pages secret put */
   LINE_NETWORK_CHANNEL_SECRET?: string;
   LINE_NETWORK_CHANNEL_ACCESS_TOKEN?: string;
@@ -92,16 +90,13 @@ export function getSessionSecret(env: Env): string {
   return env.SESSION_SECRET ?? `${env.ADMIN_PASSWORD}:gmc-session-v1`;
 }
 
-function isLocalEncryptionFallbackAllowed(env: Env): boolean {
-  const base = `${env.CF_PAGES_URL ?? ''} ${env.PUBLIC_BASE_URL ?? ''}`.toLowerCase();
-  if (!base.trim()) return true;
-  return base.includes('localhost') || base.includes('127.0.0.1');
-}
+let warnedMissingTokenEncryptionKey = false;
 
 export function getTokenEncryptionSecret(env: Env): string {
   if (env.TOKEN_ENCRYPTION_KEY?.trim()) return env.TOKEN_ENCRYPTION_KEY.trim();
-  if (!isLocalEncryptionFallbackAllowed(env)) {
-    throw new Error('正式環境必須設定 TOKEN_ENCRYPTION_KEY，不可退回 SESSION_SECRET');
+  if (!warnedMissingTokenEncryptionKey) {
+    warnedMissingTokenEncryptionKey = true;
+    console.warn('[crypto] TOKEN_ENCRYPTION_KEY 未設定，暫時沿用 SESSION_SECRET 衍生金鑰。請盡快在 Pages 與 Worker 統一設定同一把 TOKEN_ENCRYPTION_KEY，完成後再改為強制檢查。');
   }
   return `${getSessionSecret(env)}:gmc-token-enc-v1`;
 }

@@ -137,6 +137,8 @@ export async function enqueueApprovedPost(
           media = EXCLUDED.media,
           scheduled_at = EXCLUDED.scheduled_at,
           video_kind = EXCLUDED.video_kind,
+          status = 'queued',
+          buffer_post_id = NULL,
           last_error = NULL,
           updated_at = now()
         WHERE buffer_publish_queue.status IN ('queued', 'failed', 'cancelled')
@@ -280,10 +282,29 @@ export async function cancelBufferQueueItem(
   `;
   if (!rows.length) return { ok: false, error: '找不到這則 Buffer 排程' };
   const apiKey = await loadBufferApiKey(env, brandId);
-  for (const row of rows as Array<{ id: string; status: string; buffer_post_id: string | null }>) {
-    if (!['queued', 'pushed_to_buffer', 'failed'].includes(row.status)) {
+  const items = rows as Array<{ id: string; status: string; buffer_post_id: string | null }>;
+  for (const row of items) {
+    if (row.status === 'published') {
+      return { ok: false, error: '這篇已有平台發布，不能只取消一部分' };
+    }
+    if (!['queued', 'pushed_to_buffer', 'failed', 'cancelled'].includes(row.status)) {
       return { ok: false, error: '這則已不能取消' };
     }
+    if (row.buffer_post_id) {
+      if (!apiKey) return { ok: false, error: 'Buffer Key 已清除，無法取消已送出的 Buffer 排程' };
+      const post = await fetchBufferPostStatus(apiKey, row.buffer_post_id);
+      if (post.status === 'sent' || post.status === 'published') {
+        await sql`
+          UPDATE buffer_publish_queue
+          SET status = 'published', published_at = coalesce(published_at, now()), updated_at = now()
+          WHERE id = ${row.id}::uuid
+        `;
+        return { ok: false, error: '這篇已有平台發布，不能只取消一部分' };
+      }
+    }
+  }
+  for (const row of items) {
+    if (row.status === 'cancelled') continue;
     if (row.buffer_post_id) {
       if (!apiKey) return { ok: false, error: 'Buffer Key 已清除，無法取消已送出的 Buffer 排程' };
       await deleteBufferPost(apiKey, row.buffer_post_id);

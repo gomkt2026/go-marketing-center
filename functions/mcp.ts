@@ -151,7 +151,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
             continue;
           }
         }
-        const outcome = AGENT_TOOL_NAMES.has(toolName)
+        const reviewTools = new Set(['list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post']);
+        const outcome = AGENT_TOOL_NAMES.has(toolName) && (principal.connectorId || !reviewTools.has(toolName))
           ? await callAgentTool(env, principal, toolName, toolArgs)
           : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);
         await logMcpCall(env, principal.keyId, toolName, outcome.brandSlug, outcome.ok);

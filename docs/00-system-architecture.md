@@ -4,7 +4,7 @@
 > 早期設計見 [01-principles.md](01-principles.md) 至 [09-api-roadmap.md](09-api-roadmap.md)；操作與維運見 [10-user-manual.md](10-user-manual.md)、[11-ops-manual.md](11-ops-manual.md)。  
 > 若舊文件與本篇衝突，以本篇與程式為準。
 
-更新日期：2026-12-22
+更新日期：2026-12-24
 
 ---
 
@@ -226,8 +226,8 @@ flowchart TD
 1. **生成**：排程依 `brand_posting_slots` 提前約 1 小時產稿；也可由工作台、靈感、MCP `draft_post`、主控台任務觸發。
 2. **審閱**：內容進工作台。Grokbot 可領 `review` 任務並回報 `submit_review_decision`。人類仍可在後台批准、修改、退回。
 3. **排程**：通過的內容寫入 `publishing_jobs`，行程表可見。
-4. **發布**：scheduler 每 30 分鐘檢查到期工作。`auto` 品牌可直發 Threads／FB／IG；也可改由 Muse／Grokbot 代發（`list_ready_posts` → `claim_post` → `report_publish_result`）。
-5. **成效**：回收近 28 天 Insights，寫入 `performance_reports`。
+4. **發布**：品牌若已接 Buffer（`publish_channel = buffer`），核准後由 GO 呼叫該品牌 Buffer API 排程，一篇內容預設拆成 FB／IG／Threads 三則。尚未接 Buffer 的品牌才走舊的 GO 直發。Grok Bot 不持有 Buffer Key。細節見 [integrations/buffer/personal-api.md](integrations/buffer/personal-api.md)。
+5. **成效**：Buffer 品牌由 GO 每日把 Buffer 指標存回資料庫；舊直發品牌仍回收近 28 天 Insights，寫入 `performance_reports`。
 6. **學習**：產出 `learning_records` 建議。學習紀錄不直接改寫品牌核心知識。
 
 `draft_only` 品牌走產稿與審閱，內容留在工作台。`off` 品牌不進自動時段。
@@ -313,8 +313,9 @@ flowchart TD
 
 | 整合 | 用途 |
 |---|---|
-| Threads | OAuth、發文、回覆、Insights、帳號治理 |
-| Facebook／Instagram | Graph API 發文、Reels、Insights |
+| Buffer | 各品牌 Personal API Key；GO 負責排程發文、媒體上傳、成效與自家留言 |
+| Threads | 舊直發與 Insights；接 Buffer 後社群貼文不再由 GO 直發 |
+| Facebook／Instagram | 舊直發與 Insights；接 Buffer 後社群貼文不再由 GO 直發 |
 | X | Go 生態系共用帳號發文與 token 續期 |
 | LINE OPS | 審閱通知、成效查詢、管理者 Bot |
 | LINE 人脈 Bot | FIXERCOWORK 人脈收件與配對，預設品牌 `fixercowork` |
@@ -427,7 +428,7 @@ Queue 訊息種類（[brand-jobs.ts](../functions/_shared/brand-jobs.ts)）：`g
 | [11-ops-manual.md](11-ops-manual.md) | 開發／維運 | 部署與效能仍可參考，API 清單過期 |
 | [12-ecosystem-x-channel.md](12-ecosystem-x-channel.md) | 生態系 X 頻道 | 仍適用 |
 | [13-product-help-handbook.md](13-product-help-handbook.md) | 客服 widget 導入 | 仍適用 |
-| [integrations/](integrations/README.md) | 品牌產品系統對接總則與溝通稿 | Homigo 產品說明 MCP 溝通中 |
+| [integrations/](integrations/README.md) | 品牌產品系統對接總則與溝通稿 | Homigo 產品說明 MCP；Buffer Personal API 見 integrations/buffer |
 | [website-studio/](website-studio/02-架構資料庫API.md) | 官網 Studio | 仍適用 |
 | [help/](help/taskgo/_IMPORT.md) | 三品牌產品操作文件 | 客服知識來源 |
 

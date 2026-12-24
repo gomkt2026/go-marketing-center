@@ -19,7 +19,7 @@ import { stampBrandLogo } from './generate';
 const PORTFOLIO = ['taskgo', 'homigo', 'washgo'] as const;
 const PLATFORMS = ['threads', 'facebook', 'instagram'] as const;
 const IMAGE_MAX = 8 * 1024 * 1024;
-const VIDEO_MAX = 40 * 1024 * 1024;
+const VIDEO_MAX = 100 * 1024 * 1024;
 const UPLOAD_TTL_MS = 15 * 60 * 1000;
 
 const PLATFORM_LABEL: Record<(typeof PLATFORMS)[number], string> = {
@@ -42,7 +42,7 @@ const VIDEO_MIME: Record<string, string> = {
   'video/quicktime': 'mov',
 };
 
-const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media']);
+const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'approve_and_schedule_post', 'reject_or_revise_post']);
 
 export const MCP_TOOLS = [
   {
@@ -187,6 +187,46 @@ export const MCP_TOOLS = [
     },
   },
   {
+    name: 'list_pending_posts',
+    description: '列出待審貼文。可指定 brand_slug；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
+    inputSchema: {
+      type: 'object',
+      properties: { brand_slug: { type: 'string' } },
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'approve_and_schedule_post',
+    description: '核准一篇待審貼文並交給 GO 排程。可改文案或排程時間。真正發文由 GO 呼叫 Buffer，不會回傳 Buffer Key。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        body: { type: 'string' },
+        scheduled_at: { type: 'string' },
+      },
+      required: ['post_id'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'reject_or_revise_post',
+    description: '退件或要求重寫一篇待審貼文。若是品牌規則修正，把 as_rule 設為 true。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        decision: { type: 'string', enum: ['reject', 'revise'] },
+        comment: { type: 'string' },
+        as_rule: { type: 'boolean' },
+      },
+      required: ['post_id', 'decision'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'schedule_post',
     description: '只有使用者這則訊息明確說要發或排程時，才可把 mode 設為 publish。mode 不是 publish 就只留待審。publish 還要行銷中心總開關與該平台自動發佈都開著，才會建立發布單。',
     inputSchema: {
@@ -258,7 +298,14 @@ async function requireBrand(env: Env, user: AuthUser, raw: unknown) {
   return { brand };
 }
 
-function compactContext(context: EditorDeskContext) {
+function absoluteMediaUrl(origin: string, url: string | null | undefined): string | null {
+  const safe = safeUrl(url);
+  if (!safe) return null;
+  if (/^https?:\/\//i.test(safe)) return safe;
+  return `${origin.replace(/\/$/, '')}${safe.startsWith('/') ? '' : '/'}${safe}`;
+}
+
+function compactContext(context: EditorDeskContext, origin: string) {
   return {
     schedule: context.schedule.slice(0, 12).map((item) => ({
       id: item.id,
@@ -268,7 +315,7 @@ function compactContext(context: EditorDeskContext) {
       status: item.status,
       scheduledAt: item.scheduledAt,
       body: clip(item.body, 500),
-      imageUrl: safeUrl(item.imageUrl),
+      imageUrl: absoluteMediaUrl(origin, item.imageUrl),
     })),
     queue: context.queue.slice(0, 12).map((item) => ({
       id: item.id,
@@ -281,7 +328,8 @@ function compactContext(context: EditorDeskContext) {
       id: item.id,
       name: item.name,
       caption: item.caption,
-      fileUrl: safeUrl(item.fileUrl),
+      fileUrl: absoluteMediaUrl(origin, item.fileUrl),
+      assetRole: 'post_media',
     })),
     press: context.pressCoverages.slice(0, 5).map((item) => ({
       outlet: item.outlet,
@@ -926,22 +974,69 @@ export async function callMcpTool(
     };
   }
 
+  if (name === 'list_pending_posts' || name === 'approve_and_schedule_post' || name === 'reject_or_revise_post') {
+    const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost } = await import('./review-publish-tools');
+    const brandSlug = text(args.brand_slug, 40) || text(args.brand, 40) || undefined;
+    if (name === 'list_pending_posts') {
+      const listed = await listPendingPosts(env, user, brandSlug);
+      if ('error' in listed) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: listed.error, status: listed.status } };
+      return { ok: true, brandSlug: brandSlug ?? null, payload: listed };
+    }
+    if (name === 'approve_and_schedule_post') {
+      const result = await approveAndSchedulePost(env, user, {
+        brandSlug,
+        postId: text(args.post_id, 40),
+        body: text(args.body, 6000) || undefined,
+        scheduledAt: text(args.scheduled_at, 40) || undefined,
+        decidedBy: `mcp:${keyId}`,
+      });
+      if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
+      return { ok: true, brandSlug: result.brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 由 GO 送 Buffer`, scheduledAt: result.scheduledAt } };
+    }
+    const decision = args.decision === 'reject' ? 'reject' as const : 'revise' as const;
+    const result = await rejectOrRevisePost(env, user, {
+      brandSlug,
+      postId: text(args.post_id, 40),
+      decision,
+      comment: text(args.comment, 500) || undefined,
+      asRule: Boolean(args.as_rule),
+      decidedBy: `mcp:${keyId}`,
+    });
+    if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
+    return { ok: true, brandSlug: result.brandSlug, payload: { summary: decision === 'reject' ? '已退件' : '已退回重寫' } };
+  }
+
   const resolved = await requireBrand(env, user, args.brand);
   if ('error' in resolved) return { ok: false, brandSlug: slugOf(args.brand) || null, payload: { error: resolved.error } };
   const { brand } = resolved;
 
   if (name === 'get_brand_context') {
-    const [editor, listed] = await Promise.all([
+    const sql = getSql(env);
+    const [editor, listed, versionRows, patrolRows] = await Promise.all([
       loadBrandEditor(env, brand.id, brand.slug),
       runEditor(env, user, brand, { name: 'list_context' }),
+      brand.currentVersionId
+        ? sql`SELECT compiled_markdown FROM brand_versions WHERE id = ${brand.currentVersionId}::uuid LIMIT 1`
+        : Promise.resolve([]),
+      sql`
+        SELECT platform::text AS platform, patrol_keywords, patrol_times, patrol_daily_count
+        FROM brand_social_accounts
+        WHERE brand_id = ${brand.id}::uuid
+        LIMIT 8
+      `.catch(() => []),
     ]);
     const voice = getBrandVoice(brand.slug);
+    const compiled = (versionRows[0] as { compiled_markdown?: string } | undefined)?.compiled_markdown ?? null;
     return {
       ok: true,
       brandSlug: brand.slug,
       payload: {
         summary: listed.summary,
-        brand: { slug: brand.slug, name: brand.name, tagline: brand.tagline ?? null },
+        brand_id: brand.id,
+        brand_slug: brand.slug,
+        current_version_id: brand.currentVersionId,
+        compiled_markdown: compiled,
+        brand: { id: brand.id, slug: brand.slug, name: brand.name, tagline: brand.tagline ?? null },
         voice: {
           persona: clip(voice.frontlinePersona, 400),
           concerns: clip(voice.dailyConcerns, 400),
@@ -953,7 +1048,8 @@ export async function callMcpTool(
           catchphrase: editor.catchphrase,
           focus: editor.focus,
         },
-        context: listed.context ? compactContext(listed.context) : null,
+        patrol: patrolRows,
+        context: listed.context ? compactContext(listed.context, origin) : null,
       },
     };
   }
@@ -1138,7 +1234,7 @@ export async function callMcpTool(
       ok: true,
       brandSlug: brand.slug,
       payload: {
-        summary: `請用 POST multipart，欄位名 file，把影片傳到上傳網址。15 分鐘內有效，只能用一次，上限 40MB。上傳成功會回 asset id，接著立刻呼叫 attach_post_media 把影片掛到貼文。不要只停在素材庫，也不要說系統不能配影片。`,
+        summary: `請用 POST multipart，欄位名 file，把影片傳到上傳網址。15 分鐘內有效，只能用一次，上限 100MB。上傳成功會回 asset id，接著立刻呼叫 attach_post_media 把影片掛到貼文。不要只停在素材庫，也不要說系統不能配影片。`,
         uploadUrl,
         expiresInMinutes: 15,
         maxBytes: VIDEO_MAX,
@@ -1318,7 +1414,7 @@ export async function saveUploadedVideo(
   const ext = VIDEO_MIME[mime];
   if (!ext) return { ok: false, error: '只收 mp4、webm、mov', status: 400 };
   if (!file.size) return { ok: false, error: '影片是空的', status: 400 };
-  if (file.size > VIDEO_MAX) return { ok: false, error: '影片請壓在 40MB 以內', status: 400 };
+  if (file.size > VIDEO_MAX) return { ok: false, error: '影片請壓在 100MB 以內', status: 400 };
 
   const sql = getSql(env);
   const claimed = await sql`

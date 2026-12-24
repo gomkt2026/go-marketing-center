@@ -131,7 +131,7 @@ export function BrandWorkspace() {
         <Card style={{ marginBottom: 16 }}>
           <div style={{ fontWeight: 700, marginBottom: 8 }}>待確認</div>
           <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginTop: 0 }}>
-            執行端送來、尚未核准的稿。可在這裡或 Grokbot 確認一次。
+            執行端送來、尚未核准的稿。可在這裡或之後的手機審核窗口確認一次。核准後由 GO 送 Buffer。
           </p>
           {(pendingQuery.data?.items ?? []).length === 0 && (
             <div style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>目前沒有待確認的稿。</div>

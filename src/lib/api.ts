@@ -2027,6 +2027,40 @@ export const brandSettingsApi = {
     }),
 };
 
+export interface BufferChannel {
+  platform: 'facebook' | 'instagram' | 'threads';
+  channelId: string;
+  name: string;
+  service: string;
+  type: string;
+}
+
+export interface BufferSettings {
+  keySet: boolean;
+  keyStatus: string;
+  organizationId: string | null;
+  channels: BufferChannel[];
+  lastCheckedAt: string | null;
+  lastError: string | null;
+  publishChannel: 'go' | 'buffer';
+}
+
+export const bufferApi = {
+  get: (slug: string) => request<{ settings: BufferSettings; queue: unknown[] }>(`/api/brands/${slug}/buffer`),
+  saveKey: (slug: string, apiKey: string) =>
+    request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
+      method: 'POST', body: JSON.stringify({ action: 'save_key', apiKey }),
+    }),
+  refresh: (slug: string) =>
+    request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
+      method: 'POST', body: JSON.stringify({ action: 'refresh' }),
+    }),
+  clearKey: (slug: string) =>
+    request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
+      method: 'POST', body: JSON.stringify({ action: 'clear_key' }),
+    }),
+};
+
 export const agentsApi = {
   overview: () => request<{ brands: AgentBrandSummary[]; connectors: AgentConnector[]; events: AgentEvent[] }>('/api/agents/overview'),
   inbox: (status: 'pending' | 'all' = 'pending') => request<{ items: InboxItem[] }>(`/api/agents/inbox?status=${status}`),

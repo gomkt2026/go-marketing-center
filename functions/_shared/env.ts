@@ -48,7 +48,7 @@ export interface Env {
   ELEVENLABS_TASKGO_AGENT_ID?: string;
   /** 小編工作台 webhook tools 共用密鑰 */
   ELEVENLABS_TOOL_SECRET?: string;
-  /** 選填:社群 token 加密金鑰,未設定則以 SESSION_SECRET 衍生 */
+  /** 社群 token 與 Buffer Key 加密金鑰。正式環境必填，不可退回 SESSION_SECRET。 */
   TOKEN_ENCRYPTION_KEY?: string;
   /** 官網 ingest 金鑰備援（品牌智慧未填時仍可發布） */
   HOMIGO_INGEST_KEY?: string;
@@ -90,6 +90,13 @@ export function getSessionSecret(env: Env): string {
   return env.SESSION_SECRET ?? `${env.ADMIN_PASSWORD}:gmc-session-v1`;
 }
 
+let warnedMissingTokenEncryptionKey = false;
+
 export function getTokenEncryptionSecret(env: Env): string {
-  return env.TOKEN_ENCRYPTION_KEY ?? `${getSessionSecret(env)}:gmc-token-enc-v1`;
+  if (env.TOKEN_ENCRYPTION_KEY?.trim()) return env.TOKEN_ENCRYPTION_KEY.trim();
+  if (!warnedMissingTokenEncryptionKey) {
+    warnedMissingTokenEncryptionKey = true;
+    console.warn('[crypto] TOKEN_ENCRYPTION_KEY 未設定，暫時沿用 SESSION_SECRET 衍生金鑰。請盡快在 Pages 與 Worker 統一設定同一把 TOKEN_ENCRYPTION_KEY，完成後再改為強制檢查。');
+  }
+  return `${getSessionSecret(env)}:gmc-token-enc-v1`;
 }

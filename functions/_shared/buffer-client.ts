@@ -86,13 +86,18 @@ export async function fetchBufferChannels(apiKey: string, organizationId: string
   });
 }
 
+interface ScheduledPostsPage {
+  posts?: {
+    edges?: unknown[];
+    pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+  };
+}
+
 export async function countScheduledPosts(apiKey: string, organizationId: string, channelId: string): Promise<number> {
   let count = 0;
   let after: string | null = null;
   for (let page = 0; page < 10; page += 1) {
-    const data = await bufferGraphql<{
-      posts?: { edges?: unknown[]; pageInfo?: { hasNextPage?: boolean; endCursor?: string | null } };
-    }>(
+    const data: ScheduledPostsPage = await bufferGraphql<ScheduledPostsPage>(
       apiKey,
       `query($organizationId: String!, $channelId: String!, $after: String) {
         posts(first: 50, after: $after, input: {
@@ -106,8 +111,9 @@ export async function countScheduledPosts(apiKey: string, organizationId: string
       { organizationId, channelId, after },
     );
     count += data.posts?.edges?.length ?? 0;
-    if (!data.posts?.pageInfo?.hasNextPage || !data.posts.pageInfo.endCursor) break;
-    after = data.posts.pageInfo.endCursor;
+    const nextCursor: string | null = data.posts?.pageInfo?.endCursor ?? null;
+    if (!data.posts?.pageInfo?.hasNextPage || !nextCursor) break;
+    after = nextCursor;
   }
   return count;
 }

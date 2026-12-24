@@ -63,7 +63,7 @@ function platformOfService(service: string): BufferPlatform | null {
 export async function fetchBufferChannels(apiKey: string, organizationId: string): Promise<BufferChannel[]> {
   const data = await bufferGraphql<{ channels?: Array<Record<string, unknown>> }>(
     apiKey,
-    `query($organizationId: String!) {
+    `query($organizationId: OrganizationId!) {
       channels(input: { organizationId: $organizationId }) {
         id
         name
@@ -99,7 +99,7 @@ export async function countScheduledPosts(apiKey: string, organizationId: string
   for (let page = 0; page < 10; page += 1) {
     const data: ScheduledPostsPage = await bufferGraphql<ScheduledPostsPage>(
       apiKey,
-      `query($organizationId: String!, $channelId: String!, $after: String) {
+      `query($organizationId: OrganizationId!, $channelId: ChannelId!, $after: String) {
         posts(first: 50, after: $after, input: {
           organizationId: $organizationId
           filter: { status: [scheduled], channelIds: [$channelId] }
@@ -148,7 +148,7 @@ async function pollAsset(apiKey: string, organizationId: string, assetId: string
   for (let i = 0; i < 8; i += 1) {
     const data = await bufferGraphql<{ assets?: { edges?: Array<{ node?: Record<string, unknown> }> } }>(
       apiKey,
-      `query($organizationId: String!, $ids: [String!]!) {
+      `query($organizationId: OrganizationId!, $ids: [AssetId!]!) {
         assets(input: { organizationId: $organizationId, ids: $ids }) {
           edges { node { id status type } }
         }
@@ -291,7 +291,7 @@ export async function fetchBufferPostStatus(
 ): Promise<{ status: string; metrics: Record<string, number>; metricsUpdatedAt: string | null }> {
   const data = await bufferGraphql<{ post?: Record<string, unknown> }>(
     apiKey,
-    `query($id: String!) {
+    `query($id: PostId!) {
       post(input: { id: $id }) {
         id
         status
@@ -323,7 +323,7 @@ export async function fetchBufferEngagements(
   try {
     const data = await bufferGraphql<{ engagementInboxByChannelIds?: { edges?: Array<{ node?: Record<string, unknown> }> } }>(
       apiKey,
-      `query($organizationId: String!, $channelIds: [String!]) {
+      `query($organizationId: OrganizationId!, $channelIds: [ChannelId!]) {
         engagementInboxByChannelIds(input: { organizationId: $organizationId, channelIds: $channelIds }) {
           edges { node { id text status } }
         }

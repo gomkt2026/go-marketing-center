@@ -20,6 +20,7 @@ import { PatrolSettingsCard } from '@/pages/brand/PatrolSettingsCard';
 import { ThreadsPostingRulesCard } from '@/pages/brand/ThreadsPostingRulesCard';
 import { ReviewAgentSettingsCard } from '@/pages/brand/ReviewAgentSettingsCard';
 import { BufferSettingsCard } from '@/pages/brand/BufferSettingsCard';
+import { PublishChannelCard } from '@/pages/brand/PublishChannelCard';
 
 const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
   { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
@@ -582,6 +583,8 @@ export function BrandSettingsCenter() {
         {error && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{error}</p>}
       </Card>
       )}
+
+      <PublishChannelCard slug={slug} canManage={canManage} />
 
       <BufferSettingsCard slug={slug} canManage={canManage} />
 

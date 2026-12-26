@@ -8,7 +8,7 @@ import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Tabs } from '@/components/ui/Tabs';
 import { useBrand } from '@/context/BrandContext';
-import { api } from '@/lib/api';
+import { api, bufferApi } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { Content, ContentListItem, ContentStatus } from '@/types';
 import { ThreadsDesk } from '@/pages/publishing/ThreadsDesk';
@@ -104,6 +104,7 @@ export function ContentCenter() {
   const [regenError, setRegenError] = useState<string | null>(null);
   const [publishMessage, setPublishMessage] = useState<string | null>(null);
   const [apiPublishing, setApiPublishing] = useState(false);
+  const [publishChannel, setPublishChannel] = useState<'go' | 'buffer'>('go');
   const [seoTopics, setSeoTopics] = useState<{ topic: string; angle: string; coverage?: string }[]>([]);
   const [seoGenerating, setSeoGenerating] = useState(false);
   const [seoError, setSeoError] = useState<string | null>(null);
@@ -119,6 +120,13 @@ export function ContentCenter() {
     if (!slug || (queue !== 'posts' && queue !== 'website')) return;
     void api.contentsArchivePreview(slug).then((res) => setCleanupCount(res.cleanupCount)).catch(() => setCleanupCount(0));
   }, [slug, queue, items.length]);
+
+  useEffect(() => {
+    if (!slug) return;
+    void bufferApi.get(slug)
+      .then((res) => setPublishChannel(res.settings.publishChannel === 'buffer' ? 'buffer' : 'go'))
+      .catch(() => setPublishChannel('go'));
+  }, [slug]);
 
   useEffect(() => {
     if (!data) return;
@@ -655,6 +663,8 @@ export function ContentCenter() {
                     <p style={{ fontSize: 12, color: 'var(--color-text-muted)', margin: '4px 0 10px' }}>
                       {isWebsiteArticle(selected)
                         ? '批准後一鍵發到官網 /blog。摘要若差幾個字，發布時會用答案區補齊。更新再發一次同一篇，下架走下方按鈕。'
+                        : publishChannel === 'buffer' && API_PUBLISH_PLATFORMS.includes(selected.targetPlatform ?? '')
+                          ? '這個品牌目前由 Buffer 發文。請走待審與行程表，不要再用 Go 直接發到 Facebook、Instagram 或 Threads。'
                         : API_PUBLISH_PLATFORMS.includes(selected.targetPlatform ?? '')
                           ? `已連接 ${apiPublishLabel[selected.targetPlatform ?? '']} API 的品牌可一鍵發布;或複製文案手動貼文後標記已發布${selected.targetPlatform === 'instagram' ? '(IG 圖文需 JPEG,短影音走 Reels)' : ''}`
                           : `複製文案與下載配圖後貼到 ${selected.targetPlatform},再回來標記已發布`}
@@ -667,7 +677,7 @@ export function ContentCenter() {
                       </p>
                     )}
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      {(isWebsiteArticle(selected) || API_PUBLISH_PLATFORMS.includes(selected.targetPlatform ?? '')) && selected.status === 'approved' && (
+                      {(isWebsiteArticle(selected) || (publishChannel !== 'buffer' && API_PUBLISH_PLATFORMS.includes(selected.targetPlatform ?? ''))) && selected.status === 'approved' && (
                         <Button variant="primary" style={{ fontSize: 12, padding: '5px 12px' }} disabled={apiPublishing} onClick={() => void apiPublish()}>
                           {apiPublishing ? '⏳ 發布中...' : `🚀 發布到 ${isWebsiteArticle(selected) ? '官網' : apiPublishLabel[selected.targetPlatform ?? '']}`}
                         </Button>

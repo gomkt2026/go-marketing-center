@@ -631,6 +631,12 @@ export async function executeEditorTool(
       };
     }
 
+    const { assertGoDirectSocialPublish } = await import('./buffer-schema');
+    const blocked = await assertGoDirectSocialPublish(env, brandId);
+    if (blocked) {
+      return { ok: false, tool: 'schedule_post', summary: `${blocked}。請改走待審，由目前發文方式送出。` };
+    }
+
     const requestedAt = args.scheduledAt ? new Date(args.scheduledAt) : null;
     const requestedOk = Boolean(
       requestedAt && !Number.isNaN(requestedAt.getTime()) && requestedAt.getTime() >= Date.now() + 15 * 60 * 1000,

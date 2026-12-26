@@ -245,6 +245,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   if (!body.jobId) return error('jobId is required', 400);
 
+  const { assertGoDirectSocialPublish } = await import('../../../_shared/buffer-schema');
+  const blocked = await assertGoDirectSocialPublish(context.env, brand.id);
+  if (blocked) return error(blocked, 409);
+
   const rows = await sql`
     SELECT pj.id FROM publishing_jobs pj
     JOIN contents c ON c.id = pj.content_id

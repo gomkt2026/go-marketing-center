@@ -450,8 +450,6 @@ function BrandsOnboardPanel() {
     brandSettingsApi.organizations()
       .then(({ organizations: list }) => {
         setOrganizations(list);
-        const fallback = list.find((o) => o.slug === 'go-group') ?? list[0];
-        if (fallback) setOrganizationId((prev) => prev || fallback.id);
       })
       .catch(() => undefined);
   }, []);
@@ -463,6 +461,10 @@ function BrandsOnboardPanel() {
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError('');
+    if (!organizationId) {
+      setError('請選擇所屬組織');
+      return;
+    }
     setSaving(true);
     try {
       const res = await api.createBrand({
@@ -605,7 +607,8 @@ function BrandsOnboardPanel() {
           <div className="grid-2" style={{ gap: 12 }}>
             <label style={labelStyle}>
               <span>所屬組織</span>
-              <select value={organizationId} onChange={(e) => setOrganizationId(e.target.value)} style={inputStyle}>
+              <select value={organizationId} onChange={(e) => setOrganizationId(e.target.value)} style={inputStyle} required>
+                <option value="">請選擇組織</option>
                 {organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select>
             </label>
@@ -622,8 +625,8 @@ function BrandsOnboardPanel() {
           {createdSlug && (
             <div style={{ fontSize: 13, lineHeight: 1.7, background: 'var(--color-bg-soft)', padding: '12px', borderRadius: 8, display: 'grid', gap: 10 }}>
               <div>
-                已建立 {createdSlug}，並產出 {seoTopicCount} 則 SEO 主題。新品牌預設「自動化關閉」，
-                下一步跟 AI 聊 5 分鐘把品牌資料補齊，再到品牌設定中心決定要不要開自動發文。
+                已建立 {createdSlug}，並產出 {seoTopicCount} 則 SEO 主題。新品牌預設「自動化關閉」、發文方式為 Buffer，
+                下一步跟 AI 聊 5 分鐘把品牌資料補齊，再到品牌設定中心接 Buffer。若要先用 Go 直接發文，可在品牌設定切回。
               </div>
               <div>
                 <Link to={`/${createdSlug}/intelligence`}>

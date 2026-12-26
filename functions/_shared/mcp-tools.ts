@@ -394,6 +394,9 @@ function sniffImage(bytes: Uint8Array, declared: string): { mime: string; ext: s
 }
 
 async function publishGate(env: Env, brandId: string, platform: (typeof PLATFORMS)[number]) {
+  const { assertGoDirectSocialPublish } = await import('./buffer-schema');
+  const blocked = await assertGoDirectSocialPublish(env, brandId);
+  if (blocked) return { open: false, reason: `${blocked}。稿留在待審，沒有建立 Go 直發單。` };
   const sql = getSql(env);
   const label = PLATFORM_LABEL[platform];
   try {

@@ -79,3 +79,10 @@ export async function brandPublishChannel(env: Env, brandId: string): Promise<'g
   const rows = await sql`SELECT publish_channel FROM brands WHERE id = ${brandId}::uuid LIMIT 1`;
   return (rows[0] as { publish_channel?: string } | undefined)?.publish_channel === 'buffer' ? 'buffer' : 'go';
 }
+
+export async function assertGoDirectSocialPublish(env: Env, brandId: string): Promise<string | null> {
+  if ((await brandPublishChannel(env, brandId)) === 'buffer') {
+    return '這個品牌目前由 Buffer 發文，不能再用 Go 直接發到 Facebook、Instagram 或 Threads';
+  }
+  return null;
+}

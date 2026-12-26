@@ -43,13 +43,14 @@ export function BufferSettingsCard({ slug, canManage }: { slug: string; canManag
     <Card style={{ display: 'grid', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <h3 style={{ fontSize: 16, margin: 0 }}>Buffer 發布</h3>
-        <Badge tone={settings?.publishChannel === 'buffer' ? 'success' : 'default'}>
-          {settings?.publishChannel === 'buffer' ? '由 Buffer 發文' : '尚未接 Buffer'}
+        <Badge tone={settings?.keySet && settings.keyStatus === 'valid' ? 'success' : 'default'}>
+          {settings?.keySet ? (settings.keyStatus === 'valid' ? 'Buffer 已連線' : settings.keyStatus) : '尚未設定 Buffer'}
         </Badge>
       </div>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
         每個品牌用自己的免費 Buffer 帳號。請在 Buffer 後台接好 Facebook、Instagram、Threads，再到 Settings → API 產生 Personal API Key。
         請勾選 posts、assets、engagements、insights。Key 只存在 GO，畫面不會再顯示完整金鑰。
+        儲存 Key 只會綁定頻道，不會自動切換發文方式。確認連線正常後，再到上方「發文方式」切到 Buffer。
         免費方案每個社群網路終身最多換 8 個頻道，不要拿正式帳號亂綁測試粉專。
       </p>
       <p style={{ fontSize: 13, margin: 0 }}>

@@ -49,6 +49,7 @@ export const ACTION_LABELS: Record<string, string> = {
   'content.rejected': '退回內容',
   'publishing.published': '發布內容',
   'publishing.scheduled': '排程發布',
+  'brand.publish_channel_changed': '切換發文方式',
   'editor.session': '開啟小編對話',
   'brand_version.published': '發布品牌版本',
   'brand_knowledge.updated': '更新品牌智慧',

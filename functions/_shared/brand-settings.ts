@@ -40,12 +40,20 @@ export async function listOrganizations(env: Env): Promise<Organization[]> {
 
 /** 品牌可以切「全自動」前要過的檢查。 */
 export async function goLiveChecklist(env: Env, brand: { id: string; slug: string }): Promise<ChecklistItem[]> {
+  const { ensureBufferSchema } = await import('./buffer-schema');
+  await ensureBufferSchema(env).catch(() => undefined);
   const sql = getSql(env);
   const rows = await sql`
     SELECT
       b.interview_completed_at IS NOT NULL OR coalesce(bv.confidence_score, 0) >= 0.6 AS knowledge_ok,
       EXISTS (SELECT 1 FROM brand_image_prompts p WHERE p.brand_id = b.id) AS image_ok,
       EXISTS (SELECT 1 FROM brand_social_accounts s WHERE s.brand_id = b.id AND s.status = 'connected') AS social_ok,
+      coalesce(b.publish_channel, 'go') = 'buffer' AS buffer_channel,
+      EXISTS (
+        SELECT 1 FROM brand_buffer_settings bs
+        WHERE bs.brand_id = b.id AND bs.api_key_enc IS NOT NULL AND bs.key_status = 'valid'
+          AND jsonb_array_length(coalesce(bs.channels, '[]'::jsonb)) > 0
+      ) AS buffer_ok,
       EXISTS (
         SELECT 1 FROM brand_agent_connectors c
         WHERE c.brand_id = b.id AND c.enabled AND c.can_post AND c.mcp_key_id IS NOT NULL AND c.last_seen_at IS NOT NULL
@@ -69,8 +77,11 @@ export async function goLiveChecklist(env: Env, brand: { id: string; slug: strin
       hint: '品牌問答完成後會自動產生，不用自己寫 Prompt。', link: `/${slug}/intelligence`,
     },
     {
-      id: 'channel', label: '至少一個發文管道', done: Boolean(r.social_ok || r.agent_ok), required: true,
-      hint: 'GO 直發帳號已連線，或 Muse／Grokbot 已接上並測試成功。', link: `/${slug}/brand-settings`,
+      id: 'channel', label: '至少一個發文管道', done: Boolean(r.buffer_channel ? r.buffer_ok : (r.social_ok || r.agent_ok)), required: true,
+      hint: r.buffer_channel
+        ? 'Buffer Key 已設定且至少綁定一個頻道。'
+        : 'GO 直發帳號已連線，或 Muse／Grokbot 已接上並測試成功。',
+      link: `/${slug}/brand-settings`,
     },
     {
       id: 'slots', label: '發文時段已設定', done: Boolean(r.slots_ok), required: true,

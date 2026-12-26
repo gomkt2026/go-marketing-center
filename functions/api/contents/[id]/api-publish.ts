@@ -14,6 +14,7 @@ import {
   applyWebsiteArticleMigration, isMissingWebsiteArticleSchema,   websiteCta,
   ensureWebsiteSeoMetaLengths, ensureWebsiteBody, reconcilePolicyCategory,
 } from '../../../_shared/website-articles';
+import { assertGoDirectSocialPublish } from '../../../_shared/buffer-schema';
 
 const PLATFORM_LABELS: Record<string, string> = { threads: 'Threads', facebook: 'Facebook', instagram: 'Instagram', website: '官網' };
 
@@ -38,6 +39,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const platform = isWebsite ? 'website' : content.target_platform;
   if (!isWebsite && platform !== 'threads' && platform !== 'facebook' && platform !== 'instagram') {
     return error('此內容的目標平台不支援 API 發布', 400);
+  }
+  if (!isWebsite) {
+    const blocked = await assertGoDirectSocialPublish(context.env, content.brand_id);
+    if (blocked) return error(blocked, 409);
   }
   if (isWebsite) {
     if (!['approved', 'published'].includes(content.status)) {

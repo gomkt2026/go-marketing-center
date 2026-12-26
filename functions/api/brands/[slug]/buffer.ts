@@ -7,8 +7,10 @@ import {
   bindBufferChannels,
   clearBufferApiKey,
   getBufferSettingsPublic,
+  getPublishChannelSwitchPreview,
   refreshBufferChannels,
   saveBufferApiKey,
+  switchPublishChannel,
 } from '../../../_shared/buffer-settings';
 import { listBufferQueue, refillBufferQueue } from '../../../_shared/buffer-publish';
 import type { BufferChannel } from '../../../_shared/buffer-client';
@@ -22,7 +24,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (access !== true) return access;
   const settings = await getBufferSettingsPublic(context.env, brand.id);
   const queue = await listBufferQueue(context.env, brand.id);
-  return json({ settings, queue });
+  const switchPreview = await getPublishChannelSwitchPreview(context.env, brand.id);
+  return json({ settings, queue, switchPreview });
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -37,6 +40,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     action?: string;
     apiKey?: string;
     channels?: BufferChannel[];
+    publishChannel?: 'go' | 'buffer';
   };
   try {
     if (body.action === 'save_key') {
@@ -54,6 +58,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (body.action === 'clear_key') {
       const settings = await clearBufferApiKey(context.env, brand.id);
       return json({ settings });
+    }
+    if (body.action === 'switch_channel' && (body.publishChannel === 'go' || body.publishChannel === 'buffer')) {
+      const settings = await switchPublishChannel(context.env, brand.id, body.publishChannel, auth.id);
+      return json({ settings, switchPreview: await getPublishChannelSwitchPreview(context.env, brand.id) });
     }
     if (body.action === 'refill') {
       const pushed = await refillBufferQueue(context.env, brand.id);

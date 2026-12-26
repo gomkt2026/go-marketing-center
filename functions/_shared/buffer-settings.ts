@@ -2,7 +2,8 @@ import type { Env } from './env';
 import { getSql } from './db';
 import { decryptToken, encryptToken } from './crypto';
 import { fetchBufferChannels, fetchBufferOrganizations, type BufferChannel } from './buffer-client';
-import { ensureBufferSchema } from './buffer-schema';
+import { brandPublishChannel, ensureBufferSchema } from './buffer-schema';
+import { logActivity } from './activity';
 
 export interface BufferSettingsPublic {
   keySet: boolean;
@@ -95,7 +96,6 @@ export async function saveBufferApiKey(
       last_error = NULL,
       updated_at = now()
   `;
-  await sql`UPDATE brands SET publish_channel = 'buffer', updated_at = now() WHERE id = ${brandId}::uuid`;
   return getBufferSettingsPublic(env, brandId);
 }
 
@@ -153,6 +153,97 @@ export async function clearBufferApiKey(env: Env, brandId: string): Promise<Buff
     SET api_key_enc = NULL, api_key_set_at = NULL, key_status = 'unset', last_error = NULL, updated_at = now()
     WHERE brand_id = ${brandId}::uuid
   `;
-  await sql`UPDATE brands SET publish_channel = 'buffer', updated_at = now() WHERE id = ${brandId}::uuid`;
+  return getBufferSettingsPublic(env, brandId);
+}
+
+export interface PublishChannelSwitchPreview {
+  publishChannel: 'go' | 'buffer';
+  unpublishedGoJobs: number;
+  unpublishedBufferItems: number;
+  publishingNow: number;
+}
+
+export async function getPublishChannelSwitchPreview(env: Env, brandId: string): Promise<PublishChannelSwitchPreview> {
+  await ensureBufferSchema(env);
+  const sql = getSql(env);
+  const [goRows, bufferRows, publishingRows] = await Promise.all([
+    sql`
+      SELECT count(*)::int AS n
+      FROM publishing_jobs pj
+      JOIN contents c ON c.id = pj.content_id
+      WHERE c.brand_id = ${brandId}::uuid
+        AND pj.platform::text IN ('facebook', 'instagram', 'threads')
+        AND pj.status IN ('queued', 'scheduled')
+    `,
+    sql`
+      SELECT count(*)::int AS n
+      FROM buffer_publish_queue
+      WHERE brand_id = ${brandId}::uuid
+        AND status IN ('queued', 'pushed_to_buffer', 'failed')
+    `,
+    sql`
+      SELECT (
+        (SELECT count(*) FROM publishing_jobs pj
+          JOIN contents c ON c.id = pj.content_id
+          WHERE c.brand_id = ${brandId}::uuid
+            AND pj.platform::text IN ('facebook', 'instagram', 'threads')
+            AND pj.status = 'publishing')
+        +
+        (SELECT count(*) FROM buffer_publish_queue
+          WHERE brand_id = ${brandId}::uuid AND status = 'pushed_to_buffer')
+      )::int AS n
+    `,
+  ]);
+  return {
+    publishChannel: await brandPublishChannel(env, brandId),
+    unpublishedGoJobs: Number((goRows[0] as { n?: number } | undefined)?.n ?? 0),
+    unpublishedBufferItems: Number((bufferRows[0] as { n?: number } | undefined)?.n ?? 0),
+    publishingNow: Number((publishingRows[0] as { n?: number } | undefined)?.n ?? 0),
+  };
+}
+
+export async function switchPublishChannel(
+  env: Env,
+  brandId: string,
+  nextChannel: 'go' | 'buffer',
+  actorUserId: string,
+): Promise<BufferSettingsPublic> {
+  await ensureBufferSchema(env);
+  const current = await brandPublishChannel(env, brandId);
+  if (current === nextChannel) return getBufferSettingsPublic(env, brandId);
+
+  const preview = await getPublishChannelSwitchPreview(env, brandId);
+  if (preview.publishingNow > 0) {
+    throw new Error('目前有貼文正在發送，請等它完成後再切換發文方式');
+  }
+  if (current === 'go' && preview.unpublishedGoJobs > 0) {
+    throw new Error(`還有 ${preview.unpublishedGoJobs} 篇 Go 直發排程尚未發出。請先取消這些排程，再切換發文方式`);
+  }
+  if (current === 'buffer' && preview.unpublishedBufferItems > 0) {
+    throw new Error(`還有 ${preview.unpublishedBufferItems} 篇 Buffer 排程尚未完成。請先取消這些排程，再切換發文方式`);
+  }
+
+  if (nextChannel === 'buffer') {
+    const settings = await getBufferSettingsPublic(env, brandId);
+    if (!settings.keySet || settings.keyStatus !== 'valid') {
+      throw new Error('請先儲存並確認 Buffer Key 有效，再切到 Buffer 發文');
+    }
+    if (!settings.channels.length) {
+      throw new Error('請先綁定至少一個 Buffer 頻道，再切到 Buffer 發文');
+    }
+  }
+
+  const sql = getSql(env);
+  await sql`UPDATE brands SET publish_channel = ${nextChannel}, updated_at = now() WHERE id = ${brandId}::uuid`;
+  await logActivity(env, {
+    brandId,
+    actorType: 'user',
+    actorUserId,
+    action: 'brand.publish_channel_changed',
+    entityType: 'brand',
+    entityId: brandId,
+    beforeState: { publishChannel: current },
+    afterState: { publishChannel: nextChannel },
+  });
   return getBufferSettingsPublic(env, brandId);
 }

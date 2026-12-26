@@ -57,6 +57,7 @@ export function validateOnboardInput(input: OnboardBrandInput): OnboardBrandInpu
     throw new Error('網址代碼需為 2-32 字的英文小寫、數字或連字號，並以英文開頭');
   }
   if (RESERVED_SLUGS.has(slug)) throw new Error(`「${slug}」是系統保留代碼，請換一個`);
+  if (!input.organizationId?.trim()) throw new Error('請選擇所屬組織');
   const industry = input.industry.trim();
   if (industry.length < 8) throw new Error('請用幾句話說明這個品牌做什麼、給誰用');
   const color = (input.primaryColor || '#3A5A7C').trim();
@@ -117,22 +118,26 @@ export async function onboardBrand(env: Env, raw: OnboardBrandInput, actorUserId
   const exists = await sql`SELECT id FROM brands WHERE slug = ${input.slug} LIMIT 1`;
   if (exists.length) throw new Error(`品牌代碼 ${input.slug} 已存在`);
 
-  const orgRows = input.organizationId
-    ? await sql`SELECT id FROM organizations WHERE id = ${input.organizationId}::uuid LIMIT 1`
-    : await sql`SELECT id FROM organizations WHERE slug = 'go-group' LIMIT 1`;
+  if (!input.organizationId) throw new Error('請選擇所屬組織');
+  const orgRows = await sql`SELECT id FROM organizations WHERE id = ${input.organizationId}::uuid LIMIT 1`;
   const organizationId = (orgRows[0] as { id: string } | undefined)?.id ?? null;
+  if (!organizationId) throw new Error('找不到這個組織');
+
+  const { ensureBufferSchema } = await import('./buffer-schema');
+  await ensureBufferSchema(env);
 
   // 新品牌預設不自動發文，做完品牌問答並通過上線檢查後才在設定打開。
+  // 新品牌預設 Buffer；既有品牌的 publish_channel 不在這裡改。
   const brandRows = await sql`
     INSERT INTO brands (
       slug, name, tagline, primary_color, website_url, website_note,
-      blog_base_url, ingest_base_url, is_active, organization_id, automation_mode
+      blog_base_url, ingest_base_url, is_active, organization_id, automation_mode, publish_channel
     )
     VALUES (
       ${input.slug}, ${input.name}, ${input.tagline}, ${input.primaryColor},
       ${input.websiteUrl || null}, ${input.industry},
       ${input.blogBaseUrl || null}, ${input.ingestBaseUrl || null}, true,
-      ${organizationId}, 'off'
+      ${organizationId}, 'off', 'buffer'
     )
     RETURNING id
   `;

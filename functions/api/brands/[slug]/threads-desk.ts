@@ -533,6 +533,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   if (action === 'retry') {
+    const { assertGoDirectSocialPublish } = await import('../../../_shared/buffer-schema');
+    const blocked = await assertGoDirectSocialPublish(context.env, brand.id);
+    if (blocked) return error(blocked, 409);
     const jobId = body.jobId;
     if (!jobId) return error('需要 jobId', 400);
     const jobs = await sql`
@@ -555,6 +558,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   if (action === 'approve' || action === 'publish_now') {
+    const { assertGoDirectSocialPublish } = await import('../../../_shared/buffer-schema');
+    const blocked = await assertGoDirectSocialPublish(context.env, brand.id);
+    if (blocked) return error(blocked, 409);
     if (!content.version_id) return error('這篇還沒有文案版本,無法發布', 400);
     if (isSkipped(meta) || content.status === 'rejected') {
       return error('這檔已被跳過,請改產新稿或取消跳過', 400);

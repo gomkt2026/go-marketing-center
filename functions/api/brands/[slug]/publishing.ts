@@ -87,6 +87,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!body.contentId || !body.contentVersionId || !body.platform) {
     return error('contentId, contentVersionId, platform are required', 400);
   }
+  if (body.platform === 'facebook' || body.platform === 'instagram' || body.platform === 'threads') {
+    const { assertGoDirectSocialPublish } = await import('../../../_shared/buffer-schema');
+    const blocked = await assertGoDirectSocialPublish(context.env, brand.id);
+    if (blocked) return error(blocked, 409);
+  }
 
   const sql = getSql(context.env);
   const inserted = await sql`

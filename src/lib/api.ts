@@ -2045,8 +2045,15 @@ export interface BufferSettings {
   publishChannel: 'go' | 'buffer';
 }
 
+export interface PublishChannelSwitchPreview {
+  publishChannel: 'go' | 'buffer';
+  unpublishedGoJobs: number;
+  unpublishedBufferItems: number;
+  publishingNow: number;
+}
+
 export const bufferApi = {
-  get: (slug: string) => request<{ settings: BufferSettings; queue: unknown[] }>(`/api/brands/${slug}/buffer`),
+  get: (slug: string) => request<{ settings: BufferSettings; queue: unknown[]; switchPreview: PublishChannelSwitchPreview }>(`/api/brands/${slug}/buffer`),
   saveKey: (slug: string, apiKey: string) =>
     request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
       method: 'POST', body: JSON.stringify({ action: 'save_key', apiKey }),
@@ -2058,6 +2065,10 @@ export const bufferApi = {
   clearKey: (slug: string) =>
     request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
       method: 'POST', body: JSON.stringify({ action: 'clear_key' }),
+    }),
+  switchChannel: (slug: string, publishChannel: 'go' | 'buffer') =>
+    request<{ settings: BufferSettings; switchPreview: PublishChannelSwitchPreview }>(`/api/brands/${slug}/buffer`, {
+      method: 'POST', body: JSON.stringify({ action: 'switch_channel', publishChannel }),
     }),
 };
 

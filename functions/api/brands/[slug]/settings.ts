@@ -41,6 +41,10 @@ export const onRequestPatch: PagesFunction<Env> = async (context) => {
     patrolBotName?: string;
     patrolBotWebhookUrl?: string;
     patrolBotWebhookAuth?: string;
+    videoProduceBotId?: string | null;
+    videoProduceBotName?: string;
+    videoProduceBotWebhookUrl?: string;
+    videoProduceBotWebhookAuth?: string;
   };
   const result = await updateBrandSettings(context.env, auth, brand, body);
   if (!result.ok) return error(result.error, 400);

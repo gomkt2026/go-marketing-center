@@ -304,12 +304,19 @@ export async function returnOutput(
   if (row.status !== 'preview_review') throw new Error('這支影片不在待審');
   if (decision === 'changes' && !reason) throw new Error('請寫下要改哪裡');
   const sql = getSql(env);
+  const revision = Number(row.edit_pack.revision ?? 1);
   await sql`
     UPDATE video_jobs SET status = 'rejected', error_message = ${reason || null},
       edit_pack = edit_pack || ${JSON.stringify({ decision, reviewer: user.displayName ?? '', reviewedAt: new Date().toISOString() })}::jsonb,
       updated_at = now()
     WHERE id = ${row.id}::uuid AND status = 'preview_review'
   `;
+  if (decision === 'changes' && reason) {
+    const { notifyVideoProduceRevise } = await import('./bot-notify');
+    await notifyVideoProduceRevise(env, row.brand_id, {
+      id: row.id, title: row.title, revision, reason: reason.slice(0, 500),
+    }).catch((e) => console.error('[video] 製作退回通知失敗', e));
+  }
 }
 
 export async function deleteOutput(env: Env, row: OutputRow): Promise<void> {

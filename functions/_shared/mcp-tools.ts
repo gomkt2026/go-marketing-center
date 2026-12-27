@@ -1146,9 +1146,10 @@ export async function callMcpTool(
       }
       return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：已核准，但已達回覆上限，還沒發送。${capIssue}` } };
     }
-    const sent = await publishReplyTarget(env, { targetId: reply.id, reviewedByUserId: user.id, replyTextOverride: text(args.reply_text, 500) || undefined });
-    if (!sent.ok) return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：${sent.error ?? '發送失敗'}` } };
-    return { ok: true, brandSlug: reply.slug, payload: { summary: `${mark}：已發送`, permalink: sent.replyPermalink ?? null } };
+    const { handoffApprovedReply } = await import('./reply-handoff');
+    const sent = await handoffApprovedReply(env, { brandId: reply.brand_id, targetId: reply.id, userId: user.id, replyText: text(args.reply_text, 500) || undefined });
+    if (!sent.ok) return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：${sent.error ?? '沒有交給海巡專員'}` } };
+    return { ok: true, brandSlug: reply.slug, payload: { summary: `${mark}：${sent.detail}` } };
   }
 
   if (name === 'list_pending_posts' || name === 'approve_and_schedule_post' || name === 'reject_or_revise_post' || name === 'replace_pending_post' || name === 'update_pending_post') {

@@ -472,6 +472,17 @@ export async function decidePending(
     await sql`UPDATE pending_confirmations SET scheduled_at = ${item.scheduledAt}::timestamptz WHERE id = ${item.id}::uuid`;
   }
   if (item.kind === 'post') {
+    const when = item.scheduledAt && Date.parse(item.scheduledAt) > Date.now() ? item.scheduledAt : new Date().toISOString();
+    const { postLimitIssue } = await import('./post-limits');
+    const limitIssue = await postLimitIssue(env, item.brandId, when, item.id);
+    if (limitIssue) {
+      await sql`
+        UPDATE pending_confirmations
+        SET status = 'pending', decided_by = NULL, decided_at = NULL, decision_comment = NULL, updated_at = now()
+        WHERE id = ${item.id}::uuid AND status = 'approved'
+      `;
+      return { ok: false, error: limitIssue };
+    }
     try {
       const channel = await brandPublishChannel(env, item.brandId);
       if (channel === 'buffer') {

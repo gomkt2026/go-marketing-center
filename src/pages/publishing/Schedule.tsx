@@ -75,6 +75,34 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
 
   const replaceable = (plan: PlanEntry[] | undefined) => (plan ?? []).filter((p) => p.stage === 'suggested' && p.origin === 'weekly' && !p.edited).length;
 
+  async function fillWeek() {
+    setBusy('fill');
+    setNotice(null);
+    setProblem(null);
+    try {
+      const res = await planApi.fill(slug, dayOf(mondayOf(today, 0)));
+      reload();
+      setNotice(res.created ? `補了 ${res.created} 篇建議，現有行程都保留。` : (res.summary || '這週篇數已經夠了'));
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : '沒有補上，請再試一次');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function saveLimits(patch: { weeklyPlanCount?: number; dailyPostCap?: number; replyDailyLimit?: number }) {
+    try {
+      await planApi.saveLimits(slug, {
+        weeklyPlanCount: patch.weeklyPlanCount ?? data?.weeklyPlanCount ?? 14,
+        dailyPostCap: patch.dailyPostCap ?? data?.dailyPostCap ?? 2,
+        replyDailyLimit: patch.replyDailyLimit ?? data?.replyDailyLimit ?? 5,
+      });
+      reload();
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : '設定沒有存上');
+    }
+  }
+
   /** 看本週或以前時，產的是下一週，產完直接帶過去看 */
   async function generate() {
     const target = Math.max(1, weekOffset);
@@ -151,9 +179,19 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
           <>
             <Button variant="secondary" onClick={() => { setNotice(null); setPlanOpen('new'); }}>新增行程</Button>
             <Button disabled={busy !== null || weekOffset > MAX_AHEAD} onClick={() => void generate()}>{busy === 'generate' ? 'AI 正在排…' : weekOffset > 1 ? '產生這週建議' : '產生下週建議'}</Button>
+            <Button variant="secondary" disabled={busy !== null || weekOffset !== 0} onClick={() => void fillWeek()}>{busy === 'fill' ? '正在補…' : '補足這週建議'}</Button>
           </>
         )}
       />
+
+      {canEdit && data && (
+        <div className="schedule-limits">
+          <label>每週建議篇數 <input type="number" min={1} max={35} value={data.weeklyPlanCount ?? 14} onChange={(e) => void saveLimits({ weeklyPlanCount: Number(e.target.value) })} /></label>
+          <label>每天最多 <input type="number" min={1} max={5} value={data.dailyPostCap ?? 2} onChange={(e) => void saveLimits({ dailyPostCap: Number(e.target.value) })} /> 篇</label>
+          <label>每天海巡 <input type="number" min={0} max={50} value={data.replyDailyLimit ?? 5} onChange={(e) => void saveLimits({ replyDailyLimit: Number(e.target.value) })} /> 則</label>
+          <span className="text-muted">所有平台合計，一篇多平台算一篇。減少篇數不會刪掉現有行程。</span>
+        </div>
+      )}
 
       <div className="review-filters">
         <div className="chip-row" role="group" aria-label="平台">

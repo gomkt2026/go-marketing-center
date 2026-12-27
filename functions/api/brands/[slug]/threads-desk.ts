@@ -430,22 +430,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       hourlyCap: account?.replyHourlyCap ?? 5,
       dailyCap: account?.replyDailyCap ?? 12,
     });
-    if (capIssue) {
-      const { approveReplyForMuse } = await import('../../../_shared/threads-muse-replies');
-      const approved = await approveReplyForMuse(context.env, {
-        brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
-      });
-      if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
-      return ok({ ok: true, status: 'approved', detail: `已核准，但已達回覆上限，還沒發送。${capIssue}` });
-    }
-
-    const published = await publishReplyTarget(context.env, {
-      targetId: target.id,
-      reviewedByUserId: auth.id,
-      replyTextOverride: body.replyText?.trim() || undefined,
+    const { handoffApprovedReply } = await import('../../../_shared/reply-handoff');
+    const handed = await handoffApprovedReply(context.env, {
+      brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
     });
-    if (!published.ok) return error(published.error ?? '發布失敗', published.blocked ? 409 : 500);
-    return ok({ ok: true, status: 'replied', permalink: published.replyPermalink ?? null });
+    if (!handed.ok) return error(handed.error ?? '核准失敗', 400);
+    return ok({ ok: true, status: handed.status, detail: handed.detail });
   }
 
   if (!body.contentId) return error('需要 contentId', 400);

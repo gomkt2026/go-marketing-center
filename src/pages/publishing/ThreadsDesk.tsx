@@ -544,7 +544,7 @@ function ReplyCard({
               replyId: reply.id,
               replyText: draft || reply.replyText || undefined,
             });
-            return res.permalink ? `已發送 ${res.permalink}` : (res.detail ?? '已核准，發送中');
+            return res.detail ?? '已核准，發送中';
           })}
         >
           核准並發送

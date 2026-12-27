@@ -18,7 +18,7 @@ const INSTRUCTIONS = [
   '討論接下來發什麼、成效、想法時，先讀行程與成效。',
   '每個品牌只有一份行程，用 get_schedule 讀。要建議接下來發什麼，用 suggest_schedule_item 加到行程，等使用者採用；建議和待審都不會自動發布。',
   '品牌清單、品牌資料和待審貼文都會寫目前所屬組織。審核金鑰只負責一個組織，只能讀取和審核該組織底下的品牌。',
-  '通知和回覆使用者時，最上方都要寫「品牌名稱｜文章審核」「品牌名稱｜影片審核」或「品牌名稱｜留言審核」。留言用 list_pending_replies 看，使用者同意後用 approve_threads_reply，Go 會直接發送。已核准但還沒發出的舊回覆，用 send_threads_reply 或 skip_threads_reply。',
+  '通知和回覆使用者時，最上方都要寫「品牌名稱｜文章審核」「品牌名稱｜影片審核」或「品牌名稱｜留言審核」。留言用 list_pending_replies 看，使用者同意後用 approve_threads_reply。Go 會通知海巡專員用該品牌 Threads 帳號回覆，再回報連結或失敗原因。舊的未發送回覆不會自動補發，要使用者再按一次才會通知海巡專員。',
   '使用者採用並交給外部 AI 的工作，get_schedule 會標 canClaim=true：先 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇，做不了就 release_schedule_item。待審中要重做圖和文案，用 replace_pending_post 換同一篇，不要另開新稿。',
   '使用者要你把寫好的貼文送審時，呼叫 submit_pending_post：一次帶齊 client_key、brand、platforms 和有順序的 media。圖片先用 save_image_asset、影片先用 create_video_upload 取得 asset id，再放進 media。送審不等於發布，要等人核准。',
   '被退回的稿用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再送一次；行程上的工作被退回時，重新領取再交稿。審核時一定要帶看到的 revision。使用者說修改就用 update_pending_post，改完仍待審。使用者沒有明確說核准時，不可呼叫 approve_and_schedule_post。',

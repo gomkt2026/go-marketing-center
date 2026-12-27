@@ -57,7 +57,15 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     listPlanEntries(context.env, brand.id, from, to),
     lastWeeklyRun(context.env, brand.id, weekStartOf(Date.parse(from))),
   ]);
-  return json({ items, plan: plan.items, unscheduled: plan.unscheduled, weeklyRun, from, to });
+  const limits = await getSql(context.env)`
+    SELECT coalesce(weekly_plan_count, 14) AS weekly_plan_count, coalesce(daily_post_cap, 2) AS daily_post_cap, coalesce(reply_daily_limit, 5) AS reply_daily_limit
+    FROM brands WHERE id = ${brand.id}::uuid
+  `.catch(() => [{ weekly_plan_count: 14, daily_post_cap: 2, reply_daily_limit: 5 }]);
+  const limit = limits[0] as { weekly_plan_count: number; daily_post_cap: number; reply_daily_limit: number };
+  return json({
+    items, plan: plan.items, unscheduled: plan.unscheduled, weeklyRun, from, to,
+    weeklyPlanCount: Number(limit.weekly_plan_count), dailyPostCap: Number(limit.daily_post_cap), replyDailyLimit: Number(limit.reply_daily_limit),
+  });
   } catch (e) {
     return failLoad('schedule', e);
   }

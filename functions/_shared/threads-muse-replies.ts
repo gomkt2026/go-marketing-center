@@ -124,7 +124,7 @@ export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: 
       'submit 之後一律進 GO 待審核，不要自己 publish。',
       `近 24 小時還可發 ${slotsRemaining24h} 則（上限 ${dailyCap}）。若已達上限，GO 會警示，已核准的稿先留著。`,
       '回覆不可有連結、優惠、私訊我、系統測試句。',
-      'GO 核准後，再呼叫 list_approved_threads_replies，逐則 publish_threads_reply。',
+      'GO 核准後會通知海巡專員。用這個品牌的 Threads 帳號回覆，再 report_threads_reply 回報連結或失敗原因。',
     ],
   };
 }
@@ -241,9 +241,10 @@ export async function musePublishReply(
   if (status === 'replied') return { ok: false, error: '這則已經回覆過了' };
   if (status !== 'approved' && status !== 'failed') return { ok: false, error: '這則還沒經 GO 核准，先不要發' };
 
-  const result = await publishReplyTarget(env, { targetId, account });
-  if (!result.ok) return { ok: false, error: result.error };
-  return { ok: true, permalink: result.replyPermalink ?? null };
+  const { handoffApprovedReply } = await import('./reply-handoff');
+  const handed = await handoffApprovedReply(env, { brandId, targetId });
+  if (!handed.ok) return { ok: false, error: handed.error };
+  return { ok: true, permalink: null };
 }
 
 export async function savePatrolSettings(env: Env, brandId: string, input: {
@@ -326,8 +327,8 @@ const MUSE_SCAN_INSTRUCTION = `Threads 熱門回覆（Muse 海巡）：
 1. 呼叫 get_threads_reply_brief 看關鍵字、品牌口吻、海巡時段與 24h 還能發幾則。
 2. 到 Threads 搜尋這些關鍵字的公開貼文，挑值得互動的（不要自家帳號、不要太舊）。
 3. 用 submit_threads_reply_candidates 提交；要回就帶 reply_text。提交後一律等 GO 審核，不要自己 publish。
-4. 之後呼叫 list_approved_threads_replies，只對已核准的稿逐則 publish_threads_reply。
-5. 若 GO 警示已達上限，該則保持已核准，下一時段再發。
+4. 核准後等 GO 通知。用這個品牌的 Threads 帳號回覆，再 report_threads_reply。
+5. 若還沒到發送時間或已達上限，保持已核准，不要重送。
 6. 完成後 report_progress status=done。`;
 
 export async function dispatchMuseThreadsScan(

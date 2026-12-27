@@ -1,16 +1,12 @@
 import type { Env } from './env';
 import { getSql } from './db';
 import { notifyPatrolHandoff, notifyPatrolReplySend } from './bot-notify';
-import { getBrandReplyDailyLimit, getReplyHandoffSince, getReplyQuotaToday, threadsUsernameForBrand } from './reply-limits';
+import { getReplyHandoffSince, threadsUsernameForBrand } from './reply-limits';
 import { reReviewReplyText, revisionTripleMismatch, type ReplyRowVersions } from './reply-revision';
+import { evaluateReplyHandoffGuards, postAgeExpired } from './reply-send-guards';
 
 const LINK = /https?:\/\/|www\./i;
 const PROMO = /優惠|折扣|促銷|限時|下單|購買|私訊我|加賴|line\s*id/i;
-const POST_MAX_AGE_MS = 7 * 24 * 3600_000;
-
-function taipeiHour(now = Date.now()) {
-  return Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Taipei', hour: '2-digit', hourCycle: 'h23' }).format(new Date(now)));
-}
 
 export function replyTextProblem(text: string): string | null {
   if (LINK.test(text)) return '海巡回覆不能放連結';
@@ -33,7 +29,7 @@ function waitDetail(reason: string) {
 /** 核准、立即發送、重試都走這裡：只通知海巡專員，不由 Go 直接回覆。 */
 export async function handoffApprovedReply(
   env: Env,
-  params: { brandId: string; targetId: string; userId?: string | null; replyText?: string },
+  params: { brandId: string; targetId: string; userId?: string | null; replyText?: string; confirmRetry?: boolean },
 ): Promise<{ ok: boolean; error?: string; detail: string; status: string }> {
   const sql = getSql(env);
   const text = params.replyText?.trim() || null;
@@ -44,22 +40,36 @@ export async function handoffApprovedReply(
   const rows = await sql`
     SELECT id, status, reply_text, target_permalink, target_username, target_text, revision,
            approved_at, approved_revision, patrol_notified_revision,
-           claimed_at, created_at
+           claimed_at, created_at, target_timestamp
     FROM threads_reply_targets
     WHERE id = ${params.targetId}::uuid AND brand_id = ${params.brandId}::uuid
     LIMIT 1
   `;
-  const row = rows[0] as ReplyRowVersions & {
-    approved_at: string | null; claimed_at: string | null; created_at: string;
+  let row = rows[0] as ReplyRowVersions & {
+    approved_at: string | null; claimed_at: string | null; created_at: string; target_timestamp: string | null;
   } | undefined;
   if (!row) return { ok: false, error: '找不到這則回覆', detail: '找不到這則回覆', status: 'pending' };
   if (row.status === 'replied') return { ok: false, error: '這則已經發送過了', detail: '這則已經發送過了', status: 'replied' };
   if (row.status === 'expired') return { ok: false, error: '這則已過期', detail: '這則已過期，請重新核准', status: 'expired' };
-  if (row.status === 'pending_confirm') {
-    return { ok: false, error: '待確認是否已發送', detail: '待確認是否已發送，請先向海巡專員確認', status: row.status };
+  if (row.status === 'pending_confirm' && !params.confirmRetry) {
+    return { ok: false, error: '待確認是否已發送', detail: '待確認是否已發送；若確認未發送請按重試', status: row.status };
   }
-  if (row.status === 'sending' && row.claimed_at) {
+  if (params.confirmRetry && (row.status === 'pending_confirm' || row.status === 'failed')) {
+    await sql`
+      UPDATE threads_reply_targets
+      SET status = 'approved', claimed_at = NULL, claimed_by_key_id = NULL,
+          handoff_detail = '已確認重試，準備再次通知海巡', updated_at = now()
+      WHERE id = ${row.id}::uuid AND brand_id = ${params.brandId}::uuid
+    `;
+    row = { ...row, status: 'approved', claimed_at: null };
+  }
+  if (row.status === 'sending' && row.claimed_at && !params.confirmRetry) {
     return { ok: true, detail: '已核准，發送中', status: 'sending' };
+  }
+  if (row.status === 'sending' && row.patrol_notified_revision != null
+    && Number(row.patrol_notified_revision) === Number(row.revision)
+    && !params.confirmRetry) {
+    return { ok: true, detail: '已核准，發送中。海巡可領取', status: 'sending' };
   }
 
   const replyText = text || row.reply_text || '';
@@ -85,7 +95,7 @@ export async function handoffApprovedReply(
     return { ok: false, error: '舊稿不自動通知', detail: '這是上線前的核准，請在 Go 再按一次才會通知海巡', status: 'approved' };
   }
 
-  if (Date.now() - Date.parse(row.created_at) > POST_MAX_AGE_MS) {
+  if (postAgeExpired(row.target_timestamp, row.created_at)) {
     await sql`
       UPDATE threads_reply_targets SET status = 'expired', handoff_detail = '原文已超過 7 天', updated_at = now()
       WHERE id = ${row.id}::uuid
@@ -93,75 +103,32 @@ export async function handoffApprovedReply(
     return { ok: false, error: '原文已過期', detail: '原文已超過 7 天，無法發送', status: 'expired' };
   }
 
-  const paused = await sql`
-    SELECT 1 FROM brand_social_accounts
-    WHERE brand_id = ${params.brandId}::uuid AND platform = 'threads' AND paused LIMIT 1
-  `;
-  if (paused.length) {
-    const d = 'Threads 帳號已暫停，內容先保留';
-    await sql`UPDATE threads_reply_targets SET status = 'approved', handoff_detail = ${d}, updated_at = now() WHERE id = ${row.id}::uuid`;
-    return { ok: true, detail: d, status: 'approved' };
-  }
-
-  const hour = taipeiHour();
-  if (hour < 9 || hour >= 22) {
-    const d = waitDetail('已核准，等待發送。海巡回覆只在台北時間 09:00–22:00 進行');
-    await sql`
-      UPDATE threads_reply_targets
-      SET status = 'approved', reply_text = ${replyText},
-          reviewed_by_user_id = coalesce(${params.userId ?? null}::uuid, reviewed_by_user_id),
-          approved_at = coalesce(approved_at, now()),
-          approved_revision = coalesce(approved_revision, revision),
-          handoff_detail = ${d}, updated_at = now()
-      WHERE id = ${row.id}::uuid AND status IN ('pending', 'approved', 'failed', 'sending')
-    `;
-    return { ok: true, detail: d, status: 'approved' };
-  }
-
-  const { repliedToday, limit } = await getReplyQuotaToday(env, params.brandId);
-  if (limit === 0) {
-    const d = '這個品牌已停止海巡回覆';
-    await sql`UPDATE threads_reply_targets SET status = 'approved', handoff_detail = ${d}, updated_at = now() WHERE id = ${row.id}::uuid`;
-    return { ok: true, detail: d, status: 'approved' };
-  }
-  if (repliedToday >= limit) {
-    const d = `已核准，但今天已達 ${limit} 則上限，內容先保留`;
-    await sql`
-      UPDATE threads_reply_targets
-      SET status = 'approved', reply_text = ${replyText}, approved_at = coalesce(approved_at, now()),
-          approved_revision = coalesce(approved_revision, revision),
-          handoff_detail = ${d}, updated_at = now()
-      WHERE id = ${row.id}::uuid AND status IN ('pending', 'approved', 'failed', 'sending')
-    `;
-    return { ok: true, detail: d, status: 'approved' };
-  }
-  const recent = await sql`
-    SELECT id FROM threads_reply_targets
-    WHERE brand_id = ${params.brandId}::uuid AND status = 'replied' AND replied_at > now() - interval '30 minutes'
-    LIMIT 1
-  `;
-  if (recent.length) {
-    const d = waitDetail('已核准，等待發送。同一品牌兩則回覆至少隔 30 分鐘');
-    await sql`
-      UPDATE threads_reply_targets
-      SET status = 'approved', reply_text = ${replyText}, approved_at = coalesce(approved_at, now()),
-          approved_revision = coalesce(approved_revision, revision),
-          handoff_detail = ${d}, updated_at = now()
-      WHERE id = ${row.id}::uuid AND status IN ('pending', 'approved', 'failed', 'sending')
-    `;
-    return { ok: true, detail: d, status: 'approved' };
-  }
-  if (row.target_username) {
-    const sameAuthor = await sql`
-      SELECT id FROM threads_reply_targets
-      WHERE brand_id = ${params.brandId}::uuid AND status = 'replied'
-        AND lower(target_username) = lower(${row.target_username})
-        AND replied_at > now() - interval '24 hours' AND id <> ${row.id}::uuid
-      LIMIT 1
-    `;
-    if (sameAuthor.length) {
-      return { ok: false, error: '24 小時內已經回覆過這個人', detail: '24 小時內已經回覆過這個人', status: row.status };
+  const guard = await evaluateReplyHandoffGuards(env, params.brandId, {
+    id: row.id,
+    target_username: row.target_username,
+    target_timestamp: row.target_timestamp,
+    created_at: row.created_at,
+  });
+  if (guard) {
+    if (guard.includes('09:00') || guard.includes('30 分鐘') || guard.includes('上限')) {
+      const d = waitDetail(`已核准，等待發送。${guard}`);
+      await sql`
+        UPDATE threads_reply_targets
+        SET status = 'approved', reply_text = ${replyText},
+            reviewed_by_user_id = coalesce(${params.userId ?? null}::uuid, reviewed_by_user_id),
+            approved_at = coalesce(approved_at, now()),
+            approved_revision = coalesce(approved_revision, revision),
+            handoff_detail = ${d}, updated_at = now()
+        WHERE id = ${row.id}::uuid AND status IN ('pending', 'approved', 'failed', 'sending')
+      `;
+      return { ok: true, detail: d, status: 'approved' };
     }
+    if (guard.includes('暫停') || guard.includes('停止海巡')) {
+      const d = guard;
+      await sql`UPDATE threads_reply_targets SET status = 'approved', handoff_detail = ${d}, updated_at = now() WHERE id = ${row.id}::uuid`;
+      return { ok: true, detail: d, status: 'approved' };
+    }
+    return { ok: false, error: guard, detail: guard, status: row.status };
   }
 
   const saved = await sql`
@@ -191,21 +158,23 @@ export async function handoffApprovedReply(
     return { ok: true, detail: d, status: 'approved' };
   }
 
+  const clearClaim = Boolean(params.confirmRetry);
   const primed = await sql`
     UPDATE threads_reply_targets
     SET status = 'sending',
         approved_revision = ${approvedRevision},
-        patrol_notified_revision = NULL,
-        claimed_at = NULL,
-        claimed_by_key_id = NULL,
+        patrol_notified_revision = ${revision},
+        claimed_at = CASE WHEN ${clearClaim} THEN NULL ELSE claimed_at END,
+        claimed_by_key_id = CASE WHEN ${clearClaim} THEN NULL ELSE claimed_by_key_id END,
         handoff_detail = '正在通知海巡專員',
         updated_at = now()
     WHERE id = ${row.id}::uuid AND brand_id = ${params.brandId}::uuid
       AND revision = ${revision} AND approved_revision = ${approvedRevision}
+      AND (${clearClaim} OR claimed_at IS NULL)
     RETURNING id
   `;
   if (!primed.length) {
-    return { ok: false, error: '版本已變更', detail: '內容版本已變更，請重新核准', status: row.status };
+    return { ok: false, error: '版本已變更或仍被領取中', detail: '內容版本已變更，或海巡已領取。若要重試請先確認未發送', status: row.status };
   }
 
   const notified = await notifyPatrolReplySend(env, params.brandId, {
@@ -215,7 +184,7 @@ export async function handoffApprovedReply(
     await sql`
       UPDATE threads_reply_targets
       SET status = 'approved', patrol_notified_revision = NULL, handoff_detail = '海巡專員通知傳送失敗，可稍後重試'
-      WHERE id = ${row.id}::uuid
+      WHERE id = ${row.id}::uuid AND claimed_at IS NULL
     `;
     await notifyPatrolHandoff(env, params.brandId, {
       id: row.id, replyText, permalink: row.target_permalink, reason: '海巡專員通知傳送失敗',
@@ -225,8 +194,7 @@ export async function handoffApprovedReply(
 
   await sql`
     UPDATE threads_reply_targets
-    SET patrol_notified_revision = ${revision},
-        handoff_detail = '已通知海巡專員',
+    SET handoff_detail = '已通知海巡專員',
         updated_at = now()
     WHERE id = ${row.id}::uuid
   `;
@@ -252,17 +220,24 @@ export async function claimReplyForPatrol(
   }
   const cur = await sql`
     SELECT id, status, claimed_at, revision, approved_revision, patrol_notified_revision,
-           reply_text, target_username, target_text, target_permalink
+           reply_text, target_username, target_text, target_permalink, target_timestamp, created_at
     FROM threads_reply_targets
     WHERE id = ${targetId}::uuid AND brand_id = ${brandId}::uuid LIMIT 1
   `;
-  const row = cur[0] as ReplyRowVersions | undefined;
+  const row = cur[0] as ReplyRowVersions & { target_timestamp: string | null; created_at: string } | undefined;
   if (!row) return { ok: false, error: '找不到這則回覆' };
   if (row.status === 'replied') return { ok: false, error: '這則已經發送過了' };
   if (row.claimed_at) return { ok: false, error: '這則已經被領取過了' };
   if (row.status !== 'sending') return { ok: false, error: '這則還沒進入發送中，請等 Go 通知海巡專員' };
   const mismatch = revisionTripleMismatch(row, notifyRevision);
   if (mismatch) return { ok: false, error: mismatch };
+  const guard = await evaluateReplyHandoffGuards(env, brandId, {
+    id: row.id,
+    target_username: row.target_username,
+    target_timestamp: row.target_timestamp,
+    created_at: row.created_at,
+  });
+  if (guard) return { ok: false, error: guard };
 
   const claimed = await sql`
     UPDATE threads_reply_targets
@@ -316,4 +291,4 @@ export async function reportPatrolReply(
   return rows.length ? { ok: true } : { ok: false, error: '這則不是待發送，或已經記錄過了' };
 }
 
-export { threadsUsernameForBrand, getBrandReplyDailyLimit, getReplyQuotaToday };
+export { threadsUsernameForBrand };

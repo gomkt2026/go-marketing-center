@@ -196,7 +196,9 @@ export function ThreadsReplies() {
     setBusyId(target.id);
     setMessage(null);
     try {
-      const res = await api.actThreadReply(slug, { id: target.id, action, replyText });
+      const res = await api.actThreadReply(slug, {
+        id: target.id, action, replyText, revision: target.revision ?? 1,
+      });
       setMessage(action === 'approve'
         ? (res.detail ?? '已核准，發送中')
         : '已略過這則貼文');

@@ -209,7 +209,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!brand) return error('Brand not found', 404);
 
   const body = await context.request.json() as {
-    id?: string; action?: string; replyText?: string; autoReply?: boolean;
+    id?: string; action?: string; replyText?: string; revision?: number; autoReply?: boolean;
     postId?: string; permalink?: string; username?: string; text?: string; keyword?: string;
     canPatrol?: boolean; patrolTimes?: string[]; patrolDailyCount?: number; patrolKeywords?: string[];
     replyDailyCap?: number; replyHourlyCap?: number;
@@ -405,7 +405,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const target = rows[0] as { id: string; status: string } | undefined;
     if (!target) return error('找不到這則回覆目標', 404);
     if (target.status === 'replied') return error('這則已經發布過了', 400);
-    if (target.status !== 'approved' && target.status !== 'failed') return error('這則還沒核准，不能發送', 400);
+    const confirmRetry = target.status === 'pending_confirm' || target.status === 'failed';
+    if (!confirmRetry && target.status !== 'approved' && target.status !== 'failed') {
+      return error('這則還沒核准，不能發送', 400);
+    }
     const account = await getThreadsAccount(context.env, brand.id);
     const quota = await getReplyQuotaState(context.env, brand.id);
     const capIssue = replyQuotaIssue({
@@ -413,7 +416,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       hourlyCap: account?.replyHourlyCap ?? 5, dailyCap: account?.replyDailyCap ?? 15,
     });
     const { handoffApprovedReply } = await import('../../../_shared/reply-handoff');
-    const sent = await handoffApprovedReply(context.env, { brandId: brand.id, targetId: target.id, userId: auth.id });
+    const sent = await handoffApprovedReply(context.env, {
+      brandId: brand.id, targetId: target.id, userId: auth.id, confirmRetry,
+    });
     if (!sent.ok) return error(sent.error ?? '沒有交給海巡專員', 409);
     return json({ ok: true, status: sent.status, detail: sent.detail });
   }
@@ -424,20 +429,29 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   const sql = getSql(context.env);
   const rows = await sql`
-    SELECT id, status FROM threads_reply_targets
+    SELECT id, status, coalesce(revision, 1) AS revision FROM threads_reply_targets
     WHERE id = ${body.id}::uuid AND brand_id = ${brand.id}::uuid
     LIMIT 1
   `;
   if (!rows.length) return error('找不到這則回覆目標', 404);
-  const target = rows[0] as { id: string; status: string };
+  const target = rows[0] as { id: string; status: string; revision: number };
   if (target.status === 'replied') return error('這則已經發布過了', 400);
+  const wantRevision = typeof body.revision === 'number' ? body.revision : Number(body.revision);
+  if (!Number.isInteger(wantRevision) || wantRevision < 1) {
+    return error('請重新整理後再操作，內容可能已改過', 409);
+  }
+  if (Number(target.revision) !== wantRevision) {
+    return error('這則內容已改過，請重新整理', 409);
+  }
 
   if (body.action === 'skip') {
-    await sql`
+    const skipped = await sql`
       UPDATE threads_reply_targets
-      SET status = 'skipped', reviewed_by_user_id = ${auth.id}::uuid
-      WHERE id = ${target.id}::uuid
+      SET status = 'skipped', reviewed_by_user_id = ${auth.id}::uuid, updated_at = now()
+      WHERE id = ${target.id}::uuid AND revision = ${wantRevision} AND status NOT IN ('replied', 'skipped')
+      RETURNING id
     `;
+    if (!skipped.length) return error('這則已處理過或版本已變更', 409);
     await logActivity(context.env, {
       brandId: brand.id,
       actorType: 'user',
@@ -458,6 +472,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     dailyCap: account?.replyDailyCap ?? 15,
   });
   const { handoffApprovedReply } = await import('../../../_shared/reply-handoff');
+  if (target.status === 'pending') {
+    const { approveReplyForMuse } = await import('../../../_shared/threads-muse-replies');
+    const approved = await approveReplyForMuse(context.env, {
+      brandId: brand.id, targetId: target.id, userId: auth.id,
+      replyText: body.replyText, revision: wantRevision,
+    });
+    if (!approved.ok) return error(approved.error ?? '無法核准', 400);
+  }
   const handed = await handoffApprovedReply(context.env, {
     brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
   });

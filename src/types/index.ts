@@ -737,6 +737,7 @@ export interface ThreadsReplyTarget {
   replyPermalink?: string | null;
   repliedAt?: string | null;
   errorMessage?: string | null;
+  revision?: number;
   createdAt: string;
 }
 

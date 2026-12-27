@@ -1137,6 +1137,7 @@ export const api = {
     id?: string;
     action: 'approve' | 'skip' | 'send' | 'scan' | 'set-auto-reply' | 'demo-reply' | 'generate-reply' | 'save-patrol';
     replyText?: string;
+    revision?: number;
     autoReply?: boolean;
     canPatrol?: boolean;
     patrolTimes?: string[];

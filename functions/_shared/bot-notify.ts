@@ -164,6 +164,37 @@ async function postWebhook(url: string, auth: string, payload: Record<string, un
   }
 }
 
+async function syncPatrolReplyAfterNotice(
+  env: Env,
+  brandId: string,
+  payload: Record<string, unknown>,
+  sent: boolean,
+): Promise<void> {
+  if (payload.event !== 'reply_send' || !payload.replyId) return;
+  const replyId = String(payload.replyId);
+  const revision = Number(payload.revision ?? 0);
+  if (!Number.isInteger(revision) || revision < 1) return;
+  const sql = getSql(env);
+  if (sent) {
+    await sql`
+      UPDATE threads_reply_targets
+      SET patrol_notified_revision = ${revision},
+          handoff_detail = '已通知海巡專員',
+          status = CASE WHEN status IN ('approved', 'failed') THEN 'sending' ELSE status END,
+          updated_at = now()
+      WHERE id = ${replyId}::uuid AND brand_id = ${brandId}::uuid
+    `;
+    return;
+  }
+  await sql`
+    UPDATE threads_reply_targets
+    SET status = 'approved', patrol_notified_revision = NULL,
+        handoff_detail = '海巡專員通知傳送失敗，排程會重試'
+    WHERE id = ${replyId}::uuid AND brand_id = ${brandId}::uuid
+      AND status = 'sending' AND claimed_at IS NULL
+  `;
+}
+
 async function deliver(env: Env, noticeId: string): Promise<void> {
   const sql = getSql(env);
   const rows = await sql`
@@ -182,6 +213,9 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
   const error = dest ? await postWebhook(dest.url, dest.auth, notice.payload) : miss;
   if (!error) {
     await sql`UPDATE bot_notices SET status = 'sent', sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${notice.id}::uuid`;
+    if (notice.kind === 'patrol') {
+      await syncPatrolReplyAfterNotice(env, notice.brand_id, notice.payload, true);
+    }
     return;
   }
   const waitMin = Math.min(60, 2 ** Math.min(notice.attempts, 5));
@@ -191,6 +225,9 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
         next_retry_at = now() + make_interval(mins => ${waitMin}::int), updated_at = now()
     WHERE id = ${notice.id}::uuid AND status <> 'sent'
   `;
+  if (notice.kind === 'patrol' && notice.attempts >= 8) {
+    await syncPatrolReplyAfterNotice(env, notice.brand_id, notice.payload, false);
+  }
 }
 
 /** 同一個版本已經通知過就不再送。 */
@@ -405,10 +442,21 @@ export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
     ON CONFLICT (kind, entity_id, version_key) DO NOTHING
     RETURNING id
   `;
-  if (!rows[0]) return true;
-  await deliver(env, (rows[0] as { id: string }).id);
-  const check = await getSql(env)`SELECT status, last_error FROM bot_notices WHERE id = ${(rows[0] as { id: string }).id}::uuid`;
-  const st = check[0] as { status?: string; last_error?: string | null } | undefined;
+  let noticeId = (rows[0] as { id: string } | undefined)?.id;
+  if (!noticeId) {
+    const existing = await getSql(env)`
+      SELECT id, status FROM bot_notices
+      WHERE kind = 'patrol' AND entity_id = ${reply.id}::uuid AND version_key = ${`send:${reply.revision}`}
+      LIMIT 1
+    `;
+    const ex = existing[0] as { id: string; status: string } | undefined;
+    if (!ex) return false;
+    if (ex.status === 'sent') return true;
+    noticeId = ex.id;
+  }
+  await deliver(env, noticeId);
+  const check = await getSql(env)`SELECT status FROM bot_notices WHERE id = ${noticeId}::uuid`;
+  const st = check[0] as { status?: string } | undefined;
   return st?.status === 'sent';
 }
 

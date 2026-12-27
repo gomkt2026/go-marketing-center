@@ -201,6 +201,22 @@ export async function ingestMuseReplyCandidates(
             WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text THEN NULL
             ELSE threads_reply_targets.approved_at
           END,
+          approved_revision = CASE
+            WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text THEN NULL
+            ELSE threads_reply_targets.approved_revision
+          END,
+          patrol_notified_revision = CASE
+            WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text THEN NULL
+            ELSE threads_reply_targets.patrol_notified_revision
+          END,
+          claimed_at = CASE
+            WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text THEN NULL
+            ELSE threads_reply_targets.claimed_at
+          END,
+          claimed_by_key_id = CASE
+            WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text THEN NULL
+            ELSE threads_reply_targets.claimed_by_key_id
+          END,
           updated_at = now()
         WHERE threads_reply_targets.status IN ('pending', 'failed', 'skipped', 'approved')
         RETURNING id, status, revision
@@ -269,6 +285,14 @@ export async function musePublishReply(
   return { ok: true, permalink: null };
 }
 
+export async function getPatrolSearchDriver(env: Env, brandId: string): Promise<'go' | 'agent'> {
+  const rows = await getSql(env)`
+    SELECT coalesce(patrol_search_driver, 'agent') AS d FROM brands WHERE id = ${brandId}::uuid LIMIT 1
+  `;
+  const d = (rows[0] as { d?: string } | undefined)?.d;
+  return d === 'go' ? 'go' : 'agent';
+}
+
 export async function savePatrolSettings(env: Env, brandId: string, input: {
   canPatrol?: boolean;
   patrolTimes?: string[];
@@ -276,6 +300,7 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
   patrolKeywords?: string[];
   replyDailyCap?: number;
   replyHourlyCap?: number;
+  patrolSearchDriver?: 'go' | 'agent';
 }): Promise<void> {
   await ensureMusePatrolSchema(env);
   const sql = getSql(env);
@@ -305,10 +330,16 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
       reply_hourly_cap = COALESCE(${input.replyHourlyCap != null ? Math.max(0, Math.min(999, Math.round(input.replyHourlyCap))) : null}, reply_hourly_cap)
     WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary
   `;
+  if (input.patrolSearchDriver === 'go' || input.patrolSearchDriver === 'agent') {
+    await sql`
+      UPDATE brands SET patrol_search_driver = ${input.patrolSearchDriver}, updated_at = now()
+      WHERE id = ${brandId}::uuid
+    `;
+  }
 }
 
 export async function approveReplyForMuse(env: Env, params: {
-  brandId: string; targetId: string; userId?: string | null; replyText?: string;
+  brandId: string; targetId: string; userId?: string | null; replyText?: string; revision?: number;
 }): Promise<{ ok: boolean; error?: string }> {
   const sql = getSql(env);
   const text = params.replyText?.trim() || null;
@@ -322,17 +353,25 @@ export async function approveReplyForMuse(env: Env, params: {
   `;
   const row = cur[0] as { status: string; reply_text: string | null; revision: number } | undefined;
   if (!row || row.status !== 'pending') return { ok: false, error: '這則目前不能核准' };
+  if (params.revision !== undefined && Number(row.revision) !== params.revision) {
+    return { ok: false, error: '內容已改過，請重新看過再核准' };
+  }
   const textChanged = Boolean(text && text !== (row.reply_text ?? '').trim());
+  const lockRevision = params.revision ?? Number(row.revision);
   const rows = await sql`
     UPDATE threads_reply_targets
     SET status = 'approved',
         reply_text = COALESCE(${text}, reply_text),
         revision = CASE WHEN ${textChanged} THEN revision + 1 ELSE revision END,
+        approved_revision = CASE WHEN ${textChanged} THEN revision + 1 ELSE revision END,
         reviewed_by_user_id = ${params.userId ?? null}::uuid,
         approved_at = now(),
+        patrol_notified_revision = NULL,
+        claimed_at = NULL,
+        claimed_by_key_id = NULL,
         updated_at = now()
     WHERE id = ${params.targetId}::uuid AND brand_id = ${params.brandId}::uuid
-      AND status = 'pending'
+      AND status = 'pending' AND revision = ${lockRevision}
     RETURNING id
   `;
   if (!rows.length) return { ok: false, error: '這則目前不能核准' };
@@ -351,6 +390,8 @@ export type MuseApprovedReplyRow = {
   status: string;
   approved_at: string | null;
   revision: number;
+  approved_revision: number | null;
+  patrol_notified_revision: number | null;
   brand_slug: string;
   brand_name: string;
   organization_slug: string | null;
@@ -363,6 +404,7 @@ export async function listApprovedMuseReplies(env: Env, brandId: string): Promis
   const rows = await sql`
     SELECT t.id, t.target_post_id, t.target_permalink, t.target_username, t.target_text, t.reply_text,
            t.source_keyword, t.updated_at, t.status, t.approved_at, coalesce(t.revision, 1) AS revision,
+           t.approved_revision, t.patrol_notified_revision,
            b.slug AS brand_slug, b.name AS brand_name,
            o.slug AS organization_slug, o.name AS organization_name,
            a.account_name AS threads_username
@@ -394,6 +436,8 @@ export function mapApprovedReplyForAgent(row: MuseApprovedReplyRow) {
     status: row.status,
     approvedAt: row.approved_at,
     revision: row.revision,
+    approvedRevision: row.approved_revision,
+    patrolNotifiedRevision: row.patrol_notified_revision,
   };
 }
 
@@ -471,7 +515,7 @@ export async function dispatchDueMusePatrols(env: Env): Promise<number> {
       AND c.agent = CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
       AND c.enabled AND NOT c.paused AND c.can_patrol
     LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
-    WHERE b.is_active = true
+    WHERE b.is_active = true AND coalesce(b.patrol_search_driver, 'agent') = 'agent'
   ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null; agent: string }>;
   const now = taipeiParts();
   let dispatched = 0;

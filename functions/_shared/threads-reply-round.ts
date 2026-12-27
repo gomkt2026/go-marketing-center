@@ -9,7 +9,7 @@ import {
 } from './threads-replies';
 import { logActivity } from './activity';
 import { fetchGoogleTrendsTW } from './sources';
-import { dispatchMuseThreadsScan } from './threads-muse-replies';
+import { getPatrolSearchDriver } from './threads-muse-replies';
 
 // ============================================================================
 // 單一品牌 Threads 回覆輪:搜尋 → AI 挑文寫回覆 → 入庫 →(可)自動發布
@@ -178,6 +178,13 @@ export async function processBrandReplyRound(env: Env, params: {
   mode?: 'cron' | 'manual';
 }): Promise<BrandReplyRoundResult> {
   const mode = params.mode ?? 'cron';
+  const searchDriver = await getPatrolSearchDriver(env, params.brandId);
+  if (searchDriver === 'agent') {
+    const detail = mode === 'manual'
+      ? '此品牌由海巡專員／執行端搜尋，請用「立即掃文」排任務或等排程派單'
+      : '此品牌由海巡專員／執行端搜尋，GO 不自動 keyword 搜尋';
+    return emptyResult({ status: 'muse_scan', detail, counted: false });
+  }
   const account = await getThreadsAccount(env, params.brandId);
   if (!account) {
     const detail = '品牌尚未連接可用的 Threads 帳號';
@@ -298,12 +305,6 @@ export async function processBrandReplyRound(env: Env, params: {
       ? `關鍵字「${keywords.join('、')}」沒有搜到貼文。token 可能缺少 threads_keyword_search,或 App 還在開發模式。`
       : '本輪未執行搜尋';
     console.log(`[replies] ${params.brandSlug} ${detail}`);
-    const muse = await dispatchMuseThreadsScan(env, {
-      brandId: params.brandId, brandSlug: params.brandSlug, brandName: params.brandName,
-    });
-    if (muse.dispatched) {
-      return publishIfEnabled(0, 'muse_scan', `${detail}；${muse.detail}`);
-    }
     return publishIfEnabled(0, 'blocked_search', detail);
   }
 
@@ -339,14 +340,6 @@ export async function processBrandReplyRound(env: Env, params: {
       ? `搜到 ${found.length} 則都是自己的帳號 @${account.username}。Meta 規定 threads_keyword_search 未過 App Review 前只能搜自己的文,自動回覆佇列會是空的。`
       : `搜到 ${found.length} 則,過濾後沒有可回覆的公開文(太舊、已處理、作者冷卻或是回覆串)。`;
     console.log(`[replies] ${params.brandSlug} ${detail}`);
-    if (!canSearchPublic) {
-      const muse = await dispatchMuseThreadsScan(env, {
-        brandId: params.brandId, brandSlug: params.brandSlug, brandName: params.brandName,
-      });
-      if (muse.dispatched) {
-        return publishIfEnabled(0, 'muse_scan', `${detail}；${muse.detail}`);
-      }
-    }
     return publishIfEnabled(0, canSearchPublic ? 'empty' : 'blocked_search', detail);
   }
 

@@ -431,16 +431,15 @@ export async function decidePending(
         }).catch((e) => console.error('[plan] 產稿通知失敗', e));
       } else if (params.comment) {
         const isVideo = Boolean(decided.videoKind) || (decided.media ?? []).some((m) => m.kind === 'video');
-        if (isVideo) {
-          const { notifyContentRevise } = await import('./bot-notify');
-          await notifyContentRevise(env, params.brandId, {
-            id: decided.id,
-            title: decided.title,
-            revision: decided.revision,
-            reason: params.comment,
-            kind: 'video',
-          }).catch((e) => console.error('[plan] 影片退回通知失敗', e));
-        }
+        const { notifyContentRevise } = await import('./bot-notify');
+        await notifyContentRevise(env, params.brandId, {
+          id: decided.id,
+          title: decided.title,
+          revision: decided.revision,
+          reason: params.comment,
+          kind: isVideo ? 'video' : decided.kind,
+          originalBody: decided.body?.slice(0, 2000) ?? null,
+        }).catch((e) => console.error('[pending] 退回製作通知失敗', e));
       }
     }
     await notifyGrokbotWebhook(env, params.brandId, {

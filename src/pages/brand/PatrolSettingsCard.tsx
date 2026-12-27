@@ -25,8 +25,8 @@ function buildMusePatrolPrompt(params: {
     '1. 呼叫 GO 的 list_tasks。',
     '2. 若有「Threads 海巡回覆」任務，就 claim_task，並依任務說明完成。',
     '3. 搜尋公開貼文時，優先用這些關鍵字：' + (params.keywords.join('、') || '依 get_threads_reply_brief 回傳的關鍵字') + '。',
-    '4. 寫好的回覆先拿給品牌主看。同意後用 decide_threads_reply 寫回 GO；品牌主也可以直接在 GO 留言紀錄審。',
-    '5. 同一則只確認一次。核准後再呼叫 list_approved_threads_replies，逐則 publish_threads_reply。不要自己決定發不發。',
+    '4. 寫好的回覆先拿給品牌主看。你不能核准；品牌主同意後由審核 bot 用 approve_threads_reply（須 revision），或直接在 GO 審。',
+    '5. 只能略過 pending 時用 decide_threads_reply（decision=skip，須 revision）。核准後 list_approved_threads_replies，逐則 publish_threads_reply（須通知上的 revision）。',
     '6. 沒有任務就安靜結束，不要傳訊息給我，也不要重講一次。',
     '',
     '不要搜尋無關內容，不要自己發布未核准的回覆。',
@@ -74,6 +74,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
     keywords: '',
     dailyCap: 12,
     hourlyCap: 5,
+    searchDriver: 'agent' as 'go' | 'agent',
   });
 
   useEffect(() => {
@@ -85,6 +86,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
       keywords: (data.patrolKeywords ?? []).join('、'),
       dailyCap: data.replyDailyCap,
       hourlyCap: data.replyHourlyCap,
+      searchDriver: data.patrolSearchDriver === 'go' ? 'go' : 'agent',
     });
   }, [data, editing]);
 
@@ -106,6 +108,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
         patrolKeywords: draft.keywords.split(/[、,，]/).map((s) => s.trim()).filter(Boolean),
         replyDailyCap: draft.dailyCap,
         replyHourlyCap: draft.hourlyCap,
+        patrolSearchDriver: draft.searchDriver,
       });
       setNotice(res.detail ?? '已儲存海巡設定');
       setEditing(false);
@@ -163,6 +166,8 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           <dd style={{ margin: 0 }}>{(data.patrolTimes ?? ['10:00', '16:00']).join('、')}（台灣時間）</dd>
           <dt style={{ color: 'var(--color-text-muted)' }}>關鍵字</dt>
           <dd style={{ margin: 0 }}>{(data.patrolKeywords ?? []).join('、') || '尚未設定'}</dd>
+          <dt style={{ color: 'var(--color-text-muted)' }}>公開搜尋</dt>
+          <dd style={{ margin: 0 }}>{data.patrolSearchDriver === 'go' ? '由 GO 關鍵字搜尋' : '由海巡專員／執行端搜尋'}</dd>
           <dt style={{ color: 'var(--color-text-muted)' }}>回覆上限</dt>
           <dd style={{ margin: 0 }}>每小時 {data.replyHourlyCap > 0 ? `${data.replyHourlyCap} 則` : '不限制'} · 每天 {data.replyDailyCap > 0 ? `${data.replyDailyCap} 則` : '不限制'}</dd>
         </dl>
@@ -184,6 +189,25 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           <label>關鍵字（頓號或逗號分隔）
             <input value={draft.keywords} onChange={(e) => setDraft((d) => ({ ...d, keywords: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
           </label>
+          <fieldset style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 12px', margin: 0 }}>
+            <legend style={{ fontSize: 13, padding: '0 4px' }}>誰負責搜尋公開貼文？</legend>
+            <label style={{ display: 'block', marginBottom: 6 }}>
+              <input
+                type="radio"
+                name="patrol-search-driver"
+                checked={draft.searchDriver === 'go'}
+                onChange={() => setDraft((d) => ({ ...d, searchDriver: 'go' }))}
+              /> GO 關鍵字搜尋（排程與「立即掃文」都由 GO 執行）
+            </label>
+            <label style={{ display: 'block' }}>
+              <input
+                type="radio"
+                name="patrol-search-driver"
+                checked={draft.searchDriver === 'agent'}
+                onChange={() => setDraft((d) => ({ ...d, searchDriver: 'agent' }))}
+              /> 海巡專員／執行端搜尋（GO 只派任務，不重複搜尋）
+            </label>
+          </fieldset>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <label>每小時上限 <input type="number" min={0} max={999} value={draft.hourlyCap} onChange={(e) => setDraft((d) => ({ ...d, hourlyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>
             <label>每天上限 <input type="number" min={0} max={999} value={draft.dailyCap} onChange={(e) => setDraft((d) => ({ ...d, dailyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>

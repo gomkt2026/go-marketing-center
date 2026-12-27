@@ -14,6 +14,7 @@ import {
   approveReplyForMuse,
   ensureMusePatrolSchema,
   getMuseReplyConnector,
+  getPatrolSearchDriver,
   normalizePatrolKeywords,
   normalizePatrolTimes,
   savePatrolSettings,
@@ -130,6 +131,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const patrolDailyCount = Math.max(1, Math.min(6, Number((acc as { patrol_daily_count?: number }).patrol_daily_count ?? 2) || 2));
   const patrolTimes = normalizePatrolTimes((acc as { patrol_times?: string[] }).patrol_times, patrolDailyCount);
   const patrolKeywords = normalizePatrolKeywords((acc as { patrol_keywords?: string[] }).patrol_keywords, slug, brand.name);
+  const patrolSearchDriver = await getPatrolSearchDriver(context.env, brand.id);
   const autoReplyReady = hasThreadsAccount && (canSearchPublic === true || museReplyReady) && quota.failedRecent === 0;
 
   const baseHits = lastScan?.hits ?? [];
@@ -194,6 +196,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     patrolTimes,
     patrolDailyCount,
     patrolKeywords,
+    patrolSearchDriver,
   });
 };
 
@@ -210,6 +213,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     postId?: string; permalink?: string; username?: string; text?: string; keyword?: string;
     canPatrol?: boolean; patrolTimes?: string[]; patrolDailyCount?: number; patrolKeywords?: string[];
     replyDailyCap?: number; replyHourlyCap?: number;
+    patrolSearchDriver?: 'go' | 'agent';
   };
 
   if (body.action === 'save-patrol') {
@@ -221,13 +225,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       patrolKeywords: body.patrolKeywords,
       replyDailyCap: body.replyDailyCap,
       replyHourlyCap: body.replyHourlyCap,
+      patrolSearchDriver: body.patrolSearchDriver,
     });
     return json({ ok: true, status: 'saved', detail: '已儲存 Threads 海巡設定' });
   }
 
   if (body.action === 'scan') {
-    const muse = await getMuseReplyConnector(context.env, brand.id);
-    if (muse) {
+    const driver = await getPatrolSearchDriver(context.env, brand.id);
+    if (driver === 'agent') {
+      const muse = await getMuseReplyConnector(context.env, brand.id);
+      if (!muse) {
+        return error('已選「海巡專員／執行端搜尋」，請先在整合設定連接海巡執行端', 400);
+      }
       const { dispatchMuseThreadsScan } = await import('../../../_shared/threads-muse-replies');
       const dispatched = await dispatchMuseThreadsScan(context.env, {
         brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,

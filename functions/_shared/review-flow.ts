@@ -253,13 +253,30 @@ export async function submitReviewDecision(
   contentId: string,
   decision: 'approve' | 'reject' | 'revise',
   comment?: string,
+  revision?: number,
 ): Promise<{ ok: boolean; error?: string }> {
+  if (revision === undefined || !Number.isInteger(revision) || revision < 1) {
+    return { ok: false, error: '請帶上你看到的 content revision（版本號）' };
+  }
   const sql = getSql(env);
   const rows = await sql`
-    SELECT id, status FROM contents WHERE id = ${contentId}::uuid AND brand_id = ${brandId}::uuid
+    SELECT c.id, c.status, c.title,
+           coalesce(cv.version_number, 1) AS content_revision,
+           left(cv.body, 2000) AS body_preview
+    FROM contents c
+  LEFT JOIN LATERAL (
+      SELECT version_number, body FROM content_versions
+      WHERE content_id = c.id ORDER BY version_number DESC LIMIT 1
+    ) cv ON true
+    WHERE c.id = ${contentId}::uuid AND c.brand_id = ${brandId}::uuid
   `;
-  const content = rows[0] as { id: string; status: string } | undefined;
+  const content = rows[0] as {
+    id: string; status: string; title: string | null; content_revision: number; body_preview: string | null;
+  } | undefined;
   if (!content) return { ok: false, error: '找不到這篇貼文' };
+  if (Number(content.content_revision) !== revision) {
+    return { ok: false, error: '內容版本已變更，請重新讀取再決定' };
+  }
   if (content.status !== 'pending_review' && content.status !== 'needs_revision') {
     return { ok: false, error: `目前狀態是 ${content.status}，不能再審` };
   }
@@ -275,6 +292,17 @@ export async function submitReviewDecision(
     SET status = 'done', updated_at = now(), completed_at = now()
     WHERE content_id = ${contentId}::uuid AND kind = 'review' AND status NOT IN ('cancelled', 'done')
   `;
+  if (decision === 'revise' && comment?.trim()) {
+    const { notifyContentRevise } = await import('./bot-notify');
+    await notifyContentRevise(env, brandId, {
+      id: contentId,
+      title: content.title,
+      revision,
+      reason: comment.trim(),
+      kind: 'post',
+      originalBody: content.body_preview,
+    }).catch(() => undefined);
+  }
   return { ok: true };
 }
 

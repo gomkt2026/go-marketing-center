@@ -6,6 +6,8 @@ interface UseAsyncDataResult<T> {
   loading: boolean;
   error: string | null;
   reload: () => void;
+  /** 背景更新：不進入全頁載入、錯誤時保留既有資料 */
+  reloadQuiet: () => void;
 }
 
 export function useAsyncData<T>(
@@ -17,18 +19,28 @@ export function useAsyncData<T>(
   const [error, setError] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const cancelledRef = useRef(false);
+  const quietNextRef = useRef(false);
 
-  const reload = useCallback(() => setTick((n) => n + 1), []);
+  const reload = useCallback(() => {
+    quietNextRef.current = false;
+    setTick((n) => n + 1);
+  }, []);
+  const reloadQuiet = useCallback(() => {
+    quietNextRef.current = true;
+    setTick((n) => n + 1);
+  }, []);
   const depsRef = useRef(deps);
 
   useEffect(() => {
     const depsChanged = depsRef.current.length !== deps.length
       || depsRef.current.some((d, i) => !Object.is(d, deps[i]));
     depsRef.current = deps;
+    const quiet = quietNextRef.current;
+    quietNextRef.current = false;
     cancelledRef.current = false;
-    setError(null);
+    if (!quiet) setError(null);
     if (depsChanged) setData(null);
-    setLoading(true);
+    if (!quiet || depsChanged) setLoading(true);
 
     loader()
       .then((result) => {
@@ -43,8 +55,10 @@ export function useAsyncData<T>(
             window.location.href = '/login';
             return;
           }
-          setError(e instanceof Error ? e.message : '載入失敗');
-          setLoading(false);
+          if (!quiet) {
+            setError(e instanceof Error ? e.message : '載入失敗');
+            setLoading(false);
+          }
         }
       });
 
@@ -54,7 +68,7 @@ export function useAsyncData<T>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tick, ...deps]);
 
-  return { data, loading, error, reload };
+  return { data, loading, error, reload, reloadQuiet };
 }
 
 export function LoadingState({ label = '載入中…' }: { label?: string }) {

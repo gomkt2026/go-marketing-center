@@ -202,36 +202,22 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
 
       {canEdit && data && (
         <section className="schedule-limits" aria-label="發文與海巡上限">
-          <div className="schedule-limits-head">
-            <strong>發文與海巡上限</strong>
-            <span>所有平台合計，一篇多平台算一篇。減少篇數不會刪掉現有行程。</span>
-          </div>
-          <div className="schedule-limits-grid">
-            <label className="schedule-limit">
-              <span>每週建議篇數</span>
-              <span className="schedule-limit-box">
-                <input type="number" min={1} max={35} inputMode="numeric" value={limits.weekly} onChange={(e) => setLimits((cur) => ({ ...cur, weekly: e.target.value }))} onBlur={() => void saveLimits()} />
-                <em>篇</em>
-              </span>
-              <small>自動和手動產生都用這個數字</small>
-            </label>
-            <label className="schedule-limit">
-              <span>每天最多</span>
-              <span className="schedule-limit-box">
-                <input type="number" min={1} max={5} inputMode="numeric" value={limits.daily} onChange={(e) => setLimits((cur) => ({ ...cur, daily: e.target.value }))} onBlur={() => void saveLimits()} />
-                <em>篇</em>
-              </span>
-              <small>文章和影片合計，最高 5 篇</small>
-            </label>
-            <label className="schedule-limit">
-              <span>每天海巡</span>
-              <span className="schedule-limit-box">
-                <input type="number" min={0} max={50} inputMode="numeric" value={limits.replies} onChange={(e) => setLimits((cur) => ({ ...cur, replies: e.target.value }))} onBlur={() => void saveLimits()} />
-                <em>則</em>
-              </span>
-              <small>核准後才會通知海巡專員</small>
-            </label>
-          </div>
+          <label className="schedule-limit" title="所有平台合計，一篇多平台算一篇。自動和手動產生都用這個數字">
+            <span>每週建議</span>
+            <input type="number" min={1} max={35} inputMode="numeric" value={limits.weekly} onChange={(e) => setLimits((cur) => ({ ...cur, weekly: e.target.value }))} onBlur={() => void saveLimits()} />
+            <em>篇</em>
+          </label>
+          <label className="schedule-limit" title="文章和影片合計，一篇多平台算一篇，最高 5 篇">
+            <span>每天最多</span>
+            <input type="number" min={1} max={5} inputMode="numeric" value={limits.daily} onChange={(e) => setLimits((cur) => ({ ...cur, daily: e.target.value }))} onBlur={() => void saveLimits()} />
+            <em>篇</em>
+          </label>
+          <label className="schedule-limit" title="核准後才會通知海巡專員">
+            <span>每天海巡</span>
+            <input type="number" min={0} max={50} inputMode="numeric" value={limits.replies} onChange={(e) => setLimits((cur) => ({ ...cur, replies: e.target.value }))} onBlur={() => void saveLimits()} />
+            <em>則</em>
+          </label>
+          <small className="schedule-limits-note">減少篇數不會刪掉現有行程</small>
         </section>
       )}
 

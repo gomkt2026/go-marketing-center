@@ -227,6 +227,7 @@ export async function notifyVideoProduceWork(env: Env, brandId: string, item: {
       event: 'video_plan_work',
       headline: title,
       brand: brand.slug,
+      brand_slug: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
       contentId: item.id,
@@ -244,7 +245,7 @@ export async function notifyVideoProduceWork(env: Env, brandId: string, item: {
 }
 
 export async function notifyVideoProduceRevise(env: Env, brandId: string, item: {
-  id: string; title: string | null; revision: number; reason: string;
+  id: string; title: string | null; revision: number; reason: string; originalBody?: string | null;
 }): Promise<void> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
@@ -258,12 +259,16 @@ export async function notifyVideoProduceRevise(env: Env, brandId: string, item: 
       event: 'video_revise',
       headline: title,
       brand: brand.slug,
+      brand_slug: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
+      contentType: '影片製作',
       contentId: item.id,
       videoId: item.id,
       revision: item.revision,
       reason: item.reason,
+      originalTitle: item.title,
+      originalBody: item.originalBody ?? null,
       instruction: `${title}。修改原因：${item.reason}。請改好後交回同一支影片（video_id=${item.id}）重新送審，不要另開新稿。`,
     },
   });
@@ -434,16 +439,18 @@ export async function notifyReplyExpired(env: Env, brandId: string, reply: {
 
 export async function notifyContentRevise(env: Env, brandId: string, item: {
   id: string; title: string | null; revision: number; reason: string; kind: string;
+  originalBody?: string | null;
 }): Promise<void> {
+  const contentType = item.kind === 'video' ? '影片製作' : item.kind === 'seo_article' ? '文章審核' : '文章審核';
   if (item.kind === 'video') {
     await notifyVideoProduceRevise(env, brandId, {
-      id: item.id, title: item.title, revision: item.revision, reason: item.reason,
+      id: item.id, title: item.title, revision: item.revision, reason: item.reason, originalBody: item.originalBody,
     });
     return;
   }
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
-  const title = headline(brand.name, '文章審核');
+  const title = headline(brand.name, contentType);
   await queueNotice(env, {
     brandId,
     kind: 'produce',
@@ -453,12 +460,16 @@ export async function notifyContentRevise(env: Env, brandId: string, item: {
       event: 'content_revise',
       headline: title,
       brand: brand.slug,
+      brand_slug: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
+      contentType,
       contentId: item.id,
       revision: item.revision,
       reason: item.reason,
-      instruction: `${title}。請依修改原因改好後，用同一篇重新送審，不要另開新稿。`,
+      originalTitle: item.title,
+      originalBody: item.originalBody ?? null,
+      instruction: `${title}。修改原因：${item.reason}。請依原因改好後，用同一篇（revision 對齊）重新送審，不要另開新稿。`,
     },
   });
 }

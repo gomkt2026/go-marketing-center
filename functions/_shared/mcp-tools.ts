@@ -276,18 +276,18 @@ export const MCP_TOOLS = [
   },
   {
     name: 'approve_threads_reply',
-    description: '使用者同意後核准並直接發送這則回覆。同一則只會發一次。達回覆上限時會停在已核准，不會發出。',
-    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' }, reply_text: { type: 'string' } }, required: ['reply_id'], additionalProperties: false },
+    description: '使用者同意後核准並交給海巡發送。須帶 list_pending_replies 看到的 revision。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' }, reply_text: { type: 'string' }, revision: { type: 'number' } }, required: ['reply_id', 'revision'], additionalProperties: false },
   },
   {
     name: 'send_threads_reply',
-    description: '把已經核准、但還沒發出的舊回覆立即發送。不會重發已經發出的。',
-    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' } }, required: ['reply_id'], additionalProperties: false },
+    description: '把已核准、還沒發出的回覆立即交給海巡。須帶核准時的 revision。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' }, revision: { type: 'number' } }, required: ['reply_id', 'revision'], additionalProperties: false },
   },
   {
     name: 'skip_threads_reply',
-    description: '略過一則海巡回覆，不發送。',
-    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' } }, required: ['reply_id'], additionalProperties: false },
+    description: '略過一則海巡回覆，不發送。須帶 revision。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' }, revision: { type: 'number' } }, required: ['reply_id', 'revision'], additionalProperties: false },
   },
   {
     name: 'list_pending_videos',
@@ -1127,6 +1127,10 @@ export async function callMcpTool(
       return { ok: true, brandSlug: brandSlug ?? null, payload: { items } };
     }
     const replyId = text(args.reply_id, 40);
+    const replyRevision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+    if (!Number.isInteger(replyRevision) || replyRevision < 1) {
+      return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '請帶上 list_pending_replies 看到的 revision' } };
+    }
     const videoId = text(args.video_id, 40);
     if (name === 'approve_video_output' || name === 'return_video_output') {
       const { loadOutput, approveOutput, returnOutput } = await import('./video-outputs');
@@ -1144,16 +1148,34 @@ export async function callMcpTool(
       return { ok: true, brandSlug: row.brand_slug, payload: { summary: `${row.brand_slug}｜影片審核：${name === 'approve_video_output' ? '已核准' : '已退回'}` } };
     }
     const found = await sql`
-      SELECT t.id, t.brand_id, t.status, b.slug, b.name
+      SELECT t.id, t.brand_id, t.status, coalesce(t.revision, 1) AS revision, t.approved_revision,
+             b.slug, b.name
       FROM threads_reply_targets t JOIN brands b ON b.id = t.brand_id
       WHERE t.id = ${replyId}::uuid LIMIT 1
     `;
-    const reply = found[0] as { id: string; brand_id: string; status: string; slug: string; name: string } | undefined;
+    const reply = found[0] as {
+      id: string; brand_id: string; status: string; revision: number; approved_revision: number | null;
+      slug: string; name: string;
+    } | undefined;
     if (!reply || !canAccessBrandSlug(user, reply.slug)) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '找不到這則回覆，或沒有權限' } };
     const mark = `${reply.name}｜留言審核`;
+    const revMatch = Number(reply.revision) === replyRevision;
+    const approvedRevMatch = reply.approved_revision == null ? revMatch : Number(reply.approved_revision) === replyRevision;
     if (name === 'skip_threads_reply') {
-      await sql`UPDATE threads_reply_targets SET status = 'skipped', updated_at = now() WHERE id = ${reply.id}::uuid AND status IN ('pending', 'approved', 'failed')`;
+      const skipped = await sql`
+        UPDATE threads_reply_targets SET status = 'skipped', updated_at = now()
+        WHERE id = ${reply.id}::uuid AND revision = ${replyRevision}
+          AND status IN ('pending', 'approved', 'failed')
+        RETURNING id
+      `;
+      if (!skipped.length) return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：找不到、已處理過，或 revision 已變更` } };
       return { ok: true, brandSlug: reply.slug, payload: { summary: `${mark}：已略過` } };
+    }
+    if (name === 'send_threads_reply' && !approvedRevMatch && reply.status !== 'pending') {
+      return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：revision 與核准版本不一致，請重新整理` } };
+    }
+    if (!revMatch && reply.status === 'pending') {
+      return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：內容已改過，請重新看過再決定` } };
     }
     if (reply.status === 'replied') return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：這則已經發送過了` } };
     if (name === 'send_threads_reply' && reply.status !== 'approved' && reply.status !== 'failed') {
@@ -1174,7 +1196,11 @@ export async function callMcpTool(
     if (capIssue) {
       if (name === 'approve_threads_reply' && reply.status === 'pending') {
         const { approveReplyForMuse } = await import('./threads-muse-replies');
-        await approveReplyForMuse(env, { brandId: reply.brand_id, targetId: reply.id, userId: user.id, replyText: text(args.reply_text, 500) || undefined });
+        const approved = await approveReplyForMuse(env, {
+          brandId: reply.brand_id, targetId: reply.id, userId: user.id,
+          replyText: text(args.reply_text, 500) || undefined, revision: replyRevision,
+        });
+        if (!approved.ok) return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：${approved.error ?? '無法核准'}` } };
       }
       return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：已核准，但已達回覆上限，還沒發送。${capIssue}` } };
     }

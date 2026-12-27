@@ -369,6 +369,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
       SELECT b.id, b.slug, b.name
       FROM brands b
       WHERE b.is_active = true
+        AND coalesce(b.patrol_search_driver, 'agent') = 'go'
         AND b.slug = ANY(${autoPostSlugs()}::text[])
         AND NOT EXISTS (
           SELECT 1 FROM brand_agent_connectors c

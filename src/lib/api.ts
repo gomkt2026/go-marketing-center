@@ -1068,6 +1068,7 @@ export const api = {
       patrolTimes?: string[];
       patrolDailyCount?: number;
       patrolKeywords?: string[];
+      patrolSearchDriver?: 'go' | 'agent';
       blockReason: string | null;
       searchHits?: import('@/types').ThreadsKeywordHit[];
       scanKeywords?: string[];
@@ -1143,6 +1144,7 @@ export const api = {
     patrolKeywords?: string[];
     replyDailyCap?: number;
     replyHourlyCap?: number;
+    patrolSearchDriver?: 'go' | 'agent';
     postId?: string;
     permalink?: string | null;
     username?: string | null;

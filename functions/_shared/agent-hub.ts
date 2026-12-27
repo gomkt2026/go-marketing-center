@@ -610,8 +610,9 @@ export const AGENT_MCP_TOOLS = [
         task_id: { type: 'string' },
         decision: { type: 'string', enum: ['approve', 'reject', 'revise'] },
         comment: { type: 'string' },
+        revision: { type: 'number' },
       },
-      required: ['decision'],
+      required: ['decision', 'revision'],
       additionalProperties: false,
     },
   },
@@ -661,16 +662,15 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'decide_threads_reply',
-    description: '把品牌主對一則海巡回覆的決定寫回 GO。decision 只能是 approve 或 skip。同一則只確認一次。',
+    description: '海巡執行端只能略過 pending 回覆，不能核准。decision 只能是 skip，且須帶 revision。核准請用審核 bot 的 approve_threads_reply。',
     inputSchema: {
       type: 'object',
       properties: {
         target_id: { type: 'string' },
-        decision: { type: 'string', enum: ['approve', 'skip'] },
-        reply_text: { type: 'string' },
-        decided_by: { type: 'string' },
+        decision: { type: 'string', enum: ['skip'] },
+        revision: { type: 'number' },
       },
-      required: ['target_id', 'decision'],
+      required: ['target_id', 'decision', 'revision'],
       additionalProperties: false,
     },
   },
@@ -697,13 +697,15 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'publish_threads_reply',
-    description: '領取一則已核准的回覆。GO 不再直接發送。領取後用品牌 Threads 帳號回覆，再 report_threads_reply。',
+    description: '領取一則已核准的回覆。須帶通知上的 revision，且須與目前內容、使用者核准版本一致。',
     inputSchema: {
       type: 'object',
       properties: {
         target_id: { type: 'string' },
         post_id: { type: 'string' },
+        revision: { type: 'number' },
       },
+      required: ['target_id', 'revision'],
       additionalProperties: false,
     },
   },
@@ -1392,45 +1394,33 @@ export async function callAgentTool(
       return { ok: false, brandSlug, payload: { error: '這個品牌尚未開啟 Threads 海巡' } };
     }
     const decision = str(args.decision, 20);
-    if (decision !== 'approve' && decision !== 'skip') {
-      return { ok: false, brandSlug, payload: { error: 'decision 只能是 approve 或 skip' } };
+    if (decision === 'approve') {
+      return {
+        ok: false,
+        brandSlug,
+        payload: { error: '海巡執行端不能核准回覆。請由審核 bot 使用 approve_threads_reply（須帶 revision）。' },
+      };
+    }
+    if (decision !== 'skip') {
+      return { ok: false, brandSlug, payload: { error: 'decision 只能是 skip（海巡不能 approve）' } };
+    }
+    const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+    if (!Number.isInteger(revision) || revision < 1) {
+      return { ok: false, brandSlug, payload: { error: '略過時請帶 list 看到的 revision' } };
     }
     const targetId = str(args.target_id, 40);
     if (!targetId) return { ok: false, brandSlug, payload: { error: '缺少 target_id' } };
-    const existing = await sql`
-      SELECT id, status FROM threads_reply_targets
+    const skipped = await sql`
+      UPDATE threads_reply_targets
+      SET status = 'skipped', updated_at = now()
       WHERE id = ${targetId}::uuid AND brand_id = ${brandId}::uuid
-      LIMIT 1
+        AND status = 'pending' AND revision = ${revision}
+      RETURNING id
     `;
-    const row = existing[0] as { id: string; status: string } | undefined;
-    if (!row) return { ok: false, brandSlug, payload: { error: '找不到這則回覆' } };
-    if (row.status !== 'pending') {
-      return { ok: false, brandSlug, payload: { error: '這則已經確認過，不能再審一次' } };
+    if (!skipped.length) {
+      return { ok: false, brandSlug, payload: { error: '找不到這則、已處理過，或 revision 已變更' } };
     }
-    if (decision === 'skip') {
-      await sql`
-        UPDATE threads_reply_targets
-        SET status = 'skipped', updated_at = now()
-        WHERE id = ${targetId}::uuid
-      `;
-      return { ok: true, brandSlug, payload: { summary: '已略過這則回覆' } };
-    }
-    const account = await getThreadsAccount(env, brandId);
-    const quota = await getReplyQuotaState(env, brandId);
-    const capIssue = replyQuotaIssue({
-      replied1h: quota.replied1h, replied24h: quota.replied24h,
-      hourlyCap: account?.replyHourlyCap ?? 5, dailyCap: account?.replyDailyCap ?? 12,
-    });
-    if (capIssue) {
-      const { approveReplyForMuse } = await import('./threads-muse-replies');
-      const approved = await approveReplyForMuse(env, { brandId, targetId, userId: null, replyText: str(args.reply_text, 500) || undefined });
-      if (!approved.ok) return { ok: false, brandSlug, payload: { error: approved.error ?? '核准失敗' } };
-      return { ok: true, brandSlug, payload: { summary: `${brandSlug}｜留言審核：已核准，但已達回覆上限，還沒發送。${capIssue}` } };
-    }
-    const { handoffApprovedReply } = await import('./reply-handoff');
-    const handed = await handoffApprovedReply(env, { brandId, targetId, replyText: str(args.reply_text, 500) || undefined });
-    if (!handed.ok) return { ok: false, brandSlug, payload: { error: `${brandSlug}｜留言審核：${handed.error ?? '沒有交給海巡專員'}` } };
-    return { ok: true, brandSlug, payload: { summary: `${brandSlug}｜留言審核：${handed.detail}` } };
+    return { ok: true, brandSlug, payload: { summary: '已略過這則回覆' } };
   }
 
   if (name === 'list_approved_threads_replies') {
@@ -1487,11 +1477,12 @@ export async function callAgentTool(
     const targetId = str(args.target_id, 40);
     if (!targetId) return { ok: false, brandSlug, payload: { error: '需要 target_id' } };
     const { claimReplyForPatrol } = await import('./reply-handoff');
-    const claimed = await claimReplyForPatrol(env, brandId, targetId, principal.keyId);
+    const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+    const claimed = await claimReplyForPatrol(env, brandId, targetId, principal.keyId, revision);
     if (!claimed.ok) {
       return { ok: false, brandSlug, payload: { error: claimed.error ?? '這則不是待發送，或已經有人在發' } };
     }
-    return { ok: true, brandSlug, payload: { summary: '已領取。請用這個品牌的 Threads 帳號回覆，完成後呼叫 report_threads_reply', targetId } };
+    return { ok: true, brandSlug, payload: { summary: '已領取。請用這個品牌的 Threads 帳號回覆，完成後呼叫 report_threads_reply', targetId, revision } };
   }
 
   if (name === 'list_tasks') {
@@ -1585,7 +1576,11 @@ export async function callAgentTool(
       contentId = task?.content_id ?? '';
     }
     if (!contentId) return { ok: false, brandSlug, payload: { error: '請提供 content_id 或 review 任務的 task_id' } };
-    const result = await submitReviewDecision(env, brandId, contentId, decision, str(args.comment, 1000) || undefined);
+    const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+    if (!Number.isInteger(revision) || revision < 1) {
+      return { ok: false, brandSlug, payload: { error: '請帶上 review 任務或內容的 revision' } };
+    }
+    const result = await submitReviewDecision(env, brandId, contentId, decision, str(args.comment, 1000) || undefined, revision);
     if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
     return { ok: true, brandSlug, payload: { summary: decision === 'approve' ? '已記下品牌主核准' : decision === 'revise' ? '已記下修改建議' : '已記下不發' } };
   }
@@ -1918,10 +1913,11 @@ export async function callPatrolOrgTool(
   if (name === 'publish_threads_reply') {
     const targetId = str(args.target_id, 40);
     if (!targetId) return { ok: false, brandSlug, payload: { error: '需要 target_id' } };
+    const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
     const { claimReplyForPatrol } = await import('./reply-handoff');
-    const claimed = await claimReplyForPatrol(env, brandId, targetId, principal.keyId);
+    const claimed = await claimReplyForPatrol(env, brandId, targetId, principal.keyId, revision);
     if (!claimed.ok) return { ok: false, brandSlug, payload: { error: claimed.error ?? '無法領取' } };
-    return { ok: true, brandSlug, payload: { summary: '已領取。請用該品牌 Threads 回覆，完成後呼叫 report_threads_reply', targetId } };
+    return { ok: true, brandSlug, payload: { summary: '已領取。請用該品牌 Threads 回覆，完成後呼叫 report_threads_reply', targetId, revision } };
   }
 
   if (name === 'report_threads_reply') {

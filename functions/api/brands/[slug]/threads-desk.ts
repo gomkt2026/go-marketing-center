@@ -370,9 +370,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   if (action === 'scan') {
-    const { getMuseReplyConnector, dispatchMuseThreadsScan } = await import('../../../_shared/threads-muse-replies');
-    const muse = await getMuseReplyConnector(context.env, brand.id);
-    if (muse) {
+    const { getMuseReplyConnector, dispatchMuseThreadsScan, getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
+    const driver = await getPatrolSearchDriver(context.env, brand.id);
+    if (driver === 'agent') {
+      const muse = await getMuseReplyConnector(context.env, brand.id);
+      if (!muse) return error('已選「海巡專員／執行端搜尋」，請先連接海巡執行端', 400);
       const dispatched = await dispatchMuseThreadsScan(context.env, {
         brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,
       });

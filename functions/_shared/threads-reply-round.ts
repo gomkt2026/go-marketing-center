@@ -399,18 +399,27 @@ export async function processBrandReplyRound(env: Env, params: {
         ${p.sourceKeyword}, ${Math.min(1, Math.max(0, sel.relevance))}, ${sel.reason},
         ${sel.reply.trim()}, 'pending', ${agentId}
       ) ON CONFLICT (brand_id, target_post_id) DO NOTHING
-      RETURNING id
+      RETURNING id, revision
     `;
     if (rows.length) {
-      const id = (rows[0] as { id: string }).id;
-      insertedIds.push(id);
+      const saved = rows[0] as { id: string; revision?: number };
+      insertedIds.push(saved.id);
+      const { notifyReplyReview } = await import('./bot-notify');
+      await notifyReplyReview(env, params.brandId, {
+        id: saved.id,
+        username: p.username ?? null,
+        text: p.text ?? null,
+        replyText: sel.reply.trim(),
+        permalink: p.permalink ?? null,
+        revision: Number(saved.revision ?? 1),
+      }).catch(() => undefined);
       await logActivity(env, {
         brandId: params.brandId,
         actorType: 'ai_agent',
         actorAgentId: agentId,
         action: 'threads_reply.generated',
         entityType: 'threads_reply_target',
-        entityId: id,
+        entityId: saved.id,
         afterState: { targetUsername: p.username, keyword: p.sourceKeyword, relevance: sel.relevance },
       });
     }

@@ -452,8 +452,9 @@ export const AGENT_MCP_TOOLS = [
         decision: { type: 'string', enum: ['approve', 'reject', 'revise'] },
         decided_by: { type: 'string' },
         comment: { type: 'string' },
+        revision: { type: 'number' },
       },
-      required: ['pending_id', 'decision'],
+      required: ['pending_id', 'decision', 'revision'],
       additionalProperties: false,
     },
   },
@@ -492,8 +493,8 @@ export const AGENT_MCP_TOOLS = [
     description: '使用者核准長文後呼叫。GO 會檢查 SEO 並發布到官網。',
     inputSchema: {
       type: 'object',
-      properties: { pending_id: { type: 'string' }, decided_by: { type: 'string' } },
-      required: ['pending_id', 'decided_by'],
+      properties: { pending_id: { type: 'string' }, decided_by: { type: 'string' }, revision: { type: 'number' } },
+      required: ['pending_id', 'decided_by', 'revision'],
       additionalProperties: false,
     },
   },
@@ -1109,12 +1110,17 @@ export async function callAgentTool(
     if (name === 'decide_pending' || name === 'approve_seo_article') {
       const decision = name === 'approve_seo_article' ? 'approve' : (['approve', 'reject', 'revise'].includes(String(args.decision)) ? String(args.decision) as 'approve' | 'reject' | 'revise' : null);
       if (!decision) return { ok: false, brandSlug, payload: { error: 'decision 只能是 approve、reject 或 revise' } };
+      const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+      if (!Number.isInteger(revision) || revision < 1) {
+        return { ok: false, brandSlug, payload: { error: '請帶 list_pending 看到的 revision' } };
+      }
       const result = await decidePending(env, {
         brandId,
         pendingId: str(args.pending_id, 40),
         decision,
         decidedBy: str(args.decided_by, 80) || agent,
         comment: str(args.comment, 500) || undefined,
+        revision,
       });
       if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
       return { ok: true, brandSlug, payload: { summary: decision === 'approve' ? `已核准，預定 ${result.scheduledAt ?? '稍後'} 發布` : '已記錄決定', ...result } };
@@ -1487,11 +1493,17 @@ export async function callAgentTool(
 
   if (name === 'list_tasks') {
     const rows = await sql`
-      SELECT id, kind, title, instruction, status, step, content_id, created_at
-      FROM agent_tasks
-      WHERE brand_id = ${brandId}::uuid AND agent = ${agent}
-        AND status IN ('queued', 'claimed', 'in_progress')
-      ORDER BY created_at ASC
+      SELECT t.id, t.kind, t.title, t.instruction, t.status, t.step, t.content_id, t.created_at,
+             coalesce(p.revision, cv.version_number, 1) AS revision
+      FROM agent_tasks t
+      LEFT JOIN pending_confirmations p ON p.id = t.content_id
+      LEFT JOIN LATERAL (
+        SELECT version_number FROM content_versions
+        WHERE content_id = t.content_id ORDER BY version_number DESC LIMIT 1
+      ) cv ON true
+      WHERE t.brand_id = ${brandId}::uuid AND t.agent = ${agent}
+        AND t.status IN ('queued', 'claimed', 'in_progress')
+      ORDER BY t.created_at ASC
       LIMIT 20
     `;
     const hasMedia = (rows as { kind: string }[]).some((r) => r.kind === 'card' || r.kind === 'video');
@@ -1502,7 +1514,7 @@ export async function callAgentTool(
         summary: rows.length ? `有 ${rows.length} 個任務` : '目前沒有任務',
         ...(hasMedia ? { hint: 'card／video 任務先 claim_task，回傳的 brief 有品牌色、Logo、產圖風格與貼文內文，照 brief 做。' } : {}),
         ...((rows as { kind: string }[]).some((r) => r.kind === 'review')
-          ? { reviewHint: 'review 任務先 claim_task，把圖文拿給品牌主看。品牌主決定後呼叫 submit_review_decision，不要自己決定發不發。' }
+          ? { reviewHint: 'review 任務先 claim_task，把圖文拿給品牌主看。品牌主決定後呼叫 submit_review_decision（須帶 revision），不要自己決定發不發。' }
           : {}),
         tasks: rows,
       },

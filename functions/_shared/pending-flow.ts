@@ -429,14 +429,14 @@ export async function decidePending(
           format: typeof plan.format === 'string' ? plan.format : null,
           reason: null, feedback: decided.decisionComment, updatedAt: decided.decidedAt ?? new Date().toISOString(),
         }).catch((e) => console.error('[plan] 產稿通知失敗', e));
-      } else if (params.comment) {
+      } else {
         const isVideo = Boolean(decided.videoKind) || (decided.media ?? []).some((m) => m.kind === 'video');
         const { notifyContentRevise } = await import('./bot-notify');
         await notifyContentRevise(env, params.brandId, {
           id: decided.id,
           title: decided.title,
           revision: decided.revision,
-          reason: params.comment,
+          reason: params.comment?.trim() || '請依審核意見修改後重新送審',
           kind: isVideo ? 'video' : decided.kind,
           originalBody: decided.body?.slice(0, 2000) ?? null,
         }).catch((e) => console.error('[pending] 退回製作通知失敗', e));

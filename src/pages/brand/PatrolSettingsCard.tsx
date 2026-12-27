@@ -211,7 +211,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
             <label>每小時上限 <input type="number" min={0} max={999} value={draft.hourlyCap} onChange={(e) => setDraft((d) => ({ ...d, hourlyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>
             <label>每天上限 <input type="number" min={0} max={999} value={draft.dailyCap} onChange={(e) => setDraft((d) => ({ ...d, dailyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>
-            <small style={{ color: 'var(--color-text-muted)' }}>填 0 表示不限制。</small>
+            <small style={{ color: 'var(--color-text-muted)' }}>與品牌「每日海巡上限」連動；0 表示停止回覆。</small>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button disabled={saving} onClick={() => void save()}>

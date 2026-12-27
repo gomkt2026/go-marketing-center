@@ -116,7 +116,7 @@ export function ReviewAgentSettingsCard({
         </label>
       )}
       <div style={{ display: 'grid', gap: 8 }}>
-        <strong style={{ fontSize: 13 }}>Grokbot webhook</strong>
+        <strong style={{ fontSize: 13 }}>產稿通知 webhook</strong>
         <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
           {settings.grokbotWebhook?.hasUrl && settings.grokbotWebhook?.hasAuth
             ? '已儲存 webhook。若要更換，再貼一次新的 URL 與 Authorization。'

@@ -35,6 +35,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     decision?: 'approve' | 'reject' | 'revise';
     comment?: string;
     scheduledAt?: string;
+    revision?: number;
     jobId?: string;
     create?: boolean;
     title?: string;
@@ -62,6 +63,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return json(cancelled);
   }
   if (!body.pendingId || !body.decision) return error('缺少 pendingId 或 decision', 400);
+  if (typeof body.revision !== 'number') return error('請重新整理後再審，內容可能已經改過', 409);
   const result = await decidePending(context.env, {
     brandId: brand.id,
     pendingId: body.pendingId,
@@ -69,6 +71,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     decidedBy: `user:${auth.id}`,
     comment: body.comment,
     scheduledAt: body.scheduledAt,
+    revision: typeof body.revision === 'number' ? body.revision : undefined,
   });
   await cacheDelete(context.env, cacheKeys.workspace(brand.slug));
   if (!result.ok) return error(result.error ?? '確認失敗', 400);

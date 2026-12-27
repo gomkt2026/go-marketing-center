@@ -73,6 +73,19 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         if (!ids && !(from && to && Date.parse(from) < Date.parse(to))) return error('請指定要採用哪幾篇或哪一週', 400);
         const result = await adoptPlanItems(env, brand.id, { mode, ids, from, to });
         if (result.adopted.length) await note('plan.adopted', { mode, count: result.adopted.length });
+        if (mode === 'external' && result.adopted.length) {
+          const { notifyProduceWork } = await import('../../../_shared/bot-notify');
+          const { getPlanItem } = await import('../../../_shared/plan-items');
+          for (const itemId of result.adopted) {
+            const item = await getPlanItem(env, brand.id, itemId);
+            if (!item) continue;
+            await notifyProduceWork(env, brand.id, {
+              id: item.id, title: item.title, scheduledAt: item.scheduledAt, platforms: item.platforms,
+              format: item.plan.format, reason: item.plan.reason ?? null, feedback: item.decisionComment,
+              updatedAt: 'assigned',
+            }).catch((e) => console.error('[plan] 產稿通知失敗', e));
+          }
+        }
         return json(result);
       }
       case 'take_back': {

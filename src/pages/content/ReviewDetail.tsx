@@ -109,7 +109,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
 
   const approve = () => run('approve', async () => {
     if (item.pending) {
-      const res = await pendingApi.decide(slug, item.id, 'approve', at && !item.website && !dryRun ? { scheduledAt: at } : {});
+      const res = await pendingApi.decide(slug, item.id, 'approve', { ...(at && !item.website && !dryRun ? { scheduledAt: at } : {}), revision: item.pending?.revision });
       if (dryRun) return '測試稿已核准，不會對外發文';
       return item.website ? '已核准並發布到官網' : `已核准，預計 ${formatTaipei(res.scheduledAt ?? at)} 發出`;
     }
@@ -124,7 +124,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
   const revise = () => run('revise', async () => {
     const text = comment.trim();
     if (item.pending) {
-      await pendingApi.decide(slug, item.id, 'revise', { comment: text });
+      await pendingApi.decide(slug, item.id, 'revise', { comment: text, revision: item.pending?.revision });
       return '已退回修改，改好會再送來待審';
     }
     await api.reviewContent(item.id, { action: 'modify', contentVersionId: preview?.versionId, comment: text });
@@ -134,7 +134,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
   }, !item.pending);
 
   const reject = () => run('reject', async () => {
-    if (item.pending) await pendingApi.decide(slug, item.id, 'reject');
+    if (item.pending) await pendingApi.decide(slug, item.id, 'reject', { revision: item.pending.revision });
     else await api.reviewContent(item.id, { action: 'reject', contentVersionId: preview?.versionId, comment: comment.trim() });
     return '已標記不採用';
   });

@@ -11,6 +11,7 @@ import {
   buildMuseReviewPrompt,
 } from './review-flow';
 import { getConnections, type PublishConnection } from './connection-state';
+import { brandReviewBot, listReviewBots, saveReviewBot } from './bot-notify';
 
 export interface ChecklistItem {
   id: string;
@@ -137,6 +138,8 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
     museReviewIntervalMin: review.museReviewIntervalMin,
     museReviewPrompt: buildMuseReviewPrompt(brand.name ?? brand.slug, review.museReviewIntervalMin),
     grokbotWebhook: webhook,
+    reviewBot: await brandReviewBot(env, brand.id),
+    reviewBots: row.organization_id ? await listReviewBots(env, String(row.organization_id)) : [],
   };
 }
 
@@ -153,6 +156,10 @@ export async function updateBrandSettings(
     grokbotWebhookUrl?: string;
     grokbotWebhookAuth?: string;
     executorAgent?: string;
+    reviewBotId?: string | null;
+    reviewBotName?: string;
+    reviewBotWebhookUrl?: string;
+    reviewBotWebhookAuth?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const sql = getSql(env);
@@ -197,6 +204,16 @@ export async function updateBrandSettings(
   }
   if (patch.grokbotWebhookUrl !== undefined || patch.grokbotWebhookAuth !== undefined) {
     await saveGrokbotWebhook(env, brand.id, patch.grokbotWebhookUrl ?? '', patch.grokbotWebhookAuth ?? '');
+  }
+  if (patch.reviewBotId !== undefined || patch.reviewBotName !== undefined || patch.reviewBotWebhookUrl !== undefined || patch.reviewBotWebhookAuth !== undefined) {
+    const org = await sql`SELECT organization_id FROM brands WHERE id = ${brand.id}::uuid`;
+    const saved = await saveReviewBot(env, { id: brand.id, organizationId: (org[0] as { organization_id: string | null } | undefined)?.organization_id ?? null }, {
+      botId: patch.reviewBotId,
+      name: patch.reviewBotName,
+      webhookUrl: patch.reviewBotWebhookUrl,
+      webhookAuth: patch.reviewBotWebhookAuth,
+    });
+    if (!saved.ok) return saved;
   }
   return { ok: true };
 }

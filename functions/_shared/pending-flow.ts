@@ -32,6 +32,8 @@ export interface PendingItem {
   contentId: string | null;
   expiresAt: string;
   createdAt: string;
+  /** 每次改文案或圖片就加 1。審核時要帶看到的版本，舊版本不能核准。 */
+  revision: number;
 }
 
 let schemaReady = false;
@@ -71,6 +73,7 @@ export async function ensurePendingSchema(env: Env): Promise<void> {
   `;
   await sql`ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS video_kind TEXT`.catch(() => undefined);
   await sql`ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS platforms JSONB NOT NULL DEFAULT '[]'`.catch(() => undefined);
+  await sql`ALTER TABLE pending_confirmations ADD COLUMN IF NOT EXISTS revision INT NOT NULL DEFAULT 1`.catch(() => undefined);
   await stopHomigoLegacySocial(env);
   schemaReady = true;
 }
@@ -140,6 +143,7 @@ export function mapPending(row: Record<string, unknown>): PendingItem {
     contentId: row.content_id ? String(row.content_id) : null,
     expiresAt: String(row.expires_at),
     createdAt: String(row.created_at),
+    revision: Number(row.revision ?? 1) || 1,
   };
 }
 
@@ -254,6 +258,7 @@ export async function submitPending(
         submitted_by_agent = ${params.submittedByAgent ?? null}, video_kind = ${videoKind},
         platforms = ${JSON.stringify(params.platforms?.length ? params.platforms : ['facebook', 'instagram', 'threads'])}::jsonb,
         decided_by = NULL, decided_at = NULL, decision_comment = NULL,
+        revision = revision + 1,
         expires_at = greatest(now() + interval '7 days', ${params.scheduledAt ?? null}::timestamptz + interval '1 day'),
         created_at = now(), updated_at = now()
       WHERE id = ${old.id}::uuid AND status IN ('revise', 'expired')
@@ -263,7 +268,12 @@ export async function submitPending(
       RETURNING *
     `;
     if (!again[0] && params.planItem) throw new Error('這篇行程剛剛被修改、刪除或交給別人了，稿子沒有送出');
-    return again[0] ? mapPending(again[0] as Record<string, unknown>) : old;
+    const resent = again[0] ? mapPending(again[0] as Record<string, unknown>) : old;
+    if (resent.status === 'pending' && again[0]) {
+      const { notifyReviewDraft } = await import('./bot-notify');
+      await notifyReviewDraft(env, resent).catch((e) => console.error('[review] 審核通知失敗', e));
+    }
+    return resent;
   }
 
   const rows = await sql`
@@ -286,11 +296,10 @@ export async function submitPending(
     RETURNING *
   `;
   const item = mapPending(rows[0] as Record<string, unknown>);
-  await notifyGrokbotWebhook(env, params.brandId, {
-    event: 'pending_confirmation',
-    pendingId: item.id,
-    kind: item.kind,
-  }).catch(() => false);
+  if (item.status === 'pending') {
+    const { notifyReviewDraft } = await import('./bot-notify');
+    await notifyReviewDraft(env, item).catch((e) => console.error('[review] 審核通知失敗', e));
+  }
   return item;
 }
 
@@ -373,6 +382,8 @@ export async function decidePending(
     comment?: string;
     /** 審稿時改過的預計時間 */
     scheduledAt?: string;
+    /** 審核的人看到的版本。沒帶就不檢查，帶了就必須是現在這一版。 */
+    revision?: number;
   },
 ): Promise<{ ok: boolean; error?: string; item?: PendingItem; scheduledAt?: string }> {
   await ensurePendingSchema(env);
@@ -385,6 +396,9 @@ export async function decidePending(
   if (!rows[0]) return { ok: false, error: '找不到這篇待確認' };
   const item = mapPending(rows[0] as Record<string, unknown>);
   if (item.status !== 'pending') return { ok: false, error: '這篇已經確認過，不能再審一次', item };
+  if (params.revision !== undefined && params.revision !== item.revision) {
+    return { ok: false, error: '這篇內容已經改過，請重新看過再審', item };
+  }
   if (Date.parse(item.expiresAt) < Date.now()) {
     await sql`UPDATE pending_confirmations SET status = 'expired', updated_at = now() WHERE id = ${item.id}::uuid`;
     return { ok: false, error: '這篇已過期，請重寫' };
@@ -401,15 +415,28 @@ export async function decidePending(
           decision_comment = ${params.comment ?? null}, updated_at = now(),
           payload = CASE WHEN payload ? 'plan' THEN jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify(back)}::jsonb) ELSE payload END
       WHERE id = ${item.id}::uuid AND status = 'pending'
+        AND (${params.revision ?? null}::int IS NULL OR revision = ${params.revision ?? null}::int)
       RETURNING *
     `;
-    if (!updated[0]) return { ok: false, error: '這篇已經確認過，不能再審一次' };
+    if (!updated[0]) return { ok: false, error: '這篇內容已經改過，或已經確認過，請重新整理' };
+    const decided = mapPending(updated[0] as Record<string, unknown>);
+    if (params.decision === 'revise') {
+      const plan = decided.payload.plan as { mode?: string; stage?: string } | undefined;
+      if (plan?.mode === 'external') {
+        const { notifyProduceWork } = await import('./bot-notify');
+        await notifyProduceWork(env, params.brandId, {
+          id: decided.id, title: decided.title, scheduledAt: decided.scheduledAt, platforms: decided.platforms,
+          format: typeof (plan as { format?: string }).format === 'string' ? (plan as { format?: string }).format ?? null : null,
+          reason: null, feedback: decided.decisionComment, updatedAt: decided.decidedAt ?? new Date().toISOString(),
+        }).catch((e) => console.error('[plan] 產稿通知失敗', e));
+      }
+    }
     await notifyGrokbotWebhook(env, params.brandId, {
       event: 'pending_decided',
       pendingId: item.id,
       decision: params.decision,
     }).catch(() => false);
-    return { ok: true, item: mapPending(updated[0] as Record<string, unknown>) };
+    return { ok: true, item: decided };
   }
 
   let contentId: string | null = null;
@@ -420,9 +447,10 @@ export async function decidePending(
       SET status = 'approved', decided_by = ${params.decidedBy}, decided_at = now(),
           decision_comment = ${params.comment ?? '測試核准，未對外發布'}, updated_at = now()
       WHERE id = ${item.id}::uuid AND status = 'pending'
+        AND (${params.revision ?? null}::int IS NULL OR revision = ${params.revision ?? null}::int)
       RETURNING *
     `;
-    if (!updated[0]) return { ok: false, error: '這篇已經確認過，不能再審一次' };
+    if (!updated[0]) return { ok: false, error: '這篇內容已經改過，或已經確認過，請重新整理' };
     await notifyGrokbotWebhook(env, params.brandId, {
       event: 'pending_decided',
       pendingId: item.id,
@@ -435,9 +463,10 @@ export async function decidePending(
     SET status = 'approved', decided_by = ${params.decidedBy}, decided_at = now(),
         decision_comment = ${params.comment ?? null}, updated_at = now()
     WHERE id = ${item.id}::uuid AND status = 'pending'
+      AND (${params.revision ?? null}::int IS NULL OR revision = ${params.revision ?? null}::int)
     RETURNING *
   `;
-  if (!claimed[0]) return { ok: false, error: '這篇已經確認過，不能再審一次' };
+  if (!claimed[0]) return { ok: false, error: '這篇內容已經改過，或已經確認過，請重新整理' };
   if (params.scheduledAt && Number.isFinite(Date.parse(params.scheduledAt))) {
     item.scheduledAt = new Date(params.scheduledAt).toISOString();
     await sql`UPDATE pending_confirmations SET scheduled_at = ${item.scheduledAt}::timestamptz WHERE id = ${item.id}::uuid`;

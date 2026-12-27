@@ -21,7 +21,7 @@ export function PatrolSettings() {
         key={slug}
         slug={slug}
         brandName={brand.name}
-        executorLabel={(settings.data?.executorAgent ?? 'grokbot') === 'muse' ? 'Muse' : 'Grokbot'}
+        executorLabel="Grokbot"
       />
     </div>
   );

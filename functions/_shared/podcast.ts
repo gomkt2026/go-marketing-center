@@ -577,14 +577,27 @@ export async function createEpisodeFromMeeting(env: Env, meetingId: string): Pro
 
   const weekOf = taipeiWeekMonday();
   const seqRows = await sql`SELECT count(*)::int AS n FROM podcast_episodes WHERE week_of = ${weekOf}::date AND show_slug = 'meeting'`;
+  const orgRows = meeting.brand_id
+    ? await sql`SELECT organization_id FROM brands WHERE id = ${meeting.brand_id}::uuid AND organization_id IS NOT NULL`
+    : await sql`
+        SELECT DISTINCT b.organization_id
+        FROM meeting_participants mp
+        JOIN ai_agents a ON a.id = mp.agent_id
+        JOIN brands b ON b.id = a.brand_id
+        WHERE mp.meeting_id = ${meetingId}::uuid AND b.organization_id IS NOT NULL
+      `;
+  const orgIds = [...new Set((orgRows as Array<{ organization_id: string }>).map((row) => row.organization_id))];
+  const organizationId = orgIds.length === 1 ? orgIds[0] : null;
   const inserted = await sql`
-    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, show_slug, brand_id)
+    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, show_slug, brand_id, organization_id)
     VALUES (${weekOf}::date, ${((seqRows[0] as { n: number }).n ?? 0) + 1}, ${meeting.title}, ${meeting.topic ?? ''},
-            ${tag}, ${JSON.stringify(lines)}, 'script_draft', 'meeting', ${meeting.brand_id}::uuid)
+            ${tag}, ${JSON.stringify(lines)}, 'script_draft', 'meeting', ${meeting.brand_id}::uuid,
+            ${organizationId}::uuid)
     RETURNING id
   `;
+  const episodeId = (inserted[0] as { id: string }).id;
   return {
-    episodeId: (inserted[0] as { id: string }).id,
+    episodeId,
     title: meeting.title,
     topicCount: 1,
     lineCount: lines.length,
@@ -793,7 +806,7 @@ export async function generateInterviewScript(
 }
 
 /** 完整流程:讀來賓 → 生成訪談腳本 → 寫入 podcast_episodes(episode_type=interview) */
-export async function createInterviewEpisode(env: Env, guestId: string): Promise<CreatedEpisode> {
+export async function createInterviewEpisode(env: Env, guestId: string, brandId?: string | null): Promise<CreatedEpisode> {
   const sql = getSql(env);
   const guest = await getPodcastGuest(env, guestId);
   if (guest.status !== 'ready' || !guest.voiceId) {
@@ -809,12 +822,14 @@ export async function createInterviewEpisode(env: Env, guestId: string): Promise
   `;
   const episodeSeq = ((seqRows[0] as { n: number })?.n ?? 0) + 1;
 
+  if (!brandId) throw new Error('請指定訪談所屬品牌');
   const inserted = await sql`
-    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, episode_type, guest_id, brand_id)
+    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, episode_type, guest_id, brand_id, organization_id)
     VALUES (
       ${weekOf}::date, ${episodeSeq}, ${title}, ${topicSummary},
       '[]', ${JSON.stringify(lines)}, 'script_draft', 'interview', ${guestId}::uuid,
-      (SELECT id FROM brands WHERE slug = 'homigo' LIMIT 1)
+      ${brandId}::uuid,
+      (SELECT organization_id FROM brands WHERE id = ${brandId}::uuid)
     ) RETURNING id
   `;
   const episodeId = (inserted[0] as { id: string }).id;

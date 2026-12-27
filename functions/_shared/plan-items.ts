@@ -461,6 +461,7 @@ export interface PlanEntry {
   feedback: string | null;
   /** 退回修改的稿才有，方便接著改 */
   body: string | null;
+  revision: number | null;
 }
 
 function entryOf(item: PendingItem): PlanEntry {
@@ -488,6 +489,7 @@ function entryOf(item: PendingItem): PlanEntry {
     error: plan?.error ?? null,
     feedback: item.status === 'revise' ? item.decisionComment : null,
     body: item.status === 'revise' && item.body ? item.body : null,
+    revision: item.revision,
   };
 }
 
@@ -530,6 +532,7 @@ export async function listPlanEntries(env: Env, brandId: string, from: string, t
       id: row.id, source: 'content', stage: row.status === 'needs_revision' ? 'revise' : 'review', mode: null, origin: null, format: null,
       title: row.title || '(無標題)', platforms: [row.platform], at: new Date(row.at).toISOString(),
       reason: null, pillar: null, hook: null, cta: null, note: null, edited: false, by: null, claimedAt: null, error: null, feedback: null, body: null,
+      revision: null,
     })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   return { items, unscheduled: Number((loose[0] as { n: number }).n) };

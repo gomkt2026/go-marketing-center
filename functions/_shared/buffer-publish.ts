@@ -273,7 +273,17 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
       `;
       const { pauseBrandAccount, shouldAutoPauseAccount } = await import('./account-pause');
       if (shouldAutoPauseAccount(message)) {
-        await pauseBrandAccount(env, String(row.brand_id), String(row.platform ?? 'buffer'), message).catch(() => undefined);
+        try {
+          await pauseBrandAccount(env, String(row.brand_id), String(row.platform ?? 'buffer'), message);
+        } catch (pauseError) {
+          const pauseMessage = pauseError instanceof Error ? pauseError.message : '自動暫停寫入失敗';
+          await sql`
+            UPDATE buffer_publish_queue
+            SET last_error = ${`${message}；${pauseMessage}`.slice(0, 400)}, updated_at = now()
+            WHERE id = ${String(row.id)}::uuid
+          `.catch(() => undefined);
+          throw pauseError;
+        }
       }
     }
   }

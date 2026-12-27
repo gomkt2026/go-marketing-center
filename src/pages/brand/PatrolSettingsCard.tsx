@@ -11,7 +11,7 @@ function shiftTime(hhmm: string, deltaMin: number): string {
   return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 }
 
-function buildMusePatrolPrompt(params: {
+function buildPatrolPrompt(params: {
   brandName: string;
   times: string[];
   keywords: string[];
@@ -92,7 +92,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
     });
   }, [data, editing]);
 
-  const musePrompt = data ? buildMusePatrolPrompt({
+  const patrolPrompt = data ? buildPatrolPrompt({
     brandName,
     times: data.patrolTimes ?? ['10:00', '16:00'],
     keywords: data.patrolKeywords ?? [],
@@ -238,7 +238,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
             <Button
               variant="secondary"
               onClick={() => {
-                void copyText(musePrompt, document.getElementById('muse-patrol-prompt')).then((ok) => {
+                void copyText(patrolPrompt, document.getElementById('patrol-prompt')).then((ok) => {
                   setCopied(ok);
                   setNotice(ok ? `已複製給 ${executorLabel} 的設定文，請貼到 ${executorLabel} 對話。` : `複製失敗，已幫你選取設定文，請按 Cmd+C 再貼給 ${executorLabel}`);
                   window.setTimeout(() => setCopied(false), 1600);
@@ -251,7 +251,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '8px 0' }}>
             依目前海巡時段產生。貼給 {executorLabel} 後，它會在這些時段定時來 GO 領任務。
           </p>
-          <pre id="muse-patrol-prompt" style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>{musePrompt}</pre>
+          <pre id="patrol-prompt" style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>{patrolPrompt}</pre>
         </div>
       )}
     </Card>

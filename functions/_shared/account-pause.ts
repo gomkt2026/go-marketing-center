@@ -7,7 +7,7 @@ const PLATFORMS = ['facebook', 'instagram', 'threads'] as const;
 
 /** 只有平台警告、限流、驗證要求才自動暫停。 */
 export function shouldAutoPauseAccount(reason: string): boolean {
-  return /警告|限制|驗證|challenge|restricted|suspended|rate limit|429|captcha|checkpoint/i.test(reason);
+  return /平台警告|帳號限制|遭到限制|驗證要求|challenge|restricted|suspended|rate limit|429|captcha|checkpoint/i.test(reason);
 }
 
 async function ensurePausedRow(env: Env, brandId: string, platform: string, paused: boolean): Promise<void> {

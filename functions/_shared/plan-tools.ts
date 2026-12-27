@@ -5,6 +5,7 @@ import {
 } from './plan-items';
 import { listPublishEntries } from './publish-log';
 import { cacheDelete, cacheKeys } from './cache';
+import { getSql } from './db';
 
 // 外部 AI 讀寫行程的工具。個人金鑰和品牌金鑰共用，差別只在要不要指定品牌。
 
@@ -80,6 +81,7 @@ function toolItem(entry: PlanEntry) {
     canClaim: entry.source === 'plan' && entry.mode === 'external' && (entry.stage === 'assigned' || stale),
     reason: entry.reason, hook: entry.hook, cta: entry.cta, note: entry.note,
     feedback: entry.feedback, previousBody: entry.body?.slice(0, 400) ?? null,
+    revision: entry.revision,
   };
   // 空的欄位不回，回應太長會被截斷
   return Object.fromEntries(Object.entries(full).filter(([, value]) => value !== null)) as Pick<typeof full, 'canClaim'> & Partial<typeof full>;
@@ -112,10 +114,17 @@ export async function callPlanTool(
     const published = ((posts?.items ?? []) as Array<Record<string, unknown>>);
     const waiting = all.filter((item) => item.canClaim).length;
     const cut = all.length > items.length || published.length > 30;
+    const orgRows = await getSql(env)`
+      SELECT o.slug, o.name FROM brands b
+      LEFT JOIN organizations o ON o.id = b.organization_id
+      WHERE b.id = ${brand.id}::uuid LIMIT 1
+    `.catch(() => []);
+    const org = orgRows[0] as { slug?: string | null; name?: string | null } | undefined;
     return {
       ok: true,
       payload: {
         summary: `行程上有 ${all.length} 篇還沒核准${waiting ? `，其中 ${waiting} 篇可以領取` : ''}；已排程或已發布 ${published.length} 篇。${cut ? '太多了，這裡只列前面的，請縮短 from 到 to 再讀。' : ''}`,
+        organization: org?.slug || org?.name ? { slug: org.slug ?? null, name: org.name ?? null } : null,
         items,
         posts: published.slice(0, 30).map((row) => `${new Date(String(row.at)).toISOString()}｜${row.platform}｜${row.status}｜${String(row.title || row.body || '').slice(0, 50)}`),
       },

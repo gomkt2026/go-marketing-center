@@ -32,6 +32,7 @@ const PROPERTIES = {
   video_kind: { type: 'string', enum: VIDEO_KINDS, description: '影片類型。AI 生成的影片填 short_drama。Homigo 有影片時必填。' },
   hashtags: { type: 'array', items: { type: 'string' } },
   scheduled_at: { type: 'string', description: '希望發布的 ISO 時間，例如 2027-01-05T20:00:00+08:00。審核的人可以改。' },
+  revision: { type: 'number', description: '重送退回稿時必填。帶 list_pending_posts 或 get_schedule 看到的 revision，版本不符就不覆蓋。' },
   source_urls: { type: 'array', items: { type: 'string' } },
   threads_body: { type: 'string', description: '最多 500 字' },
   facebook_body: { type: 'string' },
@@ -41,7 +42,7 @@ const PROPERTIES = {
 /** 品牌金鑰已經綁好品牌，不用再指定。 */
 export const SUBMIT_POST_TOOL = {
   name: 'submit_pending_post',
-  description: '把寫好的貼文送到 GO 待審，可一次放多張圖片和影片，並同時送 Facebook、Instagram、Threads。人核准之前不會發布。也用來交回行程上領到的工作（填 schedule_item_id）。',
+  description: '把寫好的貼文送到 GO 待審，可一次放多張圖片和影片，並同時送 Facebook、Instagram、Threads。人核准之前不會發布。也用來交回行程上領到的工作（填 schedule_item_id）。退回稿重送時請帶看到的 revision。',
   inputSchema: { type: 'object', properties: PROPERTIES, required: ['body'], additionalProperties: false },
 };
 

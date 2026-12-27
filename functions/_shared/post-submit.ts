@@ -88,6 +88,20 @@ export async function submitPostForReview(
   }
   const clientKey = plan?.clientKey ?? str(args.client_key, 180);
   if (!clientKey) return fail('請給 client_key，同一篇稿重送時才不會重複');
+  const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+  const existingRows = await getSql(env)`
+    SELECT status, revision, decision_comment FROM pending_confirmations
+    WHERE brand_id = ${brand.id}::uuid AND client_key = ${clientKey}
+    LIMIT 1
+  `.catch(() => []);
+  const existing = existingRows[0] as { status?: string; revision?: number; decision_comment?: string | null } | undefined;
+  if (existing && (existing.status === 'revise' || existing.status === 'expired')) {
+    const returned = Boolean(existing.decision_comment);
+    if (returned && (!Number.isInteger(revision) || revision < 1)) return fail('退回稿請帶上看到的 revision');
+    if (Number.isInteger(revision) && revision >= 1 && revision !== Number(existing.revision)) {
+      return fail('內容版本已變更，請重新讀取再送');
+    }
+  }
   const body = str(args.body, 6000);
   if (!body) return fail('內文是空的');
   const videoKind = str(args.video_kind, 40) || null;
@@ -152,6 +166,7 @@ export async function submitPostForReview(
       videoKind,
       platforms,
       payload: variants.length ? { variants } : {},
+      ...(Number.isInteger(revision) && revision >= 1 ? { revision } : {}),
     });
     await cacheDelete(env, cacheKeys.workspace(brand.slug));
     const summary = item.status === 'pending' ? (plan ? '已交回行程上的同一篇，正在等人審核，核准前不會發布' : '已送到 GO 待審，核准前不會發布')

@@ -132,6 +132,12 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     return error(`platform 必須為 ${SUPPORTED.join(' / ')}`, 400);
   }
   const isThreads = body.platform === 'threads';
+  const pauseOnly = body.paused !== undefined
+    && body.accessToken === undefined && body.clearToken === undefined
+    && body.accountName === undefined && body.externalId === undefined
+    && body.autoPublish === undefined && body.autoReply === undefined
+    && body.replyDailyCap === undefined && body.replyHourlyCap === undefined
+    && body.notes === undefined;
 
   const sql = getSql(context.env);
   let existingRows: ExistingRow[] = [];
@@ -154,6 +160,15 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     ` as ExistingRow[];
   }
   const existing = existingRows[0] ?? null;
+  if (pauseOnly) {
+    if (!existing) return error('找不到這個帳號', 404);
+    const rows = await sql`
+      UPDATE brand_social_accounts SET paused = ${Boolean(body.paused)}, updated_at = now()
+      WHERE id = ${existing.id}::uuid
+      RETURNING *
+    `;
+    return json({ account: { ...sanitize(rows[0] as Record<string, unknown>), hasToken: Boolean(existing.access_token_enc) } });
+  }
 
   let tokenEnc: string | null = existing?.access_token_enc ?? null;
   let tokenExpiresAt: string | null = existing?.token_expires_at ?? null;

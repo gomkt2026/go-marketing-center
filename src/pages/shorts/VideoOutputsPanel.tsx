@@ -6,7 +6,7 @@ import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { useAuth } from '@/context/AuthContext';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import { videoOutputsApi, type OutputAction, type OutputPlatform, type VideoOutput, type VideoOutputInput } from '@/lib/api';
-import { formatTaipei } from '@/lib/time';
+import { formatTaipei, toTaipeiInput } from '@/lib/time';
 import { ALLIANCE_CREWS } from '@/data/alliance-crews';
 
 const MAX_VIDEO = 95 * 1024 * 1024;
@@ -178,7 +178,7 @@ function Fields({ form, crew, onChange }: { form: VideoOutputInput; crew: boolea
           </label>
         ))}
       </fieldset>
-      <label className="field">預定發布時間
+      <label className="field">預定發布時間（台北時間）
         <input type="datetime-local" value={form.scheduledAt ?? ''} onChange={(e) => onChange({ ...form, scheduledAt: e.target.value })} />
       </label>
       <label className="field">影片類型
@@ -279,6 +279,7 @@ function OutputDialog({ output: first, crew, canReview, canUpload, onClose, onCh
             {crew && output.crewName && <p>工班：{output.crewName}</p>}
             <p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{output.caption || '還沒寫貼文文案。'}</p>
             {output.hashtags.length > 0 && <p style={{ fontSize: 14 }}>{output.hashtags.map((t) => `#${t}`).join(' ')}</p>}
+            {output.scheduledAt && <p style={{ fontSize: 13 }}>預定發布：{formatTaipei(output.scheduledAt)}（台北時間）</p>}
           </>
         )}
         <p style={{ fontSize: 13 }}>
@@ -311,7 +312,7 @@ function OutputDialog({ output: first, crew, canReview, canUpload, onClose, onCh
                 <Button variant="secondary" disabled={locked} onClick={() => setForm({
                     title: output.title, caption: output.caption, hashtags: output.hashtags.join(' '),
                     crewName: output.crewName, crewSlug: output.crewSlug ?? '',
-                    platforms: output.platforms ?? [], scheduledAt: output.scheduledAt ? output.scheduledAt.slice(0, 16) : '',
+                    platforms: output.platforms ?? [], scheduledAt: output.scheduledAt ? toTaipeiInput(output.scheduledAt) : '',
                     videoKind: output.videoKind ?? 'short_drama',
                   })}>改文字與發布設定</Button>
                 <label className="chip">換影片<input type="file" hidden accept="video/mp4,.mp4" disabled={locked} onChange={(e) => void replace('video', e.target.files?.[0])} /></label>

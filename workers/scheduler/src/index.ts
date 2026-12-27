@@ -631,7 +631,8 @@ async function publishDueJobs(env: Env): Promise<void> {
 
       await sql`
         UPDATE publishing_jobs SET status = 'published', published_at = now(),
-          external_post_id = ${published.postId}
+          external_post_id = ${published.postId},
+          external_url = ${published.permalink}
         WHERE id = ${row.job_id}::uuid
       `;
       if (threadsAccountId && !row.social_account_id) {
@@ -646,9 +647,11 @@ async function publishDueJobs(env: Env): Promise<void> {
       `;
       console.log(`[publish] ${label}/${row.platform} 已發布:${published.permalink ?? published.postId}`);
       if (row.brand_id) {
-        const { notifyPublishResult } = await import('../../../functions/_shared/bot-notify');
+        const { notifyPublishResult, siblingPublishPermalinks } = await import('../../../functions/_shared/bot-notify');
+        const grouped = await siblingPublishPermalinks(env, { brandId: row.brand_id, jobId: row.job_id, contentId: row.content_id });
         await notifyPublishResult(env, row.brand_id, {
-          id: row.job_id, ok: true, kind: 'post', contentType: row.platform, permalink: published.permalink, error: null,
+          id: grouped.entityId, ok: true, kind: 'post', contentType: '文章審核',
+          permalink: published.permalink, permalinks: grouped.permalinks, error: null,
         }).catch(() => undefined);
       }
     } catch (e) {

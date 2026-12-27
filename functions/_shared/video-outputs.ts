@@ -5,6 +5,7 @@ import { allowMcpCall, authenticateMcp, readMcpToken, touchMcpKey } from './mcp-
 import { CREW_SLUGS } from './crew-leads';
 import { error } from './response';
 import { PRIVATE_PREFIX } from './voice-clip';
+import { taipeiInputToIso } from './taipei-time';
 
 // ============================================================================
 // 剪好的成品：上傳 → 審核 → 決定去向。
@@ -182,7 +183,7 @@ function cleanInput(body: OutputInput) {
     crewSlug: (CREW_SLUGS as readonly string[]).includes(slug) ? slug : null,
     editLog: text(typeof body.editLog === 'object' && body.editLog ? JSON.stringify(body.editLog) : body.editLog, 20000),
     platforms: PLATFORMS.filter((p) => Array.isArray(body.platforms) && body.platforms.includes(p)),
-    scheduledAt: typeof body.scheduledAt === 'string' && Number.isFinite(Date.parse(body.scheduledAt)) ? new Date(body.scheduledAt).toISOString() : null,
+    scheduledAt: typeof body.scheduledAt === 'string' ? taipeiInputToIso(body.scheduledAt) : null,
     videoKind: typeof body.videoKind === 'string' ? body.videoKind.slice(0, 40) : null,
   };
 }

@@ -27,7 +27,7 @@ description: 通用內容製作 Skill：用 GO MCP 讀行程、領單、submit_p
 ## 獨立草稿退回
 
 - 事件是 `content_revise`
-- 用 `list_pending_posts` 且 `status=revise`，改好後用同一個 `client_key` 再 `submit_pending_post`
+- 用 `list_pending_posts` 且 `status=revise`，改好後用同一個 `client_key` 再 `submit_pending_post`，並帶上看到的 `revision`
 
 ## 影片
 

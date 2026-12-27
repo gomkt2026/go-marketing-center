@@ -111,10 +111,21 @@ async function videoProduceDestination(env: Env, brandId: string): Promise<{ url
   return produceDestination(env, brandId);
 }
 
-async function destination(env: Env, brandId: string, kind: NoticeKind): Promise<{ url: string; auth: string } | null> {
+async function destination(env: Env, brandId: string, kind: NoticeKind, producerAgent?: string | null): Promise<{ url: string; auth: string } | null> {
   const sql = getSql(env);
   if (kind === 'video_produce') return videoProduceDestination(env, brandId);
   if (kind === 'produce' || kind === 'task') {
+    const agent = String(producerAgent ?? '').trim();
+    if (agent === 'muse' || agent === 'grokbot') {
+      const rows = await sql`
+        SELECT webhook_url, webhook_auth FROM brand_agent_connectors
+        WHERE brand_id = ${brandId}::uuid AND agent = ${agent} AND enabled
+          AND webhook_url IS NOT NULL AND webhook_auth IS NOT NULL
+        LIMIT 1
+      `;
+      const row = rows[0] as { webhook_url?: string | null; webhook_auth?: string | null } | undefined;
+      if (row?.webhook_url && row.webhook_auth) return { url: row.webhook_url, auth: row.webhook_auth };
+    }
     return produceDestination(env, brandId);
   }
   if (kind === 'patrol') {
@@ -200,6 +211,38 @@ async function syncPatrolReplyAfterNotice(
   `;
 }
 
+async function noticeStillNeeded(env: Env, notice: { brand_id: string; kind: NoticeKind; payload: Record<string, unknown> }): Promise<boolean> {
+  const sql = getSql(env);
+  const event = String(notice.payload.event ?? '');
+  const entityId = String(notice.payload.scheduleItemId ?? notice.payload.contentId ?? notice.payload.postId ?? notice.payload.videoId ?? notice.payload.replyId ?? '');
+  if (!entityId) return true;
+  if (notice.kind === 'produce' || notice.kind === 'video_produce' || event === 'plan_work' || event === 'video_plan_work' || event === 'content_revise') {
+    const pending = await sql`
+      SELECT status, payload FROM pending_confirmations WHERE id = ${entityId}::uuid AND brand_id = ${notice.brand_id}::uuid LIMIT 1
+    `.catch(() => []);
+    const row = pending[0] as { status?: string; payload?: { plan?: { stage?: string } } } | undefined;
+    if (row) {
+      if (['approved', 'rejected', 'expired'].includes(String(row.status))) return false;
+      const stage = row.payload?.plan?.stage;
+      if (stage === 'submitted' || stage === 'dismissed' || stage === 'replaced' || row.status === 'pending') {
+        return event === 'content_revise' ? row.status === 'revise' : false;
+      }
+    }
+    const content = await sql`SELECT status FROM contents WHERE id = ${entityId}::uuid LIMIT 1`.catch(() => []);
+    const st = (content[0] as { status?: string } | undefined)?.status;
+    if (st && ['pending_review', 'approved', 'scheduled', 'published', 'rejected', 'cancelled'].includes(st) && event !== 'content_revise') return false;
+    const video = await sql`SELECT status FROM video_jobs WHERE id = ${entityId}::uuid LIMIT 1`.catch(() => []);
+    const vs = (video[0] as { status?: string } | undefined)?.status;
+    if (vs && ['ready', 'declined', 'cancelled'].includes(vs) && event !== 'content_revise' && event !== 'video_revise') return false;
+  }
+  if (event === 'review_draft') {
+    const pending = await sql`SELECT status FROM pending_confirmations WHERE id = ${entityId}::uuid LIMIT 1`.catch(() => []);
+    const st = (pending[0] as { status?: string } | undefined)?.status;
+    if (st && st !== 'pending') return false;
+  }
+  return true;
+}
+
 async function deliver(env: Env, noticeId: string): Promise<void> {
   const sql = getSql(env);
   const rows = await sql`
@@ -210,7 +253,11 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
   `;
   const notice = rows[0] as { id: string; brand_id: string; kind: NoticeKind; payload: Record<string, unknown>; attempts: number } | undefined;
   if (!notice) return;
-  const dest = await destination(env, notice.brand_id, notice.kind);
+  if (!(await noticeStillNeeded(env, notice))) {
+    await sql`UPDATE bot_notices SET status = 'sent', last_error = '內容已送審、核准、發布或取消，略過重送', updated_at = now() WHERE id = ${notice.id}::uuid`;
+    return;
+  }
+  const dest = await destination(env, notice.brand_id, notice.kind, String(notice.payload.producerAgent ?? '') || null);
   const miss = notice.kind === 'produce' || notice.kind === 'task' ? '還沒設定產稿通知'
     : notice.kind === 'patrol' ? '還沒設定海巡專員通知'
       : notice.kind === 'video_produce' ? '還沒設定影片製作通知，也沒有產稿通知可沿用'
@@ -256,6 +303,7 @@ function isVideoPlanFormat(format: string | null | undefined): boolean {
 
 export async function notifyVideoProduceWork(env: Env, brandId: string, item: {
   id: string; title: string | null; scheduledAt: string | null; platforms: string[]; reason: string | null; feedback: string | null; updatedAt: string;
+  producerAgent?: string | null;
 }): Promise<void> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
@@ -281,6 +329,7 @@ export async function notifyVideoProduceWork(env: Env, brandId: string, item: {
       scheduledLabel: taipei(item.scheduledAt),
       reason: item.reason,
       feedback: item.feedback,
+      producerAgent: item.producerAgent ?? null,
       instruction: `${title}。請用 get_schedule 讀這篇影片行程，claim_schedule_item 接單，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇。不要自己核准或發布。`,
     },
   });
@@ -318,6 +367,7 @@ export async function notifyVideoProduceRevise(env: Env, brandId: string, item: 
 
 export async function notifyProduceWork(env: Env, brandId: string, item: {
   id: string; title: string | null; scheduledAt: string | null; platforms: string[]; format: string | null; reason: string | null; feedback: string | null; updatedAt: string;
+  producerAgent?: string | null;
 }): Promise<void> {
   if (isVideoPlanFormat(item.format)) {
     await notifyVideoProduceWork(env, brandId, item);
@@ -343,6 +393,7 @@ export async function notifyProduceWork(env: Env, brandId: string, item: {
       scheduledLabel: taipei(item.scheduledAt),
       reason: item.reason,
       feedback: item.feedback,
+      producerAgent: item.producerAgent ?? null,
       instruction: '請用 get_schedule 讀這篇，claim_schedule_item 接單，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇。不要自己核准或發布。',
     },
   });
@@ -402,31 +453,48 @@ export async function notifyPodcastReadyForReview(env: Env, params: {
 }): Promise<void> {
   const sql = getSql(env);
   const epRows = await sql`
-    SELECT e.brand_id, e.show_slug, b.organization_id
+    SELECT e.brand_id, e.show_slug, e.organization_id, e.source_signal_ids, b.organization_id AS brand_org
     FROM podcast_episodes e
     LEFT JOIN brands b ON b.id = e.brand_id
     WHERE e.id = ${params.episodeId}::uuid
     LIMIT 1
   `;
-  const ep = epRows[0] as { brand_id: string | null; show_slug: string | null; organization_id: string | null } | undefined;
+  const ep = epRows[0] as {
+    brand_id: string | null; show_slug: string | null; organization_id: string | null;
+    source_signal_ids: unknown; brand_org: string | null;
+  } | undefined;
   if (!ep) return;
+  let orgId = ep.organization_id ?? ep.brand_org;
+  if (!orgId && ep.show_slug === 'meeting') {
+    const tags = Array.isArray(ep.source_signal_ids) ? ep.source_signal_ids as string[] : [];
+    const meetingTag = tags.find((t) => String(t).startsWith('meeting:'));
+    const meetingId = meetingTag ? String(meetingTag).slice('meeting:'.length) : '';
+    if (meetingId) {
+      const meetingBrands = await sql`
+        SELECT DISTINCT b.organization_id
+        FROM meeting_participants mp
+        JOIN ai_agents a ON a.id = mp.agent_id
+        JOIN brands b ON b.id = a.brand_id
+        WHERE mp.meeting_id = ${meetingId}::uuid AND b.organization_id IS NOT NULL
+      `.catch(() => []);
+      const orgIds = [...new Set((meetingBrands as Array<{ organization_id: string }>).map((row) => row.organization_id))];
+      orgId = orgIds.length === 1 ? orgIds[0] : null;
+    }
+  }
+  if (!orgId) return;
   const singleBrand = ep.show_slug === 'bbbox' && ep.brand_id;
   let brandId = singleBrand ? ep.brand_id : null;
+  if (brandId) {
+    const sameOrg = await sql`SELECT 1 FROM brands WHERE id = ${brandId}::uuid AND organization_id = ${orgId}::uuid`;
+    if (!sameOrg.length) brandId = null;
+  }
   if (!brandId) {
-    const orgId = ep.organization_id;
-    const orgBrand = orgId
-      ? await sql`
-          SELECT b.id FROM brands b
-          WHERE b.organization_id = ${orgId}::uuid AND b.review_bot_id IS NOT NULL AND b.is_active = true
-          ORDER BY b.name LIMIT 1
-        `
-      : await sql`
-          SELECT b.id FROM brands b
-          JOIN organizations o ON o.id = b.organization_id
-          WHERE b.review_bot_id IS NOT NULL AND b.is_active = true
-          ORDER BY b.name LIMIT 1
-        `;
-    brandId = (orgBrand[0] as { id: string } | undefined)?.id ?? ep.brand_id;
+    const orgBrand = await sql`
+      SELECT b.id FROM brands b
+      WHERE b.organization_id = ${orgId}::uuid AND b.review_bot_id IS NOT NULL AND b.is_active = true
+      ORDER BY b.name LIMIT 1
+    `;
+    brandId = (orgBrand[0] as { id: string } | undefined)?.id ?? null;
   }
   if (!brandId) return;
   const brandInfoRows = await sql`
@@ -677,7 +745,7 @@ export async function notifyReplyExpired(env: Env, brandId: string, reply: {
 
 export async function notifyContentRevise(env: Env, brandId: string, item: {
   id: string; title: string | null; revision: number; reason: string; kind: string;
-  originalBody?: string | null;
+  originalBody?: string | null; producerAgent?: string | null;
 }): Promise<void> {
   const contentType = item.kind === 'video' ? '影片製作' : item.kind === 'seo_article' ? '文章審核' : '文章審核';
   if (item.kind === 'video') {
@@ -707,9 +775,50 @@ export async function notifyContentRevise(env: Env, brandId: string, item: {
       reason: item.reason,
       originalTitle: item.title,
       originalBody: item.originalBody ?? null,
-      instruction: `${title}。修改原因：${item.reason}。這是獨立草稿或既有稿：請用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再 submit_pending_post，不要另開新稿，也不要當成行程去 claim_schedule_item。`,
+      producerAgent: item.producerAgent ?? null,
+      instruction: `${title}。修改原因：${item.reason}。請原本製作的 AI${item.producerAgent ? `（${item.producerAgent}）` : ''} 用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再 submit_pending_post，不要另開新稿。`,
     },
   });
+}
+
+export async function siblingPublishPermalinks(env: Env, params: {
+  brandId: string; jobId?: string | null; contentId?: string | null; pendingId?: string | null;
+}): Promise<{ entityId: string; permalinks: Array<{ platform: string; url: string | null }> }> {
+  const sql = getSql(env);
+  let pendingId = params.pendingId ?? null;
+  if (!pendingId && params.contentId) {
+    const meta = await sql`
+      SELECT generation_prompt_meta->>'pendingId' AS pending_id
+      FROM contents WHERE id = ${params.contentId}::uuid LIMIT 1
+    `.catch(() => []);
+    pendingId = (meta[0] as { pending_id?: string | null } | undefined)?.pending_id ?? null;
+  }
+  if (!pendingId && params.jobId) {
+    const meta = await sql`
+      SELECT c.generation_prompt_meta->>'pendingId' AS pending_id, pj.content_id
+      FROM publishing_jobs pj JOIN contents c ON c.id = pj.content_id
+      WHERE pj.id = ${params.jobId}::uuid LIMIT 1
+    `.catch(() => []);
+    pendingId = (meta[0] as { pending_id?: string | null } | undefined)?.pending_id ?? null;
+  }
+  const rows = pendingId
+    ? await sql`
+        SELECT pj.platform::text AS platform, coalesce(pj.external_url, CASE WHEN pj.external_post_id LIKE 'http%' THEN pj.external_post_id END) AS url
+        FROM publishing_jobs pj
+        JOIN contents c ON c.id = pj.content_id
+        WHERE c.brand_id = ${params.brandId}::uuid AND c.generation_prompt_meta->>'pendingId' = ${pendingId}
+        ORDER BY pj.platform
+      `.catch(() => [])
+    : params.jobId
+      ? await sql`
+          SELECT platform::text AS platform, coalesce(external_url, CASE WHEN external_post_id LIKE 'http%' THEN external_post_id END) AS url
+          FROM publishing_jobs WHERE id = ${params.jobId}::uuid
+        `.catch(() => [])
+      : [];
+  return {
+    entityId: pendingId ?? params.contentId ?? params.jobId ?? params.brandId,
+    permalinks: (rows as Array<{ platform: string; url: string | null }>).map((row) => ({ platform: row.platform, url: row.url })),
+  };
 }
 
 export async function notifyPublishResult(env: Env, brandId: string, item: {
@@ -725,7 +834,9 @@ export async function notifyPublishResult(env: Env, brandId: string, item: {
     brandId,
     kind: 'review',
     entityId: item.id,
-    versionKey: item.ok ? 'published' : `fail:${(item.error ?? '').slice(0, 40)}`,
+      versionKey: item.ok
+        ? `published:${(item.permalinks ?? []).map((p) => `${p.platform}:${p.url ?? ''}`).join('|') || (item.permalink ?? 'ok')}`
+        : `fail:${(item.error ?? '').slice(0, 40)}`,
     payload: {
       event: 'publish_result',
       headline: title,

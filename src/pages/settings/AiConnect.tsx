@@ -9,16 +9,15 @@ import { useAuth } from '@/context/AuthContext';
 import { LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import {
   ApiError,
-  api,
   brandSettingsApi,
   type AgentConnector,
   type AgentKind,
   type BrandSettings,
   type ConnectorInput,
 } from '@/lib/api';
-import { ReviewAgentSettingsCard } from '@/pages/brand/ReviewAgentSettingsCard';
 import { ReviewBotCard } from '@/pages/settings/ReviewBotCard';
 import { PatrolBotCard } from '@/pages/settings/PatrolBotCard';
+import { ProduceNoticeCard } from '@/pages/settings/ProduceNoticeCard';
 import { VideoProduceBotCard } from '@/pages/settings/VideoProduceBotCard';
 import { McpConnect } from '@/pages/settings/McpConnect';
 import { ShortsSkillCard } from '@/pages/shorts/ShortsSkillCard';
@@ -26,7 +25,7 @@ import { BotNoticesCard } from '@/pages/settings/BotNoticesCard';
 import { ContentProduceSkillCard } from '@/pages/settings/ContentProduceSkillCard';
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: 'Muse', hint: '負責圖文與影片製作。海巡請用上面的海巡專員。接上後請在 Muse 裡說：「請呼叫 GO 的 ping_go。」' },
+  muse: { label: '舊執行端', hint: '這個接線已停用。請改接 Grokbot。' },
   grokbot: { label: 'Grokbot', hint: '負責審核推播，也可做圖和影片。接上後請在 Grokbot 裡說：「請呼叫 GO 的 ping_go。」' },
 };
 
@@ -345,127 +344,31 @@ function CopyField({
 
 function HomigoExecutorCard({
   slug,
-  settings,
   connectors,
   canManage,
   onChanged,
 }: {
   slug: string;
-  settings: BrandSettings;
   connectors: AgentConnector[];
   canManage: boolean;
   onChanged: () => void;
 }) {
-  const executor = (settings.executorAgent ?? 'grokbot') === 'muse' ? 'muse' : 'grokbot';
-  const [saving, setSaving] = useState(false);
-  const [webhookUrl, setWebhookUrl] = useState('');
-  const [webhookAuth, setWebhookAuth] = useState('');
-  const [intervalMin, setIntervalMin] = useState(settings.museReviewIntervalMin ?? 5);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const pickExecutor = async (next: AgentKind) => {
-    if (!canManage || next === executor) return;
-    setSaving(true);
-    setNotice(null);
-    try {
-      await brandSettingsApi.update(slug, { executorAgent: next, reviewAgent: next, mediaAgent: next });
-      onChanged();
-    } catch (e) {
-      setNotice(e instanceof ApiError ? e.message : '切換失敗');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const saveBind = async () => {
-    setSaving(true);
-    setNotice(null);
-    try {
-      await brandSettingsApi.update(slug, {
-        executorAgent: executor,
-        reviewAgent: executor,
-        mediaAgent: executor,
-        museReviewIntervalMin: intervalMin,
-        ...(executor === 'grokbot' && (webhookUrl || webhookAuth)
-          ? { grokbotWebhookUrl: webhookUrl, grokbotWebhookAuth: webhookAuth }
-          : {}),
-      });
-      setWebhookUrl('');
-      setWebhookAuth('');
-      setNotice('已儲存執行端綁定');
-      onChanged();
-    } catch (e) {
-      setNotice(e instanceof ApiError ? e.message : '儲存失敗');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <Card style={{ display: 'grid', gap: 16 }}>
       <div>
         <h3 style={{ fontSize: 16, margin: 0 }}>執行端</h3>
         <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '6px 0 0', lineHeight: 1.7 }}>
-          先選誰來做圖文、影片與海巡。選好後才出現該執行端的綁定欄位。貼文核准後由 GO 送 Buffer。
+          圖文、影片由 Grokbot 製作。產稿通知在上面另外設定。貼文核准後由 GO 送 Buffer。
         </p>
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-        {(['grokbot', 'muse'] as AgentKind[]).map((agent) => (
-          <Button
-            key={agent}
-            variant={executor === agent ? 'primary' : 'secondary'}
-            disabled={!canManage || saving}
-            onClick={() => void pickExecutor(agent)}
-          >
-            {agent === 'grokbot' ? 'Grokbot' : 'Muse'}
-          </Button>
-        ))}
       </div>
       <ConnectorCard
         slug={slug}
-        agent={executor}
-        connector={connectors.find((c) => c.agent === executor)}
+        agent="grokbot"
+        connector={connectors.find((c) => c.agent === 'grokbot')}
         canManage={canManage}
         onChanged={onChanged}
         compact
       />
-      {executor === 'grokbot' ? (
-        <div style={{ display: 'grid', gap: 8 }}>
-          <strong style={{ fontSize: 13 }}>產稿通知 webhook</strong>
-          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
-            {settings.grokbotWebhook?.hasUrl && settings.grokbotWebhook?.hasAuth
-              ? '已儲存。行程交給外部 AI 時會通知這裡。審核通知在上面另外設定。'
-              : '行程交給外部 AI 時，用這個 webhook 通知來接單。審核通知請用上面的手機審核。'}
-          </p>
-          <input value={webhookUrl} disabled={!canManage} placeholder="Webhook URL" onChange={(e) => setWebhookUrl(e.target.value)} style={{ padding: '8px 10px' }} />
-          <input value={webhookAuth} disabled={!canManage} placeholder="只貼 token，不要加 Authorization 或 Bearer" onChange={(e) => setWebhookAuth(e.target.value)} style={{ padding: '8px 10px' }} />
-          {canManage && (
-            <Button variant="secondary" onClick={() => void api.testBotWebhook(slug, 'produce').then(() => setNotice('產稿測試通知已送出，不會觸發製作')).catch((e) => setNotice(e instanceof Error ? e.message : '測試失敗'))}>
-              測試產稿通知
-            </Button>
-          )}
-        </div>
-      ) : (
-        <label style={{ fontSize: 14 }}>
-          領任務間隔
-          <select
-            value={intervalMin}
-            disabled={!canManage}
-            onChange={(e) => setIntervalMin(Number(e.target.value))}
-            style={{ marginLeft: 8, padding: '6px 8px' }}
-          >
-            <option value={5}>每 5 分鐘</option>
-            <option value={10}>每 10 分鐘</option>
-            <option value={15}>每 15 分鐘</option>
-          </select>
-        </label>
-      )}
-      {canManage && (
-        <div>
-          <Button disabled={saving} onClick={() => void saveBind()}>{saving ? '儲存中…' : '儲存綁定'}</Button>
-        </div>
-      )}
-      {notice && <p style={{ fontSize: 13, margin: 0 }}>{notice}</p>}
     </Card>
   );
 }
@@ -517,6 +420,7 @@ export function AiConnect() {
       {!settings && !error && <LoadingState />}
       {settings && <ReviewBotCard key={`review-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
       {settings && <PatrolBotCard key={`patrol-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
+      {settings && <ProduceNoticeCard key={`produce-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
       {settings && <VideoProduceBotCard key={`video-produce-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
       {settings && <BotNoticesCard key={`bot-notices-${slug}`} slug={slug} canManage={canManage} />}
 
@@ -531,23 +435,15 @@ export function AiConnect() {
               每個品牌各接一次，金鑰只看得到這個品牌。進度和派任務在 <Link to="/agents">AI 主控台</Link>。
             </p>
             {slug === 'homigo' ? (
-              <HomigoExecutorCard slug={slug} settings={settings} connectors={connectors} canManage={canManage} onChanged={() => void load()} />
+              <HomigoExecutorCard slug={slug} connectors={connectors} canManage={canManage} onChanged={() => void load()} />
             ) : (
-              <>
-                <div className="grid-2" style={{ gap: 12 }}>
-                  {(['muse', 'grokbot'] as AgentKind[]).map((agent) => (
-                    <ConnectorCard
-                      key={agent}
-                      slug={slug}
-                      agent={agent}
-                      connector={connectors.find((c) => c.agent === agent)}
-                      canManage={canManage}
-                      onChanged={() => void load()}
-                    />
-                  ))}
-                </div>
-                <ReviewAgentSettingsCard slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />
-              </>
+              <ConnectorCard
+                slug={slug}
+                agent="grokbot"
+                connector={connectors.find((c) => c.agent === 'grokbot')}
+                canManage={canManage}
+                onChanged={() => void load()}
+              />
             )}
           </div>
         </details>

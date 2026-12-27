@@ -29,9 +29,21 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     ORDER BY u.display_name
   `;
   const candidates = (await canManageOrg(context.env, auth, organizationId))
-    ? await sql`
-        SELECT id, display_name, username FROM users WHERE is_active = true ORDER BY display_name
-      `
+    ? (auth.role === 'super_admin'
+      ? await sql`SELECT id, display_name, username FROM users WHERE is_active = true ORDER BY display_name`
+      : await sql`
+          SELECT DISTINCT u.id, u.display_name, u.username
+          FROM users u
+          JOIN organization_members om ON om.user_id = u.id
+          WHERE u.is_active = true AND om.organization_id = ${organizationId}::uuid
+          UNION
+          SELECT u.id, u.display_name, u.username
+          FROM users u
+          JOIN brand_members bm ON bm.user_id = u.id
+          JOIN brands b ON b.id = bm.brand_id
+          WHERE u.is_active = true AND b.organization_id = ${organizationId}::uuid
+          ORDER BY display_name
+        `)
     : [];
   return json({
     members: (rows as Record<string, unknown>[]).map((r) => ({
@@ -56,6 +68,25 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!body.userId) return error('缺少 userId', 400);
   const role = ORG_ROLES.has(body.role ?? '') ? body.role : 'viewer';
   const sql = getSql(context.env);
+  if (auth.role !== 'super_admin') {
+    const allowed = await sql`
+      SELECT 1 FROM users u
+      WHERE u.id = ${body.userId}::uuid AND u.is_active = true
+        AND (
+          EXISTS (
+            SELECT 1 FROM organization_members om
+            WHERE om.user_id = u.id AND om.organization_id = ${organizationId}::uuid
+          )
+          OR EXISTS (
+            SELECT 1 FROM brand_members bm
+            JOIN brands b ON b.id = bm.brand_id
+            WHERE bm.user_id = u.id AND b.organization_id = ${organizationId}::uuid
+          )
+        )
+      LIMIT 1
+    `;
+    if (!allowed.length) return error('只能加入自己組織的使用者', 403);
+  }
   await sql`
     INSERT INTO organization_members (organization_id, user_id, role)
     VALUES (${organizationId}::uuid, ${body.userId}::uuid, ${role}::user_role)

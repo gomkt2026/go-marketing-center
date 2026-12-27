@@ -718,10 +718,13 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'list_pending_posts',
-    description: '列出待審貼文。可指定 brand_slug；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
+    description: '列出送審貼文。預設只列待審；status=revise 列被退回的稿、審核意見、client_key 和 revision。只能看這個品牌。',
     inputSchema: {
       type: 'object',
-      properties: { brand_slug: { type: 'string' } },
+      properties: {
+        brand_slug: { type: 'string' },
+        status: { type: 'string', enum: ['pending', 'revise', 'rejected', 'approved'] },
+      },
       additionalProperties: false,
     },
   },
@@ -1009,9 +1012,11 @@ export async function callAgentTool(
       `;
       await sql`UPDATE contents SET status = 'published', updated_at = now() WHERE id = ${job.content_id}::uuid`;
       await sql`INSERT INTO publishing_logs (publishing_job_id, event, detail) VALUES (${job.id}::uuid, 'published', ${externalUrl ?? externalId ?? AGENT_LABEL[agent]})`;
-      const { notifyPublishResult } = await import('./bot-notify');
+      const { notifyPublishResult, siblingPublishPermalinks } = await import('./bot-notify');
+      const grouped = await siblingPublishPermalinks(env, { brandId, jobId: job.id, contentId: job.content_id });
       await notifyPublishResult(env, brandId, {
-        id: job.id, ok: true, kind: 'post', contentType: '貼文', permalink: externalUrl, error: null,
+        id: grouped.entityId, ok: true, kind: 'post', contentType: '文章審核',
+        permalink: externalUrl, permalinks: grouped.permalinks, error: null,
       }).catch(() => undefined);
     } else {
       const err = str(args.error, 500) || 'Agent 回報失敗';
@@ -1049,7 +1054,9 @@ export async function callAgentTool(
       return { ok: false, brandSlug, payload: { error: '沒有這個品牌的權限', status: 403 } };
     }
     if (name === 'list_pending_posts') {
-      const listed = await listPendingPosts(env, principal.user, brandSlug);
+      const wanted = str(args.status, 20);
+      const status = wanted === 'revise' || wanted === 'rejected' || wanted === 'approved' ? wanted : 'pending';
+      const listed = await listPendingPosts(env, principal.user, brandSlug, status);
       if ('error' in listed) return { ok: false, brandSlug, payload: { error: listed.error, status: listed.status } };
       return { ok: true, brandSlug, payload: listed };
     }
@@ -1510,8 +1517,11 @@ export async function callAgentTool(
   if (name === 'list_tasks') {
     const rows = await sql`
       SELECT t.id, t.kind, t.title, t.instruction, t.status, t.step, t.content_id, t.created_at,
-             coalesce(p.revision, cv.version_number, 1) AS revision
+             coalesce(p.revision, cv.version_number, 1) AS revision,
+             o.slug AS organization_slug, o.name AS organization_name
       FROM agent_tasks t
+      JOIN brands b ON b.id = t.brand_id
+      LEFT JOIN organizations o ON o.id = b.organization_id
       LEFT JOIN pending_confirmations p ON p.id = t.content_id
       LEFT JOIN LATERAL (
         SELECT version_number FROM content_versions
@@ -1523,6 +1533,12 @@ export async function callAgentTool(
       LIMIT 20
     `;
     const hasMedia = (rows as { kind: string }[]).some((r) => r.kind === 'card' || r.kind === 'video');
+    const orgRows = await sql`
+      SELECT o.slug, o.name FROM brands b
+      LEFT JOIN organizations o ON o.id = b.organization_id
+      WHERE b.id = ${brandId}::uuid LIMIT 1
+    `;
+    const org = orgRows[0] as { slug?: string | null; name?: string | null } | undefined;
     return {
       ok: true,
       brandSlug,
@@ -1532,6 +1548,7 @@ export async function callAgentTool(
         ...((rows as { kind: string }[]).some((r) => r.kind === 'review')
           ? { reviewHint: 'review 任務先 claim_task，把圖文拿給品牌主看。品牌主決定後呼叫 submit_review_decision（須帶 revision），不要自己決定發不發。' }
           : {}),
+        organization: org?.slug || org?.name ? { slug: org.slug ?? null, name: org.name ?? null } : null,
         tasks: rows,
       },
     };

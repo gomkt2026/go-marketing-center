@@ -222,6 +222,7 @@ export async function submitPending(
     /** 交回行程上的哪一篇。要先領取，claimedBy 對不上就不收。 */
     planItem?: { id: string; claimedBy: string };
     silent?: boolean;
+    revision?: number;
   },
 ): Promise<PendingItem> {
   await ensurePendingSchema(env);
@@ -247,6 +248,9 @@ export async function submitPending(
     }
     // 退回修改或過期的稿用同一個 client_key 再送，就是改好的新版，回到待審。
     if (params.kind !== 'post' || (old.status !== 'revise' && old.status !== 'expired')) return old;
+    if (params.revision !== undefined && params.revision !== old.revision) {
+      throw new Error('內容版本已變更，請重新讀取再送');
+    }
     const again = await sql`
       UPDATE pending_confirmations SET
         status = 'pending', platform = ${params.platform ?? 'all'}, title = ${params.title ?? null}, body = ${params.body},
@@ -263,6 +267,7 @@ export async function submitPending(
         expires_at = greatest(now() + interval '7 days', ${params.scheduledAt ?? null}::timestamptz + interval '1 day'),
         created_at = now(), updated_at = now()
       WHERE id = ${old.id}::uuid AND status IN ('revise', 'expired')
+        AND (${params.revision ?? null}::int IS NULL OR revision = ${params.revision ?? null}::int)
         AND (${params.planItem?.claimedBy ?? null}::text IS NULL OR (
           payload->'plan'->>'stage' = 'working' AND payload->'plan'->>'claimedBy' = ${params.planItem?.claimedBy ?? null}::text
         ))
@@ -425,7 +430,7 @@ export async function decidePending(
     if (!updated[0]) return { ok: false, error: '這篇內容已經改過，或已經確認過，請重新整理' };
     const decided = mapPending(updated[0] as Record<string, unknown>);
     if (params.decision === 'revise') {
-      const plan = decided.payload.plan as { mode?: string; stage?: string; format?: string } | undefined;
+      const plan = decided.payload.plan as { mode?: string; stage?: string; format?: string; claimedBy?: string } | undefined;
       const isVideo = Boolean(decided.videoKind) || (decided.media ?? []).some((m) => m.kind === 'video');
       if (plan?.mode === 'external') {
         const { notifyProduceWork } = await import('./bot-notify');
@@ -434,6 +439,7 @@ export async function decidePending(
           format: typeof plan.format === 'string' ? plan.format : null,
           reason: params.comment?.trim() || '請依審核意見修改後重新送審',
           feedback: decided.decisionComment, updatedAt: decided.decidedAt ?? new Date().toISOString(),
+          producerAgent: plan.claimedBy ?? decided.submittedByAgent,
         }).catch((e) => console.error('[plan] 產稿通知失敗', e));
       } else {
         const { notifyContentRevise } = await import('./bot-notify');
@@ -444,6 +450,7 @@ export async function decidePending(
           reason: params.comment?.trim() || '請依審核意見修改後重新送審',
           kind: isVideo ? 'video' : decided.kind,
           originalBody: decided.body?.slice(0, 2000) ?? null,
+          producerAgent: decided.submittedByAgent,
         }).catch((e) => console.error('[pending] 退回製作通知失敗', e));
       }
     }

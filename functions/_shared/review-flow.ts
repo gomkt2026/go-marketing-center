@@ -264,7 +264,8 @@ export async function submitReviewDecision(
   const rows = await sql`
     SELECT c.id, c.status, c.title,
            coalesce(cv.version_number, 1) AS content_revision,
-           left(cv.body, 2000) AS body_preview
+           left(cv.body, 2000) AS body_preview,
+           coalesce(c.generation_prompt_meta->>'agent', c.generation_prompt_meta->>'producerAgent') AS producer_agent
     FROM contents c
   LEFT JOIN LATERAL (
       SELECT version_number, body FROM content_versions
@@ -274,6 +275,7 @@ export async function submitReviewDecision(
   `;
   const content = rows[0] as {
     id: string; status: string; title: string | null; content_revision: number; body_preview: string | null;
+    producer_agent: string | null;
   } | undefined;
   if (!content) return { ok: false, error: '找不到這篇貼文' };
   if (Number(content.content_revision) !== revision) {
@@ -303,6 +305,7 @@ export async function submitReviewDecision(
       reason: comment?.trim() || '請依審核意見修改後重新送審',
       kind: 'post',
       originalBody: content.body_preview,
+      producerAgent: content.producer_agent,
     }).catch(() => undefined);
   }
   return { ok: true };

@@ -19,7 +19,7 @@ import {
 
 type MediaKind = 'card' | 'video';
 
-const AGENT_LABEL: Record<string, string> = { muse: 'Muse', grokbot: 'Grokbot' };
+const AGENT_LABEL: Record<string, string> = { muse: '舊執行端', grokbot: 'Grokbot' };
 const KIND_LABEL: Record<string, string> = { card: '圖卡', video: '短影音' };
 const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
   queued: { label: '等 Agent 領單', tone: 'default' },
@@ -133,9 +133,10 @@ export function MediaStudio() {
     try {
       const data = await mediaApi.load(slug);
       setTasks(data.tasks);
-      setAgents(data.agents);
+      const grokbotAgents = data.agents.filter((a) => a.agent === 'grokbot');
+      setAgents(grokbotAgents);
       setPosts(data.posts);
-      if (data.agents.length && !data.agents.some((a) => a.agent === agent)) setAgent(data.agents[0].agent);
+      if (grokbotAgents.length && !grokbotAgents.some((a) => a.agent === agent)) setAgent('grokbot');
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : '載入失敗');
     } finally {

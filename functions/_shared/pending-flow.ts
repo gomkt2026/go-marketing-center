@@ -248,6 +248,9 @@ export async function submitPending(
     }
     // 退回修改或過期的稿用同一個 client_key 再送，就是改好的新版，回到待審。
     if (params.kind !== 'post' || (old.status !== 'revise' && old.status !== 'expired')) return old;
+    if (old.decidedAt && (params.revision === undefined || params.revision !== old.revision)) {
+      throw new Error(params.revision === undefined ? '退回稿請帶上看到的 revision' : '內容版本已變更，請重新讀取再送');
+    }
     if (params.revision !== undefined && params.revision !== old.revision) {
       throw new Error('內容版本已變更，請重新讀取再送');
     }

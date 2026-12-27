@@ -249,9 +249,9 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
     UPDATE bot_notices
     SET attempts = attempts + 1, updated_at = now()
     WHERE id = ${noticeId}::uuid AND status <> 'sent'
-    RETURNING id, brand_id, kind, payload, attempts
+    RETURNING id, brand_id, kind, payload, attempts, entity_id
   `;
-  const notice = rows[0] as { id: string; brand_id: string; kind: NoticeKind; payload: Record<string, unknown>; attempts: number } | undefined;
+  const notice = rows[0] as { id: string; brand_id: string; kind: NoticeKind; payload: Record<string, unknown>; attempts: number; entity_id: string } | undefined;
   if (!notice) return;
   if (!(await noticeStillNeeded(env, notice))) {
     await sql`UPDATE bot_notices SET status = 'sent', last_error = '內容已送審、核准、發布或取消，略過重送', updated_at = now() WHERE id = ${notice.id}::uuid`;
@@ -265,6 +265,14 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
   const error = dest ? await postWebhook(dest.url, dest.auth, notice.payload) : miss;
   if (!error) {
     await sql`UPDATE bot_notices SET status = 'sent', sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${notice.id}::uuid`;
+    if (notice.entity_id) {
+      await sql`
+        UPDATE bot_notices
+        SET status = 'sent', last_error = '同一內容已成功通知，略過舊失敗紀錄', updated_at = now()
+        WHERE brand_id = ${notice.brand_id}::uuid AND kind = ${notice.kind} AND entity_id = ${notice.entity_id}::uuid
+          AND id <> ${notice.id}::uuid AND status <> 'sent'
+      `.catch(() => undefined);
+    }
     if (notice.kind === 'patrol') {
       await syncPatrolReplyAfterNotice(env, notice.brand_id, notice.payload, true);
     }
@@ -900,6 +908,27 @@ export async function listFailedProduceNotices(env: Env, brandId: string, limit 
 export async function resendBotNotice(env: Env, noticeId: string, brandId: string): Promise<boolean> {
   await ensureBotNoticeSchema(env);
   const sql = getSql(env);
+  const current = await sql`
+    SELECT id, kind, entity_id, created_at FROM bot_notices
+    WHERE id = ${noticeId}::uuid AND brand_id = ${brandId}::uuid
+    LIMIT 1
+  `;
+  const notice = current[0] as { id: string; kind: string; entity_id: string; created_at: string } | undefined;
+  if (!notice) return false;
+  const laterSent = await sql`
+    SELECT 1 FROM bot_notices
+    WHERE brand_id = ${brandId}::uuid AND kind = ${notice.kind} AND entity_id = ${notice.entity_id}::uuid
+      AND status = 'sent' AND created_at > ${notice.created_at}::timestamptz
+    LIMIT 1
+  `;
+  if (laterSent.length) {
+    await sql`
+      UPDATE bot_notices
+      SET status = 'sent', last_error = '同一內容已成功通知，略過舊失敗紀錄', updated_at = now()
+      WHERE id = ${notice.id}::uuid AND status <> 'sent'
+    `;
+    return true;
+  }
   const rows = await sql`
     UPDATE bot_notices SET status = 'pending', next_retry_at = now(), updated_at = now()
     WHERE id = ${noticeId}::uuid AND brand_id = ${brandId}::uuid AND status <> 'sent'
@@ -995,9 +1024,14 @@ export async function notifyVideoReview(env: Env, brandId: string, video: {
 export async function retryBotNotices(env: Env): Promise<number> {
   await ensureBotNoticeSchema(env);
   const rows = await getSql(env)`
-    SELECT id FROM bot_notices
-    WHERE status <> 'sent' AND next_retry_at <= now() AND attempts < 8
-    ORDER BY next_retry_at
+    SELECT n.id FROM bot_notices n
+    WHERE n.status <> 'sent' AND n.next_retry_at <= now() AND n.attempts < 8
+      AND NOT EXISTS (
+        SELECT 1 FROM bot_notices s
+        WHERE s.brand_id = n.brand_id AND s.kind = n.kind AND s.entity_id = n.entity_id
+          AND s.status = 'sent' AND s.created_at > n.created_at
+      )
+    ORDER BY n.next_retry_at
     LIMIT 20
   `;
   for (const row of rows as Array<{ id: string }>) await deliver(env, row.id);

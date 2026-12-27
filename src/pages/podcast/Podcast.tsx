@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
+import { useBrand } from '@/context/BrandContext';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
@@ -113,6 +114,8 @@ export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | '
   const [guestAudio, setGuestAudio] = useState<File | null>(null);
   const [savingGuest, setSavingGuest] = useState(false);
   const [interviewingGuestId, setInterviewingGuestId] = useState<string | null>(null);
+  const { brands, currentBrand } = useBrand();
+  const [interviewBrandSlug, setInterviewBrandSlug] = useState(currentBrand?.slug ?? '');
   const [clipJobs, setClipJobs] = useState<VideoJob[]>([]);
   const [clipConsent, setClipConsent] = useState(false);
   const [clipping, setClipping] = useState(false);
@@ -213,16 +216,26 @@ export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | '
   };
 
   const loadGuests = useCallback(async () => {
-    const { guests } = await api.podcastGuests();
+    if (!interviewBrandSlug) {
+      setGuests([]);
+      return;
+    }
+    const { guests } = await api.podcastGuests(interviewBrandSlug);
     setGuests(guests);
-  }, []);
+  }, [interviewBrandSlug]);
+
+  useEffect(() => {
+    if (!interviewBrandSlug && (currentBrand?.slug || brands[0]?.slug)) {
+      setInterviewBrandSlug(currentBrand?.slug ?? brands[0]?.slug ?? '');
+    }
+  }, [brands, currentBrand?.slug, interviewBrandSlug]);
 
   useEffect(() => {
     if (guestsOpen) loadGuests().catch(() => {});
   }, [guestsOpen, loadGuests]);
 
   const handleGuestSubmit = async () => {
-    if (!guestForm.name.trim() || !guestForm.bio.trim() || !guestAudio || !guestForm.consent) return;
+    if (!guestForm.name.trim() || !guestForm.bio.trim() || !guestAudio || !guestForm.consent || !interviewBrandSlug) return;
     setSavingGuest(true);
     setErrorMsg(null);
     try {
@@ -231,6 +244,7 @@ export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | '
         title: guestForm.title.trim(),
         bio: guestForm.bio.trim(),
         audio: guestAudio,
+        brandSlug: interviewBrandSlug,
       });
       await loadGuests();
       setGuestForm({ name: '', title: '', bio: '', consent: false });
@@ -260,7 +274,11 @@ export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | '
     setInterviewingGuestId(guestId);
     setErrorMsg(null);
     try {
-      const result = await api.createInterviewEpisode(guestId);
+      if (!interviewBrandSlug) {
+        setErrorMsg('請先選擇訪談所屬品牌');
+        return;
+      }
+      const result = await api.createInterviewEpisode(guestId, interviewBrandSlug);
       await loadEpisodes();
       setSelectedId(result.episodeId);
       setGuestsOpen(false);
@@ -388,6 +406,17 @@ export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | '
             上傳來賓的經歷/故事和一段聲音樣本(建議 1 分鐘以上、環境安靜),系統會用 ElevenLabs 複製聲音;
             之後就能生成一集「三小編 × 來賓」的訪談節目。訪談回答由 AI 根據資料代寫,發布前請務必人工審稿。
           </p>
+          <label style={{ display: 'grid', gap: 6, fontSize: 13, marginBottom: 14 }}>
+            訪談所屬品牌
+            <select
+              value={interviewBrandSlug}
+              onChange={(e) => setInterviewBrandSlug(e.target.value)}
+              style={{ padding: '8px 12px', borderRadius: 8, border: '1px solid var(--color-border)', fontSize: 13, maxWidth: 280 }}
+            >
+              <option value="">請選擇品牌</option>
+              {brands.map((b) => <option key={b.id} value={b.slug}>{b.name}</option>)}
+            </select>
+          </label>
 
           {/* 既有來賓列表 */}
           {guests.length > 0 && (
@@ -463,7 +492,7 @@ export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | '
             <div>
               <Button
                 onClick={handleGuestSubmit}
-                disabled={savingGuest || !guestForm.name.trim() || !guestForm.bio.trim() || !guestAudio || !guestForm.consent}
+                disabled={savingGuest || !interviewBrandSlug || !guestForm.name.trim() || !guestForm.bio.trim() || !guestAudio || !guestForm.consent}
               >
                 {savingGuest ? '上傳並複製聲音中(約 30 秒)…' : '建立來賓並複製聲音'}
               </Button>

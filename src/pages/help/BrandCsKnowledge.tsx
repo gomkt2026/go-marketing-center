@@ -84,7 +84,7 @@ export function BrandCsKnowledge() {
         actions={newCount > 0 ? <Badge tone="danger">待聯繫 {newCount}</Badge> : undefined}
       />
 
-      <MuseCustomerReplyCard slug={brand.slug} />
+      <CustomerReplyCard slug={brand.slug} />
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {tabsFor(brand.slug).map((t) => (
@@ -707,14 +707,14 @@ const REPLY_POLICY_LABEL: Record<ReplyPolicy, string> = {
   auto: '除了高風險都自動回',
 };
 
-function MuseCustomerReplyCard({ slug }: { slug: string }) {
+function CustomerReplyCard({ slug }: { slug: string }) {
   const [connectors, setConnectors] = useState<AgentConnector[]>([]);
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
 
   const load = async () => {
     const data = await brandSettingsApi.connectors(slug);
-    setConnectors(data.connectors);
+    setConnectors(data.connectors.filter((connector) => connector.agent === 'grokbot'));
   };
 
   useEffect(() => { void load().catch(() => setMessage('客服回覆設定載入失敗')); }, [slug]);
@@ -739,11 +739,11 @@ function MuseCustomerReplyCard({ slug }: { slug: string }) {
 
   return (
     <Card style={{ marginBottom: 16 }}>
-      <strong style={{ fontSize: 14 }}>讓 Muse／Grokbot 回覆客人</strong>
+      <strong style={{ fontSize: 14 }}>讓 Grokbot 回覆客人</strong>
       <p style={{ fontSize: 13, marginTop: 6, color: 'var(--color-text-muted)' }}>
         這是客服：別人來留言或私訊時，Agent 呼叫 GO 查客服資料庫。答案使用 GO 自己的模型 token。Threads 海巡請到品牌設定。
       </p>
-      {connectors.length === 0 && <p style={{ fontSize: 13 }}>這個品牌還沒接 Muse 或 Grokbot。</p>}
+      {connectors.length === 0 && <p style={{ fontSize: 13 }}>這個品牌還沒接 Grokbot。</p>}
       {connectors.map((connector) => (
         <div key={connector.id} style={{ display: 'grid', gap: 8, marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--color-border)' }}>
           <label style={{ fontSize: 14 }}>
@@ -752,7 +752,7 @@ function MuseCustomerReplyCard({ slug }: { slug: string }) {
               checked={connector.canReply}
               disabled={busy}
               onChange={(e) => void save(connector, { canReply: e.target.checked })}
-            /> 讓 {connector.agent === 'muse' ? 'Muse' : 'Grokbot'} 回覆客人
+            /> 讓 Grokbot 回覆客人
           </label>
           {connector.canReply && (
             <label style={{ fontSize: 13, display: 'grid', gap: 4 }}>

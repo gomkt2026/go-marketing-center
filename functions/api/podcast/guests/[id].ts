@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { isSuperAdmin, requireAuth } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { json, error } from '../../../_shared/response';
 import { deleteVoice } from '../../../_shared/elevenlabs';
@@ -13,10 +13,20 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   const guestId = context.params.id as string;
   const sql = getSql(context.env);
   const rows = await sql`
-    SELECT id, voice_id, voice_sample_key FROM podcast_guests WHERE id = ${guestId}::uuid LIMIT 1
+    SELECT id, voice_id, voice_sample_key, organization_id FROM podcast_guests WHERE id = ${guestId}::uuid LIMIT 1
   `;
   if (!rows.length) return error('找不到這位來賓', 404);
-  const guest = rows[0] as { id: string; voice_id: string | null; voice_sample_key: string | null };
+  const guest = rows[0] as { id: string; voice_id: string | null; voice_sample_key: string | null; organization_id: string | null };
+  if (!isSuperAdmin(auth)) {
+    const allowed = guest.organization_id
+      ? await sql`
+          SELECT 1 FROM brands
+          WHERE organization_id = ${guest.organization_id}::uuid AND id = ANY(${auth.brandIds}::uuid[])
+          LIMIT 1
+        `
+      : [];
+    if (!allowed.length) return error('沒有這位來賓的權限', 403);
+  }
 
   // 先清 ElevenLabs 的 cloned voice(失敗只記 log,不擋刪除)
   if (guest.voice_id) {

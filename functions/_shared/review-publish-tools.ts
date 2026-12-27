@@ -52,7 +52,7 @@ export async function listPendingPosts(
     if ('error' in access) return access;
     const pending = await listPending(env, access.brand.id, status);
     return {
-      items: pending.filter((row) => row.kind === 'post').map((item) => previewItem(env, access.brand, item)),
+      items: pending.filter((row) => row.kind === 'post' && (status !== 'revise' || Boolean(row.decidedAt))).map((item) => previewItem(env, access.brand, item)),
     };
   }
   const brands = await getBrandsForUser(env, user);
@@ -60,7 +60,7 @@ export async function listPendingPosts(
   for (const brand of brands) {
     if (!canAccessBrandSlug(user, brand.slug)) continue;
     const pending = await listPending(env, brand.id, status);
-    for (const item of pending.filter((row) => row.kind === 'post')) {
+    for (const item of pending.filter((row) => row.kind === 'post' && (status !== 'revise' || Boolean(row.decidedAt)))) {
       items.push(previewItem(env, brand, item));
     }
   }

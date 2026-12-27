@@ -1395,6 +1395,7 @@ export interface PodcastGuest {
   status: PodcastGuestStatus;
   errorMessage: string | null;
   consentConfirmedAt: string;
+  organizationId?: string | null;
   createdAt: string;
 }
 

@@ -207,7 +207,7 @@ export function BrandWorkspace() {
         <Card style={{ marginBottom: 16 }}>
           <div style={{ fontWeight: 700, marginBottom: 8 }}>AI 執行端狀態</div>
           <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
-            <span>目前執行端：{data.homigoStatus.executorAgent === 'muse' ? 'Muse' : 'Grokbot'}</span>
+            <span>目前執行端：Grokbot</span>
             <span>
               Homigo 產品說明：
               {!data.homigoStatus.configured

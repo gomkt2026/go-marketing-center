@@ -25,7 +25,7 @@ const TABS = [
   { id: 'feed', label: '動態與產出' },
 ];
 
-const AGENT_LABEL: Record<string, string> = { muse: 'Muse', grokbot: 'Grokbot' };
+const AGENT_LABEL: Record<string, string> = { muse: '舊執行端', grokbot: 'Grokbot' };
 const RISK_TONE: Record<string, BadgeTone> = { high: 'danger', medium: 'accent', low: 'success' };
 const RISK_LABEL: Record<string, string> = { high: '高風險', medium: '要確認', low: '一般' };
 const TASK_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
@@ -200,7 +200,6 @@ function Instruct({ brands, connectors, onCreated }: {
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 14 }}>
         <select value={agent} onChange={(e) => { setAgent(e.target.value as AgentKind); setPicked([]); }} style={{ ...inputStyle, width: 'auto' }}>
           <option value="grokbot">Grokbot</option>
-          <option value="muse">Muse</option>
         </select>
         {available.length === 0 && <span style={{ color: 'var(--color-text-muted)' }}>還沒有品牌接 {AGENT_LABEL[agent]}，到各品牌的「連接我的 AI」接上。</span>}
         {available.map((b) => (
@@ -294,7 +293,7 @@ export function AgentConsole() {
     <div style={{ display: 'grid', gap: 16 }}>
       <PageHeader
         title="主控台"
-        subtitle="所有品牌的 Muse、Grokbot 在這裡看進度、看回覆、派任務。每 30 秒自動更新。"
+        subtitle="所有品牌的 Grokbot 在這裡看進度、看回覆、派任務。每 30 秒自動更新。"
         actions={(
           <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} style={{ ...inputStyle, width: 'auto' }}>
             <option value="">全部品牌</option>
@@ -322,7 +321,6 @@ export function AgentConsole() {
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--color-text-muted)' }}>
                     <th style={{ padding: 8 }}>品牌</th>
-                    <th style={{ padding: 8 }}>Muse</th>
                     <th style={{ padding: 8 }}>Grokbot</th>
                     <th style={{ padding: 8 }}>待回覆</th>
                     <th style={{ padding: 8 }}>任務</th>
@@ -337,7 +335,6 @@ export function AgentConsole() {
                         <Link to={`/${b.slug}/ai-connect`} style={{ fontWeight: 700 }}>{b.name}</Link>
                         {!b.interviewDone && <div style={{ fontSize: 12, color: 'var(--color-accent)' }}>品牌資料待補</div>}
                       </td>
-                      <td style={{ padding: 8 }}><AgentCell connector={connectors.find((c) => c.brandId === b.id && c.agent === 'muse')} onToggle={(c) => void toggleConnector(c)} /></td>
                       <td style={{ padding: 8 }}><AgentCell connector={connectors.find((c) => c.brandId === b.id && c.agent === 'grokbot')} onToggle={(c) => void toggleConnector(c)} /></td>
                       <td style={{ padding: 8 }}>
                         {b.inboxOpen}

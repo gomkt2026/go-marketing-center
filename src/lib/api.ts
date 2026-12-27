@@ -1401,15 +1401,16 @@ export const api = {
     }),
 
   // -- Podcast 訪談來賓 --------------------------------------------------------
-  podcastGuests: () =>
-    request<{ guests: import('@/types').PodcastGuest[] }>('/api/podcast/guests'),
+  podcastGuests: (brandSlug?: string) =>
+    request<{ guests: import('@/types').PodcastGuest[] }>(`/api/podcast/guests${brandSlug ? `?brandSlug=${encodeURIComponent(brandSlug)}` : ''}`),
 
-  createPodcastGuest: async (params: { name: string; title: string; bio: string; audio: File }) => {
+  createPodcastGuest: async (params: { name: string; title: string; bio: string; audio: File; brandSlug: string }) => {
     const form = new FormData();
     form.append('name', params.name);
     form.append('title', params.title);
     form.append('bio', params.bio);
     form.append('consentConfirmed', 'true');
+    form.append('brandSlug', params.brandSlug);
     form.append('audio', params.audio);
     const res = await fetch('/api/podcast/guests', { method: 'POST', credentials: 'include', body: form });
     const data = await res.json().catch(() => ({}));
@@ -1420,10 +1421,10 @@ export const api = {
   deletePodcastGuest: (id: string) =>
     request<{ ok: boolean }>(`/api/podcast/guests/${id}`, { method: 'DELETE' }),
 
-  createInterviewEpisode: (guestId: string) =>
+  createInterviewEpisode: (guestId: string, brandSlug: string) =>
     request<{ episodeId: string; title: string; topicCount: number; lineCount: number; totalChars: number }>(
       '/api/podcast/interview',
-      { method: 'POST', body: JSON.stringify({ guestId }) },
+      { method: 'POST', body: JSON.stringify({ guestId, brandSlug }) },
     ),
 
   podcastTheme: () => request<{ url: string | null }>('/api/podcast/theme'),
@@ -1941,7 +1942,7 @@ export const interviewApi = {
 };
 
 // ============================================================================
-// 品牌設定中心、外部 Agent（Muse／Grokbot）、主控台
+// 品牌設定中心、外部 Agent（Grokbot）、主控台
 // ============================================================================
 
 export type AutomationMode = 'off' | 'draft_only' | 'auto';

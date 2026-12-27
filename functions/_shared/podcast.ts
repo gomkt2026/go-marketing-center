@@ -620,6 +620,7 @@ export interface PodcastGuest {
   voiceId: string | null;
   status: PodcastGuestStatus;
   errorMessage: string | null;
+  organizationId: string | null;
   createdAt: string;
 }
 
@@ -637,6 +638,7 @@ function rowToGuest(r: Record<string, unknown>): PodcastGuest {
     voiceId: (r.voice_id as string) ?? null,
     status: r.status as PodcastGuestStatus,
     errorMessage: (r.error_message as string) ?? null,
+    organizationId: r.organization_id ? String(r.organization_id) : null,
     createdAt: String(r.created_at),
   };
 }
@@ -662,10 +664,12 @@ export async function createGuestProfile(
     fileName: string;
     mimeType: string;
     consentConfirmed: boolean;
+    organizationId: string;
   },
 ): Promise<PodcastGuest> {
   if (!params.consentConfirmed) throw new Error('必須先確認已取得受訪者本人同意複製聲音');
   if (!params.name.trim() || !params.bio.trim()) throw new Error('來賓姓名與經歷/故事資料為必填');
+  if (!params.organizationId) throw new Error('請指定來賓所屬組織');
 
   const sql = getSql(env);
   const ext = params.fileName.split('.').pop()?.toLowerCase() || 'mp3';
@@ -673,8 +677,8 @@ export async function createGuestProfile(
   await putMedia(env, sampleKey, params.audioBytes, params.mimeType);
 
   const inserted = await sql`
-    INSERT INTO podcast_guests (name, title, bio, voice_sample_key, consent_confirmed_at, status)
-    VALUES (${params.name.trim()}, ${params.title?.trim() || null}, ${params.bio.trim()}, ${sampleKey}, now(), 'cloning')
+    INSERT INTO podcast_guests (name, title, bio, voice_sample_key, consent_confirmed_at, status, organization_id)
+    VALUES (${params.name.trim()}, ${params.title?.trim() || null}, ${params.bio.trim()}, ${sampleKey}, now(), 'cloning', ${params.organizationId}::uuid)
     RETURNING *
   `;
   const guestId = (inserted[0] as { id: string }).id;
@@ -830,9 +834,12 @@ export async function createInterviewEpisode(env: Env, guestId: string, brandId?
       '[]', ${JSON.stringify(lines)}, 'script_draft', 'interview', ${guestId}::uuid,
       ${brandId}::uuid,
       (SELECT organization_id FROM brands WHERE id = ${brandId}::uuid)
-    ) RETURNING id
+    ) RETURNING id, organization_id
   `;
-  const episodeId = (inserted[0] as { id: string }).id;
+  const episodeId = (inserted[0] as { id: string; organization_id: string | null }).id;
+  if (!(inserted[0] as { organization_id: string | null }).organization_id) {
+    throw new Error('訪談所屬組織沒有寫入');
+  }
   const totalChars = lines.reduce((s, l) => s + l.text.length, 0);
   console.log(`[podcast] 已生成訪談集「${title}」(來賓 ${guest.name}):${lines.length} 句 / ${totalChars} 字`);
   return { episodeId, title, topicCount: 3, lineCount: lines.length, totalChars };

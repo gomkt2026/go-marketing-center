@@ -186,17 +186,37 @@ export async function ingestMuseReplyCandidates(
           reply_text = EXCLUDED.reply_text,
           relevance_score = COALESCE(EXCLUDED.relevance_score, threads_reply_targets.relevance_score),
           relevance_reason = COALESCE(EXCLUDED.relevance_reason, threads_reply_targets.relevance_reason),
+          revision = CASE
+            WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text
+            THEN threads_reply_targets.revision + 1
+            ELSE threads_reply_targets.revision
+          END,
+          status = CASE
+            WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text
+              AND threads_reply_targets.status IN ('pending', 'failed', 'skipped', 'approved')
+            THEN 'pending'
+            ELSE threads_reply_targets.status
+          END,
+          approved_at = CASE
+            WHEN threads_reply_targets.reply_text IS DISTINCT FROM EXCLUDED.reply_text THEN NULL
+            ELSE threads_reply_targets.approved_at
+          END,
           updated_at = now()
-        WHERE threads_reply_targets.status IN ('pending', 'failed', 'skipped')
-        RETURNING id, status
+        WHERE threads_reply_targets.status IN ('pending', 'failed', 'skipped', 'approved')
+        RETURNING id, status, revision
       `;
       if (rows.length) {
         inserted += 1;
         pending += 1;
-        const saved = rows[0] as { id: string };
+        const saved = rows[0] as { id: string; revision?: number };
         const { notifyReplyReview } = await import('./bot-notify');
         await notifyReplyReview(env, brandId, {
-          id: saved.id, username: c.username ?? null, text: c.text ?? null, replyText, permalink: c.permalink ?? null,
+          id: saved.id,
+          username: c.username ?? null,
+          text: c.text ?? null,
+          replyText,
+          permalink: c.permalink ?? null,
+          revision: Number(saved.revision ?? 1),
         }).catch((e) => console.error('[review] 留言通知失敗', e));
       }
     } catch (e) {
@@ -296,10 +316,18 @@ export async function approveReplyForMuse(env: Env, params: {
     const issue = replyTextIssue(text);
     if (issue) return { ok: false, error: issue };
   }
+  const cur = await sql`
+    SELECT status, reply_text, revision FROM threads_reply_targets
+    WHERE id = ${params.targetId}::uuid AND brand_id = ${params.brandId}::uuid LIMIT 1
+  `;
+  const row = cur[0] as { status: string; reply_text: string | null; revision: number } | undefined;
+  if (!row || row.status !== 'pending') return { ok: false, error: '這則目前不能核准' };
+  const textChanged = Boolean(text && text !== (row.reply_text ?? '').trim());
   const rows = await sql`
     UPDATE threads_reply_targets
     SET status = 'approved',
         reply_text = COALESCE(${text}, reply_text),
+        revision = CASE WHEN ${textChanged} THEN revision + 1 ELSE revision END,
         reviewed_by_user_id = ${params.userId ?? null}::uuid,
         approved_at = now(),
         updated_at = now()
@@ -311,19 +339,62 @@ export async function approveReplyForMuse(env: Env, params: {
   return { ok: true };
 }
 
-export async function listApprovedMuseReplies(env: Env, brandId: string) {
+export type MuseApprovedReplyRow = {
+  id: string;
+  target_post_id: string;
+  target_permalink: string | null;
+  target_username: string | null;
+  target_text: string | null;
+  reply_text: string | null;
+  source_keyword: string;
+  updated_at: string;
+  status: string;
+  approved_at: string | null;
+  revision: number;
+  brand_slug: string;
+  brand_name: string;
+  organization_slug: string | null;
+  organization_name: string | null;
+  threads_username: string | null;
+};
+
+export async function listApprovedMuseReplies(env: Env, brandId: string): Promise<MuseApprovedReplyRow[]> {
   const sql = getSql(env);
   const rows = await sql`
-    SELECT id, target_post_id, target_permalink, target_username, target_text, reply_text, source_keyword, updated_at
-    FROM threads_reply_targets
-    WHERE brand_id = ${brandId}::uuid AND status IN ('approved', 'sending')
-    ORDER BY updated_at ASC
+    SELECT t.id, t.target_post_id, t.target_permalink, t.target_username, t.target_text, t.reply_text,
+           t.source_keyword, t.updated_at, t.status, t.approved_at, coalesce(t.revision, 1) AS revision,
+           b.slug AS brand_slug, b.name AS brand_name,
+           o.slug AS organization_slug, o.name AS organization_name,
+           a.account_name AS threads_username
+    FROM threads_reply_targets t
+    JOIN brands b ON b.id = t.brand_id
+    LEFT JOIN organizations o ON o.id = b.organization_id
+    LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
+    WHERE t.brand_id = ${brandId}::uuid AND t.status IN ('approved', 'sending')
+    ORDER BY coalesce(t.approved_at, t.updated_at) ASC
     LIMIT 20
   `;
-  return rows as Array<{
-    id: string; target_post_id: string; target_permalink: string | null; target_username: string | null;
-    target_text: string | null; reply_text: string | null; source_keyword: string; updated_at: string;
-  }>;
+  return rows as MuseApprovedReplyRow[];
+}
+
+export function mapApprovedReplyForAgent(row: MuseApprovedReplyRow) {
+  return {
+    targetId: row.id,
+    postId: row.target_post_id,
+    permalink: row.target_permalink,
+    username: row.target_username,
+    text: row.target_text,
+    replyText: row.reply_text,
+    keyword: row.source_keyword,
+    organization: row.organization_slug,
+    organizationName: row.organization_name,
+    brandSlug: row.brand_slug,
+    brandName: row.brand_name,
+    threadsUsername: row.threads_username,
+    status: row.status,
+    approvedAt: row.approved_at,
+    revision: row.revision,
+  };
 }
 
 const MUSE_SCAN_INSTRUCTION = `Threads 熱門回覆（Muse 海巡）：

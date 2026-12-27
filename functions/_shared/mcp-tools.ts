@@ -1134,7 +1134,10 @@ export async function callMcpTool(
       if (row instanceof Response) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '找不到這支影片，或沒有權限' } };
       try {
         if (name === 'approve_video_output') await approveOutput(env, row, user, Number(args.revision));
-        else await returnOutput(env, row, user, 'changes', text(args.reason, 500));
+        else {
+          const reason = text(args.reason, 500);
+          await returnOutput(env, row, user, 'changes', reason);
+        }
       } catch (e) {
         return { ok: false, brandSlug: row.brand_slug, payload: { error: `${row.brand_slug}｜影片審核：${e instanceof Error ? e.message : '沒有成功'}` } };
       }

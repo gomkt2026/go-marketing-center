@@ -9,7 +9,7 @@ import type { PendingItem } from './pending-flow';
 // 產稿通知叫醒做內容的外部 AI；審核通知叫醒審核 bot。兩邊分開設定。
 // 同一篇的同一個版本只通知一次。失敗會記下來，排程再送。
 
-export type NoticeKind = 'produce' | 'review' | 'patrol';
+export type NoticeKind = 'produce' | 'review' | 'patrol' | 'video_produce';
 
 let schemaReady = false;
 
@@ -51,7 +51,7 @@ export async function ensureBotNoticeSchema(env: Env): Promise<void> {
     CREATE TABLE IF NOT EXISTS bot_notices (
       id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       brand_id       UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-      kind           TEXT NOT NULL CHECK (kind IN ('produce', 'review', 'patrol')),
+      kind           TEXT NOT NULL CHECK (kind IN ('produce', 'review', 'patrol', 'video_produce')),
       entity_id      UUID NOT NULL,
       version_key    TEXT NOT NULL,
       payload        JSONB NOT NULL DEFAULT '{}',
@@ -82,17 +82,38 @@ async function brandInfo(env: Env, brandId: string) {
   return rows[0] as { id: string; slug: string; name: string; organization_id: string | null; org_name: string | null; org_slug: string | null } | undefined;
 }
 
+async function produceDestination(env: Env, brandId: string): Promise<{ url: string; auth: string } | null> {
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT webhook_url, webhook_auth FROM brand_agent_connectors
+    WHERE brand_id = ${brandId}::uuid AND agent = 'grokbot' AND enabled
+    LIMIT 1
+  `;
+  const row = rows[0] as { webhook_url?: string | null; webhook_auth?: string | null } | undefined;
+  if (!row?.webhook_url || !row.webhook_auth) return null;
+  return { url: row.webhook_url, auth: row.webhook_auth };
+}
+
+async function videoProduceDestination(env: Env, brandId: string): Promise<{ url: string; auth: string } | null> {
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT v.webhook_url, v.webhook_auth, v.organization_id, b.organization_id AS brand_org
+    FROM brands b
+    JOIN video_produce_bots v ON v.id = b.video_produce_bot_id
+    WHERE b.id = ${brandId}::uuid
+  `;
+  const row = rows[0] as { webhook_url?: string | null; webhook_auth?: string | null; organization_id: string; brand_org: string | null } | undefined;
+  if (row?.webhook_url && row.webhook_auth && row.brand_org && row.organization_id === row.brand_org) {
+    return { url: row.webhook_url, auth: row.webhook_auth };
+  }
+  return produceDestination(env, brandId);
+}
+
 async function destination(env: Env, brandId: string, kind: NoticeKind): Promise<{ url: string; auth: string } | null> {
   const sql = getSql(env);
+  if (kind === 'video_produce') return videoProduceDestination(env, brandId);
   if (kind === 'produce') {
-    const rows = await sql`
-      SELECT webhook_url, webhook_auth FROM brand_agent_connectors
-      WHERE brand_id = ${brandId}::uuid AND agent = 'grokbot' AND enabled
-      LIMIT 1
-    `;
-    const row = rows[0] as { webhook_url?: string | null; webhook_auth?: string | null } | undefined;
-    if (!row?.webhook_url || !row.webhook_auth) return null;
-    return { url: row.webhook_url, auth: row.webhook_auth };
+    return produceDestination(env, brandId);
   }
   if (kind === 'patrol') {
     const rows = await sql`
@@ -154,7 +175,10 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
   const notice = rows[0] as { id: string; brand_id: string; kind: NoticeKind; payload: Record<string, unknown>; attempts: number } | undefined;
   if (!notice) return;
   const dest = await destination(env, notice.brand_id, notice.kind);
-  const miss = notice.kind === 'produce' ? '還沒設定產稿通知' : notice.kind === 'patrol' ? '還沒設定海巡專員通知' : '還沒設定審核 bot';
+  const miss = notice.kind === 'produce' ? '還沒設定產稿通知'
+    : notice.kind === 'patrol' ? '還沒設定海巡專員通知'
+      : notice.kind === 'video_produce' ? '還沒設定影片製作通知，也沒有產稿通知可沿用'
+        : '還沒設定審核 bot';
   const error = dest ? await postWebhook(dest.url, dest.auth, notice.payload) : miss;
   if (!error) {
     await sql`UPDATE bot_notices SET status = 'sent', sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${notice.id}::uuid`;
@@ -184,9 +208,74 @@ export async function queueNotice(
   if (rows[0]) await deliver(env, (rows[0] as { id: string }).id);
 }
 
+function isVideoPlanFormat(format: string | null | undefined): boolean {
+  return format === 'video';
+}
+
+export async function notifyVideoProduceWork(env: Env, brandId: string, item: {
+  id: string; title: string | null; scheduledAt: string | null; platforms: string[]; reason: string | null; feedback: string | null; updatedAt: string;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const title = headline(brand.name, '影片製作');
+  await queueNotice(env, {
+    brandId,
+    kind: 'video_produce',
+    entityId: item.id,
+    versionKey: item.updatedAt,
+    payload: {
+      event: 'video_plan_work',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      contentId: item.id,
+      scheduleItemId: item.id,
+      topic: item.title,
+      format: 'video',
+      platforms: item.platforms,
+      scheduledAt: item.scheduledAt,
+      scheduledLabel: taipei(item.scheduledAt),
+      reason: item.reason,
+      feedback: item.feedback,
+      instruction: `${title}。請用 get_schedule 讀這篇影片行程，claim_schedule_item 接單，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇。不要自己核准或發布。`,
+    },
+  });
+}
+
+export async function notifyVideoProduceRevise(env: Env, brandId: string, item: {
+  id: string; title: string | null; revision: number; reason: string;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const title = headline(brand.name, '影片製作');
+  await queueNotice(env, {
+    brandId,
+    kind: 'video_produce',
+    entityId: item.id,
+    versionKey: `revise:${item.revision}`,
+    payload: {
+      event: 'video_revise',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      contentId: item.id,
+      videoId: item.id,
+      revision: item.revision,
+      reason: item.reason,
+      instruction: `${title}。修改原因：${item.reason}。請改好後交回同一支影片（video_id=${item.id}）重新送審，不要另開新稿。`,
+    },
+  });
+}
+
 export async function notifyProduceWork(env: Env, brandId: string, item: {
   id: string; title: string | null; scheduledAt: string | null; platforms: string[]; format: string | null; reason: string | null; feedback: string | null; updatedAt: string;
 }): Promise<void> {
+  if (isVideoPlanFormat(item.format)) {
+    await notifyVideoProduceWork(env, brandId, item);
+    return;
+  }
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
   await queueNotice(env, {
@@ -283,7 +372,7 @@ export async function notifyReplyReview(env: Env, brandId: string, reply: {
 }
 
 export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
-  id: string; replyText: string; permalink: string | null; revision: number;
+  id: string; replyText: string; permalink: string | null; revision: number; approvedAt?: string | null;
 }): Promise<boolean> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return false;
@@ -303,6 +392,7 @@ export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
         threadsUsername,
         replyId: reply.id,
         revision: reply.revision,
+        approvedAt: reply.approvedAt ?? null,
         permalink: reply.permalink,
         replyText: reply.replyText,
         instruction: `${title}。請用這個品牌的 Threads 帳號回覆原文，不要改內容。完成後 report_threads_reply，帶 reply_id、連結與時間；失敗寫原因。同一則只發一次。`,
@@ -345,10 +435,15 @@ export async function notifyReplyExpired(env: Env, brandId: string, reply: {
 export async function notifyContentRevise(env: Env, brandId: string, item: {
   id: string; title: string | null; revision: number; reason: string; kind: string;
 }): Promise<void> {
+  if (item.kind === 'video') {
+    await notifyVideoProduceRevise(env, brandId, {
+      id: item.id, title: item.title, revision: item.revision, reason: item.reason,
+    });
+    return;
+  }
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
-  const label = item.kind === 'video' ? '影片審核' : '文章審核';
-  const title = headline(brand.name, label);
+  const title = headline(brand.name, '文章審核');
   await queueNotice(env, {
     brandId,
     kind: 'produce',
@@ -406,8 +501,14 @@ export async function testWebhook(
   const brand = await brandInfo(env, brandId);
   if (!brand) return { ok: false, error: '找不到品牌' };
   const dest = await destination(env, brandId, kind);
-  if (!dest) return { ok: false, error: kind === 'produce' ? '還沒設定產稿通知' : kind === 'patrol' ? '還沒設定海巡專員通知' : '還沒設定審核 bot' };
-  const title = headline(brand.name, '測試');
+  if (!dest) {
+    const msg = kind === 'produce' ? '還沒設定產稿通知'
+      : kind === 'patrol' ? '還沒設定海巡專員通知'
+        : kind === 'video_produce' ? '還沒設定影片製作通知，也沒有產稿 webhook 可沿用'
+          : '還沒設定審核 bot';
+    return { ok: false, error: msg };
+  }
+  const title = headline(brand.name, kind === 'video_produce' ? '影片製作' : kind === 'patrol' ? '留言審核' : kind === 'produce' ? '產稿' : '測試');
   const err = await postWebhook(dest.url, dest.auth, {
     event,
     headline: title,
@@ -659,5 +760,67 @@ export async function savePatrolBot(
   }
   if (input.botId === null && !input.name?.trim()) botId = null;
   await sql`UPDATE brands SET patrol_bot_id = ${botId}::uuid, updated_at = now() WHERE id = ${brand.id}::uuid`;
+  return { ok: true };
+}
+
+export async function listVideoProduceBots(env: Env, organizationId: string) {
+  await ensureBotNoticeSchema(env);
+  const rows = await getSql(env)`
+    SELECT id, name, webhook_url IS NOT NULL AS has_url, webhook_auth IS NOT NULL AS has_auth
+    FROM video_produce_bots WHERE organization_id = ${organizationId}::uuid ORDER BY name
+  `;
+  return (rows as Array<{ id: string; name: string; has_url: boolean; has_auth: boolean }>).map((row) => ({
+    id: row.id, name: row.name, hasUrl: row.has_url, hasAuth: row.has_auth,
+  }));
+}
+
+export async function brandVideoProduceBot(env: Env, brandId: string) {
+  await ensureBotNoticeSchema(env);
+  const rows = await getSql(env)`
+    SELECT b.video_produce_bot_id, v.name, v.webhook_url IS NOT NULL AS has_url, v.webhook_auth IS NOT NULL AS has_auth
+    FROM brands b LEFT JOIN video_produce_bots v ON v.id = b.video_produce_bot_id WHERE b.id = ${brandId}::uuid
+  `;
+  const row = rows[0] as { video_produce_bot_id: string | null; name: string | null; has_url: boolean | null; has_auth: boolean | null } | undefined;
+  return {
+    id: row?.video_produce_bot_id ?? null,
+    name: row?.name ?? null,
+    hasUrl: Boolean(row?.has_url),
+    hasAuth: Boolean(row?.has_auth),
+  };
+}
+
+export async function saveVideoProduceBot(
+  env: Env,
+  brand: { id: string; organizationId: string | null },
+  input: { botId?: string | null; name?: string; webhookUrl?: string; webhookAuth?: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await ensureBotNoticeSchema(env);
+  if (!brand.organizationId) return { ok: false, error: '這個品牌還沒有組織，不能設定影片製作通知' };
+  const sql = getSql(env);
+  let botId = input.botId ?? null;
+  if (botId) {
+    const rows = await sql`SELECT id, organization_id FROM video_produce_bots WHERE id = ${botId}::uuid`;
+    const bot = rows[0] as { id: string; organization_id: string } | undefined;
+    if (!bot) return { ok: false, error: '找不到這個影片製作 bot' };
+    if (bot.organization_id !== brand.organizationId) return { ok: false, error: '這個 bot 屬於另一個組織，不能混用' };
+  } else if (input.name?.trim()) {
+    const created = await sql`
+      INSERT INTO video_produce_bots (organization_id, name, webhook_url, webhook_auth)
+      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${input.webhookAuth?.trim() || null})
+      RETURNING id
+    `;
+    botId = (created[0] as { id: string }).id;
+  }
+  if (botId && (input.webhookUrl !== undefined || input.webhookAuth !== undefined) && input.botId) {
+    await sql`
+      UPDATE video_produce_bots
+      SET webhook_url = coalesce(${input.webhookUrl?.trim() || null}, webhook_url),
+          webhook_auth = coalesce(${input.webhookAuth?.trim() || null}, webhook_auth),
+          name = coalesce(${input.name?.trim() || null}, name), updated_at = now()
+      WHERE id = ${botId}::uuid
+    `;
+  }
+  if (input.botId === null && !input.name?.trim()) botId = null;
+  await sql`UPDATE brands SET video_produce_bot_id = ${botId}::uuid, updated_at = now() WHERE id = ${brand.id}::uuid`;
   return { ok: true };
 }

@@ -11,7 +11,11 @@ import {
   buildMuseReviewPrompt,
 } from './review-flow';
 import { getConnections, type PublishConnection } from './connection-state';
-import { brandPatrolBot, brandReviewBot, listPatrolBots, listReviewBots, savePatrolBot, saveReviewBot } from './bot-notify';
+import {
+  brandPatrolBot, brandReviewBot, brandVideoProduceBot,
+  listPatrolBots, listReviewBots, listVideoProduceBots,
+  savePatrolBot, saveReviewBot, saveVideoProduceBot,
+} from './bot-notify';
 
 export interface ChecklistItem {
   id: string;
@@ -142,6 +146,8 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
     reviewBots: row.organization_id ? await listReviewBots(env, String(row.organization_id)) : [],
     patrolBot: await brandPatrolBot(env, brand.id),
     patrolBots: row.organization_id ? await listPatrolBots(env, String(row.organization_id)) : [],
+    videoProduceBot: await brandVideoProduceBot(env, brand.id),
+    videoProduceBots: row.organization_id ? await listVideoProduceBots(env, String(row.organization_id)) : [],
   };
 }
 
@@ -166,6 +172,10 @@ export async function updateBrandSettings(
     patrolBotName?: string;
     patrolBotWebhookUrl?: string;
     patrolBotWebhookAuth?: string;
+    videoProduceBotId?: string | null;
+    videoProduceBotName?: string;
+    videoProduceBotWebhookUrl?: string;
+    videoProduceBotWebhookAuth?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const sql = getSql(env);
@@ -228,6 +238,16 @@ export async function updateBrandSettings(
       name: patch.patrolBotName,
       webhookUrl: patch.patrolBotWebhookUrl,
       webhookAuth: patch.patrolBotWebhookAuth,
+    });
+    if (!saved.ok) return saved;
+  }
+  if (patch.videoProduceBotId !== undefined || patch.videoProduceBotName !== undefined || patch.videoProduceBotWebhookUrl !== undefined || patch.videoProduceBotWebhookAuth !== undefined) {
+    const org = await sql`SELECT organization_id FROM brands WHERE id = ${brand.id}::uuid`;
+    const saved = await saveVideoProduceBot(env, { id: brand.id, organizationId: (org[0] as { organization_id: string | null } | undefined)?.organization_id ?? null }, {
+      botId: patch.videoProduceBotId,
+      name: patch.videoProduceBotName,
+      webhookUrl: patch.videoProduceBotWebhookUrl,
+      webhookAuth: patch.videoProduceBotWebhookAuth,
     });
     if (!saved.ok) return saved;
   }

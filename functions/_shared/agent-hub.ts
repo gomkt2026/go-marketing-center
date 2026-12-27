@@ -18,6 +18,7 @@ import {
   ensureMusePatrolSchema,
   ingestMuseReplyCandidates,
   listApprovedMuseReplies,
+  mapApprovedReplyForAgent,
   musePublishReply,
   type MuseReplyCandidate,
 } from './threads-muse-replies';
@@ -1445,15 +1446,7 @@ export async function callAgentTool(
       brandSlug,
       payload: {
         summary: replies.length ? `有 ${replies.length} 則已核准待發` : '目前沒有已核准待發的回覆',
-        replies: replies.map((r) => ({
-          targetId: r.id,
-          postId: r.target_post_id,
-          permalink: r.target_permalink,
-          username: r.target_username,
-          text: r.target_text,
-          replyText: r.reply_text,
-          keyword: r.source_keyword,
-        })),
+        replies: replies.map(mapApprovedReplyForAgent),
       },
     };
   }
@@ -1917,15 +1910,7 @@ export async function callPatrolOrgTool(
       brandSlug,
       payload: {
         summary: replies.length ? `有 ${replies.length} 則待發或發送中` : '目前沒有待發回覆',
-        replies: replies.map((r) => ({
-          targetId: r.id,
-          postId: r.target_post_id,
-          permalink: r.target_permalink,
-          username: r.target_username,
-          text: r.target_text,
-          replyText: r.reply_text,
-          keyword: r.source_keyword,
-        })),
+        replies: replies.map(mapApprovedReplyForAgent),
       },
     };
   }

@@ -12,7 +12,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('品牌不存在', 404);
   const body = await context.request.json().catch(() => ({})) as { kind?: string; event?: string };
-  const kind = body.kind === 'patrol' || body.kind === 'produce' ? body.kind : 'review';
+  const kind = body.kind === 'patrol' || body.kind === 'produce' || body.kind === 'video_produce' ? body.kind : 'review';
   const event = typeof body.event === 'string' && body.event.trim() ? body.event.trim().slice(0, 60) : 'test';
   const result = await testWebhook(context.env, brand.id, kind as NoticeKind, event);
   if (!result.ok) return error(result.error ?? '測試失敗', 400);

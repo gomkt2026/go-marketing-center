@@ -148,16 +148,41 @@ export async function handoffApprovedReply(
     }
   }
 
+  const textChanged = Boolean(text && text !== (row.reply_text ?? '').trim());
+  const museReReview = textChanged && row.status === 'pending' && params.userId === undefined;
+  if (museReReview) {
+    const bumped = await sql`
+      UPDATE threads_reply_targets
+      SET status = 'pending', reply_text = ${replyText}, revision = revision + 1,
+          approved_at = NULL, updated_at = now()
+      WHERE id = ${row.id}::uuid AND status = 'pending'
+      RETURNING revision
+    `;
+    if (!bumped.length) return { ok: false, error: '這則剛剛被更新了', detail: '這則剛剛被更新了', status: row.status };
+    const { notifyReplyReview } = await import('./bot-notify');
+    await notifyReplyReview(env, params.brandId, {
+      id: row.id,
+      username: row.target_username,
+      text: row.target_text,
+      replyText,
+      permalink: row.target_permalink,
+      revision: Number((bumped[0] as { revision?: number }).revision ?? row.revision + 1),
+    }).catch(() => undefined);
+    return { ok: true, detail: '回覆內容已更新，已重新送審', status: 'pending' };
+  }
   const saved = await sql`
     UPDATE threads_reply_targets
     SET status = 'approved', reply_text = ${replyText}, error_message = NULL,
+        revision = CASE WHEN ${textChanged} AND status = 'pending' THEN revision + 1 ELSE revision END,
         reviewed_by_user_id = coalesce(${params.userId ?? null}::uuid, reviewed_by_user_id),
         approved_at = coalesce(approved_at, now()), updated_at = now()
     WHERE id = ${row.id}::uuid AND status IN ('pending', 'approved', 'failed', 'sending')
-    RETURNING revision
+    RETURNING revision, approved_at
   `;
   if (!saved.length) return { ok: false, error: '這則剛剛被更新了', detail: '這則剛剛被更新了', status: row.status };
-  const revision = Number((saved[0] as { revision?: number }).revision ?? row.revision ?? 1);
+  const savedRow = saved[0] as { revision?: number; approved_at: string | null };
+  const revision = Number(savedRow.revision ?? row.revision ?? 1);
+  const approvedAt = savedRow.approved_at;
 
   const patrolBot = await brandPatrolBotConfigured(env, params.brandId);
   if (!patrolBot) {
@@ -170,7 +195,7 @@ export async function handoffApprovedReply(
   }
 
   const notified = await notifyPatrolReplySend(env, params.brandId, {
-    id: row.id, replyText, permalink: row.target_permalink, revision,
+    id: row.id, replyText, permalink: row.target_permalink, revision, approvedAt,
   });
   if (!notified) {
     await notifyPatrolHandoff(env, params.brandId, {

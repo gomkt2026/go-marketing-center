@@ -730,7 +730,7 @@ export const api = {
       method: 'POST', body: JSON.stringify({ name }),
     }),
 
-  testBotWebhook: (slug: string, kind: 'review' | 'patrol' | 'produce') =>
+  testBotWebhook: (slug: string, kind: 'review' | 'patrol' | 'produce' | 'video_produce') =>
     request<{ ok: boolean }>(`/api/brands/${slug}/bot-test`, { method: 'POST', body: JSON.stringify({ kind }) }),
 
   revokeMcpKey: (id: string) =>
@@ -1986,6 +1986,8 @@ export interface BrandSettings {
   reviewBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
   patrolBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
   patrolBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
+  videoProduceBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
+  videoProduceBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
 }
 
 export interface AgentConnector {
@@ -2097,6 +2099,10 @@ export const brandSettingsApi = {
     patrolBotName?: string;
     patrolBotWebhookUrl?: string;
     patrolBotWebhookAuth?: string;
+    videoProduceBotId?: string | null;
+    videoProduceBotName?: string;
+    videoProduceBotWebhookUrl?: string;
+    videoProduceBotWebhookAuth?: string;
   }) =>
     request<BrandSettings>(`/api/brands/${slug}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
   connectors: (slug: string) => request<{ connectors: AgentConnector[] }>(`/api/brands/${slug}/connectors`),

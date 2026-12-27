@@ -421,14 +421,26 @@ export async function decidePending(
     if (!updated[0]) return { ok: false, error: '這篇內容已經改過，或已經確認過，請重新整理' };
     const decided = mapPending(updated[0] as Record<string, unknown>);
     if (params.decision === 'revise') {
-      const plan = decided.payload.plan as { mode?: string; stage?: string } | undefined;
+      const plan = decided.payload.plan as { mode?: string; stage?: string; format?: string } | undefined;
       if (plan?.mode === 'external') {
         const { notifyProduceWork } = await import('./bot-notify');
         await notifyProduceWork(env, params.brandId, {
           id: decided.id, title: decided.title, scheduledAt: decided.scheduledAt, platforms: decided.platforms,
-          format: typeof (plan as { format?: string }).format === 'string' ? (plan as { format?: string }).format ?? null : null,
+          format: typeof plan.format === 'string' ? plan.format : null,
           reason: null, feedback: decided.decisionComment, updatedAt: decided.decidedAt ?? new Date().toISOString(),
         }).catch((e) => console.error('[plan] 產稿通知失敗', e));
+      } else if (params.comment) {
+        const isVideo = Boolean(decided.videoKind) || (decided.media ?? []).some((m) => m.kind === 'video');
+        if (isVideo) {
+          const { notifyContentRevise } = await import('./bot-notify');
+          await notifyContentRevise(env, params.brandId, {
+            id: decided.id,
+            title: decided.title,
+            revision: decided.revision,
+            reason: params.comment,
+            kind: 'video',
+          }).catch((e) => console.error('[plan] 影片退回通知失敗', e));
+        }
       }
     }
     await notifyGrokbotWebhook(env, params.brandId, {

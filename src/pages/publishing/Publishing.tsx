@@ -1,201 +1,183 @@
-import { useState } from 'react';
-import { useParams, Navigate, Link } from 'react-router-dom';
+import { useEffect, useMemo, useState } from 'react';
+import { useParams, useSearchParams, Navigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
+import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { useBrand } from '@/context/BrandContext';
-import { useMeta } from '@/context/MetaContext';
+import { LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import { api } from '@/lib/api';
-import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
-import type { PublishingJobStatus, ContentStatus } from '@/types';
+import { formatTaipei } from '@/lib/time';
+import { PublishDetail } from '@/pages/publishing/PublishDetail';
+import { METHOD_LABEL, PLATFORM_NAME, STATUS_LABEL, problemText, statusOf, titleOf } from '@/pages/publishing/publish-entry';
+import type { PublishEntry } from '@/types';
 
-/** 點擊展開的貼文內容(內文 + hashtags + 配圖) */
-function PostBody({ body, hashtags, imageUrl }: { body?: string | null; hashtags?: string[] | null; imageUrl?: string | null }) {
-  if (!body && !imageUrl) {
-    return <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 8 }}>這筆內容沒有可顯示的內文</p>;
-  }
-  return (
-    <div style={{ marginTop: 10, borderTop: '1px solid var(--color-border)', paddingTop: 10 }}>
-      {imageUrl && (
-        <img
-          src={imageUrl}
-          alt="貼文配圖"
-          style={{ width: '100%', maxHeight: 220, objectFit: 'cover', borderRadius: 8, marginBottom: 8 }}
-        />
-      )}
-      {body && (
-        <p style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.7 }}>{body}</p>
-      )}
-      {!!hashtags?.length && (
-        <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 6 }}>
-          {hashtags.map((h) => `#${h}`).join(' ')}
-        </div>
-      )}
-    </div>
-  );
-}
-
-const statusTone: Record<PublishingJobStatus, BadgeTone> = {
-  queued: 'default', scheduled: 'accent', publishing: 'accent', published: 'primary', failed: 'danger', cancelled: 'default', pending_reconcile: 'danger',
-};
-const statusLabel: Record<PublishingJobStatus, string> = {
-  queued: '排隊中', scheduled: '已排程', publishing: '發布中', published: '已發布', failed: '失敗', cancelled: '已取消', pending_reconcile: '待對帳',
-};
-const contentStatusLabel: Partial<Record<ContentStatus, string>> = {
-  draft: '草稿', pending_review: '待審閱', approved: '已批准', needs_revision: '修改中', scheduled: '已排程',
-};
-const contentStatusTone: Partial<Record<ContentStatus, BadgeTone>> = {
-  draft: 'default', pending_review: 'accent', approved: 'primary', needs_revision: 'danger', scheduled: 'accent',
-};
-const genSourceLabel: Record<string, string> = {
-  threads_30min: '30分熱議', threads_hourly: '流量文', threads_offtopic: '流量文',
-  threads_love: '感情散文', threads_weather: '天氣季節', threads_entertainment: '娛樂影視',
-  threads_sports: '運動賽事', threads_emotion: '人際視角',
-  threads_workplace: '行業現場', threads_qa: '互動提問', threads_image: '實績畫面',
-  threads_game: '匠城出任務',
-  daily_theme: '每日主題',
-  auto_signal: '情報自動', market_signal: '市場情報', meeting_plan: '會議計畫',
-};
-
-const PLATFORM_COLUMNS: { id: 'facebook' | 'instagram' | 'threads' | 'website'; label: string; note: string }[] = [
-  { id: 'facebook', label: 'Facebook', note: '每天台灣 19:00 一則業者主題;帳號需 API 已連線並開啟自動發布' },
-  { id: 'instagram', label: 'Instagram', note: '與 FB 同一主題、每天 19:00 一則;必須有配圖才會自動發' },
-  { id: 'threads', label: 'Threads', note: '主題在「發文時段」調整；到「待審」核准後才會發' },
-  { id: 'website', label: '官網長文', note: '批准後一鍵發到 /blog。Washgo / Homigo / TaskGo 依品牌 ingest。沒有金鑰會發布失敗。' },
+const DAY = 86_400_000;
+const RANGES = [
+  { id: '', label: '全部時間' }, { id: '7', label: '近 7 天' }, { id: '30', label: '近 30 天' }, { id: '90', label: '近 90 天' }, { id: 'custom', label: '自己選日期' },
 ];
+const FILTER_KEYS = ['q', 'method', 'platform', 'status', 'range', 'from', 'to', 'scope'];
 
 export function Publishing() {
   const { brand: slug } = useParams();
-  const { brandBySlug, brandsLoading } = useBrand();
-  const { userName } = useMeta();
+  const { brandBySlug, brandsLoading, brands } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
-  const { data, loading, error, reload } = useAsyncData(
-    () => slug ? api.publishing(slug) : Promise.reject(new Error('no slug')),
-    [slug],
-  );
+  if (!brand || !slug) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
+  const siblings = brand.organizationSlug ? brands.filter((b) => b.organizationSlug === brand.organizationSlug).length : 1;
+  return <PublishLog key={slug} slug={slug} brandName={brand.name} orgName={siblings > 1 ? brand.organizationName ?? null : null} />;
+}
 
-  function toggle(key: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  }
+function PublishLog({ slug, brandName, orgName }: { slug: string; brandName: string; orgName: string | null }) {
+  const [params, setParams] = useSearchParams();
+  const [typed, setTyped] = useState(params.get('q') ?? '');
+  const [items, setItems] = useState<PublishEntry[] | null>(null);
+  const [total, setTotal] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+  const [open, setOpen] = useState<PublishEntry | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
-  if (loading) return <LoadingState />;
-  if (error || !data) return <ErrorState message={error ?? '載入失敗'} onRetry={reload} />;
+  const get = (key: string) => params.get(key) ?? '';
+  const set = (key: string, value: string) => setParams((prev) => {
+    const next = new URLSearchParams(prev);
+    if (value) next.set(key, value); else next.delete(key);
+    if (key === 'range' && value !== 'custom') { next.delete('from'); next.delete('to'); }
+    return next;
+  }, { replace: true });
 
-  const queue = data.queue ?? [];
+  useEffect(() => {
+    const timer = setTimeout(() => { if (typed.trim() !== get('q')) set('q', typed.trim()); }, 350);
+    return () => clearTimeout(timer);
+  }, [typed]);
+
+  const query = useMemo(() => {
+    const out: Record<string, string> = {};
+    for (const key of ['q', 'method', 'platform', 'status', 'scope']) if (get(key)) out[key] = get(key);
+    const range = get('range');
+    if (range === 'custom') {
+      if (get('from')) out.from = `${get('from')}T00:00:00+08:00`;
+      if (get('to')) out.to = new Date(Date.parse(`${get('to')}T00:00:00+08:00`) + DAY).toISOString();
+    } else if (Number(range) > 0) {
+      out.from = new Date(Date.now() - Number(range) * DAY).toISOString();
+      out.to = new Date().toISOString();
+    }
+    return out;
+  }, [params.toString(), tick]);
+
+  useEffect(() => {
+    let gone = false;
+    setBusy(true);
+    setError(null);
+    api.publishing(slug, query)
+      .then((res) => { if (!gone) { setItems(res.items); setTotal(res.total); setHasMore(res.hasMore); } })
+      .catch((e) => { if (!gone) setError(e instanceof Error ? e.message : '載入失敗'); })
+      .finally(() => { if (!gone) setBusy(false); });
+    return () => { gone = true; };
+  }, [slug, query]);
+
+  const more = async () => {
+    const shown = items ?? [];
+    setBusy(true);
+    try {
+      const res = await api.publishing(slug, { ...query, offset: String(shown.length) });
+      setItems((prev) => (prev === items ? [...shown, ...res.items.filter((row) => !shown.some((old) => old.id === row.id))] : prev));
+      setHasMore(res.hasMore);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '載入失敗');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filtered = FILTER_KEYS.some((key) => key !== 'scope' && get(key));
+  const org = get('scope') === 'org';
 
   return (
     <div>
-      <PageHeader
-        title={`${brand.name} 發布紀錄`}
-        subtitle="FB / IG / Threads / 官網長文；發布保留時間、平台、版本、發布人"
-      />
-      <div className="grid-auto" style={{ gap: 14, alignItems: 'start' }}>
-        {PLATFORM_COLUMNS.map((col) => {
-          const colQueue = queue.filter((q) =>
-            q.targetPlatform === col.id || (col.id === 'website' && (q.targetPlatform === 'website' || !q.targetPlatform))
-          );
-          const colJobs = data.jobs.filter((j) => (j.targetPlatform ?? j.platform) === col.id).slice(0, 10);
-          return (
-            <div key={col.id} style={{ display: 'grid', gap: 10 }}>
-              <Card style={{ background: 'var(--color-bg-soft)' }}>
-                <strong style={{ fontSize: 15 }}>{col.label}</strong>
-                <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>{col.note}</p>
-                <div style={{ fontSize: 12, marginTop: 6 }}>
-                  待處理 {colQueue.length} · 近期發布 {colJobs.filter((j) => j.status === 'published').length}
-                </div>
-              </Card>
+      <PageHeader title={`${org && orgName ? orgName : brandName} 發布紀錄`} subtitle="所有發文方式合在一起。直接在社群平台或其他網站發的內容不會自動匯入。" />
 
-              <div style={{ display: 'grid', gap: 8 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--color-text-muted)' }}>待發布佇列</div>
-                {colQueue.length === 0 && (
-                  <Card><p style={{ fontSize: 12.5, color: 'var(--color-text-muted)' }}>目前沒有待發布內容</p></Card>
-                )}
-                {colQueue.slice(0, 12).map((item) => {
-                  const key = `q-${item.id}`;
-                  const isOpen = expanded.has(key);
-                  return (
-                    <Card key={item.id} style={{ cursor: 'pointer' }} onClick={() => toggle(key)}>
-                      <div style={{ display: 'flex', gap: 6, marginBottom: 6, flexWrap: 'wrap' }}>
-                        <Badge tone={contentStatusTone[item.status] ?? 'default'}>{contentStatusLabel[item.status] ?? item.status}</Badge>
-                        {item.genSource && <Badge tone="secondary">{genSourceLabel[item.genSource] ?? item.genSource}</Badge>}
-                        {item.predictedEngagementScore != null && (
-                          <Badge tone={Number(item.predictedEngagementScore) >= 70 ? 'primary' : 'default'}>
-                            互動 {Math.round(Number(item.predictedEngagementScore))}
-                          </Badge>
-                        )}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'baseline', gap: 6 }}>
-                        <span style={{ fontSize: 13.5, fontWeight: 600, flex: 1 }}>{item.title}</span>
-                        <span style={{ fontSize: 11, color: 'var(--color-text-muted)', flexShrink: 0 }}>
-                          {isOpen ? '收合 ▲' : '展開 ▼'}
-                        </span>
-                      </div>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)', marginTop: 4 }}>
-                        {new Date(item.createdAt).toLocaleString('zh-TW')}
-                      </div>
-                      {isOpen && (
-                        <>
-                          <PostBody body={item.body} hashtags={item.hashtags} imageUrl={item.imageUrl} />
-                          <div style={{ marginTop: 8 }}>
-                            <Link
-                              to={`/${slug}/contents`}
-                              onClick={(e) => e.stopPropagation()}
-                              style={{ fontSize: 12 }}
-                            >
-                              到內容中心審核 / 編輯 ↗
-                            </Link>
-                          </div>
-                        </>
-                      )}
-                    </Card>
-                  );
-                })}
-              </div>
-
-              <div style={{ display: 'grid', gap: 8 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--color-text-muted)' }}>發布紀錄</div>
-                {colJobs.length === 0 && (
-                  <Card><p style={{ fontSize: 12.5, color: 'var(--color-text-muted)' }}>尚無發布紀錄</p></Card>
-                )}
-                {colJobs.map((job) => {
-                  const key = `j-${job.id}`;
-                  const isOpen = expanded.has(key);
-                  return (
-                    <Card key={job.id} style={{ cursor: 'pointer' }} onClick={() => toggle(key)}>
-                      <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
-                        <Badge tone={statusTone[job.status]}>{statusLabel[job.status]}</Badge>
-                        <span style={{ fontSize: 11, color: 'var(--color-text-muted)', marginLeft: 'auto' }}>
-                          {isOpen ? '收合 ▲' : '展開 ▼'}
-                        </span>
-                      </div>
-                      <strong style={{ fontSize: 13.5 }}>{job.contentTitle ?? job.contentId}</strong>
-                      <div style={{ fontSize: 11.5, color: 'var(--color-text-muted)', marginTop: 4 }}>
-                        {job.publishedAt ? `發布於 ${new Date(job.publishedAt).toLocaleString('zh-TW')}` : job.scheduledAt ? `排程於 ${new Date(job.scheduledAt).toLocaleString('zh-TW')}` : ''}
-                        {job.publishedBy ? ` · 發布人:${userName(job.publishedBy)}` : job.publishedAt ? ' · 排程自動發布' : ''}
-                      </div>
-                      {job.externalPostId && (
-                        <div style={{ fontSize: 11.5, marginTop: 4 }}>
-                          {job.externalPostId.startsWith('http')
-                            ? <a href={job.externalPostId} target="_blank" rel="noreferrer" onClick={(e) => e.stopPropagation()}>查看貼文 ↗</a>
-                            : `貼文 ID:${job.externalPostId}`}
-                        </div>
-                      )}
-                      {isOpen && <PostBody body={job.body} imageUrl={job.imageUrl} />}
-                    </Card>
-                  );
-                })}
-              </div>
-            </div>
-          );
-        })}
+      <div className="log-filters">
+        <input type="search" aria-label="搜尋標題或內文" placeholder="搜尋標題或內文" value={typed} onChange={(e) => setTyped(e.target.value)} />
+        {orgName && (
+          <select aria-label="品牌" value={get('scope')} onChange={(e) => set('scope', e.target.value)}>
+            <option value="">只看 {brandName}</option>
+            <option value="org">{orgName}全部品牌</option>
+          </select>
+        )}
+        <select aria-label="發文方式" value={get('method')} onChange={(e) => set('method', e.target.value)}>
+          <option value="">全部方式</option>
+          {Object.entries(METHOD_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+        </select>
+        <select aria-label="平台" value={get('platform')} onChange={(e) => set('platform', e.target.value)}>
+          <option value="">全部平台</option>
+          {['facebook', 'instagram', 'threads', 'website'].map((id) => <option key={id} value={id}>{PLATFORM_NAME[id]}</option>)}
+        </select>
+        <select aria-label="狀態" value={get('status')} onChange={(e) => set('status', e.target.value)}>
+          <option value="">全部狀態</option>
+          {(['published', 'failed', 'scheduled', 'publishing', 'cancelled'] as const).map((id) => <option key={id} value={id}>{STATUS_LABEL[id]}</option>)}
+        </select>
+        <select aria-label="日期" value={get('range')} onChange={(e) => set('range', e.target.value)}>
+          {RANGES.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+        </select>
+        {get('range') === 'custom' && (
+          <span className="log-dates">
+            <input type="date" aria-label="從哪天" value={get('from')} max={get('to') || undefined} onChange={(e) => set('from', e.target.value)} />
+            到
+            <input type="date" aria-label="到哪天" value={get('to')} min={get('from') || undefined} onChange={(e) => set('to', e.target.value)} />
+          </span>
+        )}
       </div>
+
+      {notice && <p role="status" className="review-notice">{notice}</p>}
+      {error && items && <p role="alert" style={{ color: 'var(--color-danger-text)', marginBottom: 12 }}>{error}</p>}
+
+      {!items ? (error ? <ErrorState message={error} onRetry={() => setTick((n) => n + 1)} /> : <LoadingState label="載入發布紀錄…" />) : (
+        <>
+          <p className="log-count" aria-live="polite">
+            {busy ? '載入中…' : `共 ${total} 筆`}
+            {filtered && (
+              <button type="button" onClick={() => { setTyped(''); setParams(org ? { scope: 'org' } : {}, { replace: true }); }}>清除篩選</button>
+            )}
+          </p>
+          <Card style={{ padding: 0, overflow: 'hidden' }}>
+            <div className="log-head" aria-hidden="true"><span>時間</span><span>內容</span><span>平台</span><span>發文方式</span><span>狀態</span></div>
+            {items.map((item) => {
+              const status = statusOf(item);
+              return (
+                <button key={item.id} type="button" className="log-row" onClick={() => { setNotice(null); setOpen(item); }}>
+                  <span className="log-time">{formatTaipei(item.at)}</span>
+                  <span className="log-title">
+                    <strong>{titleOf(item)}</strong>
+                    {org && <small>{item.brandName}</small>}
+                    <small className="log-where">{PLATFORM_NAME[item.platform] ?? item.platform} · {METHOD_LABEL[item.method]}</small>
+                    {item.status === 'failed' && item.problem && <small className="log-problem">{problemText(item.problem)}</small>}
+                  </span>
+                  <span className="log-platform">{PLATFORM_NAME[item.platform] ?? item.platform}</span>
+                  <span className="log-method">{METHOD_LABEL[item.method]}</span>
+                  <span className="log-status"><Badge tone={status.tone}>{status.label}</Badge></span>
+                </button>
+              );
+            })}
+            {!items.length && <p style={{ padding: 20, fontSize: 14 }}>{filtered ? '沒有符合的紀錄。' : '還沒有發布紀錄。'}</p>}
+          </Card>
+          {hasMore && (
+            <div style={{ marginTop: 14, textAlign: 'center' }}>
+              <Button variant="secondary" disabled={busy} onClick={() => void more()}>{busy ? '載入中…' : `再看 50 筆（還有 ${total - items.length} 筆）`}</Button>
+            </div>
+          )}
+        </>
+      )}
+
+      {open && (
+        <PublishDetail
+          key={open.id}
+          entry={open}
+          onClose={() => setOpen(null)}
+          onDone={(message) => { setOpen(null); setNotice(message); setTick((n) => n + 1); }}
+        />
+      )}
     </div>
   );
 }

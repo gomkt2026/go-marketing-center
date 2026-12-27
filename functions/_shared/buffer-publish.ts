@@ -179,14 +179,21 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
     try {
       const claimed = await sql`
         UPDATE buffer_publish_queue
-        SET attempt_count = attempt_count + 1, updated_at = now()
+        SET attempt_count = attempt_count + 1, last_error = NULL, updated_at = now()
         WHERE id = ${String(row.id)}::uuid AND status = 'queued'
           AND (attempt_count = 0 OR updated_at < now() - interval '4 minutes')
         RETURNING id
       `;
       if (!claimed[0]) continue; // 另一個程序正在送這篇
       const scheduledCount = await countScheduledPosts(apiKey, settings.organizationId, channelId);
-      if (scheduledCount >= FREE_QUEUE_LIMIT) continue;
+      if (scheduledCount >= FREE_QUEUE_LIMIT) {
+        await sql`
+          UPDATE buffer_publish_queue
+          SET attempt_count = 0, last_error = ${`Buffer 已排滿 ${FREE_QUEUE_LIMIT} 篇，前面的發出後會自動送進去`}, updated_at = now()
+          WHERE id = ${String(row.id)}::uuid AND status = 'queued'
+        `;
+        continue;
+      }
       const media = Array.isArray(row.media) ? row.media as Array<{ url: string; kind?: string }> : [];
       const assets = media.length ? await uploadMedia(env, apiKey, settings.organizationId, media) : [];
       const dueAt = new Date(Math.max(new Date(row.scheduled_at as string).getTime(), Date.now() + 2 * 60 * 1000)).toISOString();

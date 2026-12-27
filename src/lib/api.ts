@@ -631,21 +631,18 @@ export const api = {
       body: JSON.stringify(body),
     }),
 
-  publishing: (slug: string) =>
-    request<{
-      jobs: (import('@/types').PublishingJob & {
-        contentTitle?: string; targetPlatform?: string;
-        body?: string | null; imageUrl?: string | null;
-      })[];
-      queue: import('@/types').PublishingQueueItem[];
-    }>(`/api/brands/${slug}/publishing`),
+  publishing: (slug: string, params: Record<string, string> = {}) =>
+    request<{ items: import('@/types').PublishEntry[]; total: number; hasMore: boolean }>(
+      `/api/brands/${slug}/publishing?${new URLSearchParams(params)}`,
+      { timeoutMs: WORKSPACE_TIMEOUT_MS },
+    ),
 
   schedule: (slug: string, params?: { from?: string; to?: string }) => {
     const qs = new URLSearchParams();
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<{ items: import('@/types').ScheduleItem[]; from: string; to: string }>(
+    return request<{ items: import('@/types').PublishEntry[]; from: string; to: string }>(
       `/api/brands/${slug}/schedule${suffix}`,
       { timeoutMs: WORKSPACE_TIMEOUT_MS },
     );
@@ -663,13 +660,7 @@ export const api = {
       body: JSON.stringify({ action: 'dismiss', jobId }),
     }),
 
-  rescheduleJob: (slug: string, jobId: string, scheduledAt: string) =>
-    request<{ ok: boolean }>(`/api/brands/${slug}/schedule`, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'reschedule', jobId, scheduledAt }),
-    }),
-
-  updateScheduledPost: (slug: string, jobId: string, payload: { title?: string; body?: string; hashtags?: string }) =>
+  updateScheduledPost: (slug: string, jobId: string, payload: { title?: string; body?: string; hashtags?: string; scheduledAt?: string }) =>
     request<{ ok: boolean; status: string }>(`/api/brands/${slug}/schedule`, {
       method: 'POST',
       body: JSON.stringify({ action: 'update', jobId, ...payload }),
@@ -679,6 +670,7 @@ export const api = {
     request<{ ok: boolean; status: string }>(`/api/brands/${slug}/schedule`, {
       method: 'POST',
       body: JSON.stringify({ action: 'unschedule', jobId }),
+      timeoutMs: 60_000,
     }),
 
   postingSlots: (slug: string) =>

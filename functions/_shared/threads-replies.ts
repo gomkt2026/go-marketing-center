@@ -12,9 +12,9 @@ import { getBrandVoice, ANTI_AI_RULES } from './prompts';
 // ============================================================================
 
 export const REPLY_HOURLY_CAP_DEFAULT = 5;
-export const REPLY_HOURLY_CAP_MAX = 20;
+export const REPLY_HOURLY_CAP_MAX = 999;
 export const REPLY_DAILY_CAP_DEFAULT = 15;
-export const REPLY_DAILY_CAP_MAX = 50;
+export const REPLY_DAILY_CAP_MAX = 999;
 
 /** 搜尋用關鍵字(與新聞 filterKeywords 分開,避免把派工痛點詞灌進一般新聞篩選) */
 export const THREADS_REPLY_KEYWORDS: Record<string, string[]> = {
@@ -34,13 +34,13 @@ export const THREADS_REPLY_KEYWORDS: Record<string, string[]> = {
 export function clampReplyHourlyCap(n: number | null | undefined): number {
   const v = Number(n);
   if (!Number.isFinite(v)) return REPLY_HOURLY_CAP_DEFAULT;
-  return Math.max(1, Math.min(REPLY_HOURLY_CAP_MAX, Math.round(v)));
+  return Math.max(0, Math.min(REPLY_HOURLY_CAP_MAX, Math.round(v)));
 }
 
 export function clampReplyDailyCap(n: number | null | undefined): number {
   const v = Number(n);
   if (!Number.isFinite(v)) return REPLY_DAILY_CAP_DEFAULT;
-  return Math.max(1, Math.min(REPLY_DAILY_CAP_MAX, Math.round(v)));
+  return Math.max(0, Math.min(REPLY_DAILY_CAP_MAX, Math.round(v)));
 }
 
 export interface ReplyQuotaState {
@@ -82,10 +82,10 @@ export function replyQuotaIssue(params: {
   hourlyCap: number;
   dailyCap: number;
 }): string | null {
-  if (params.replied1h >= params.hourlyCap) {
+  if (params.hourlyCap > 0 && params.replied1h >= params.hourlyCap) {
     return `已達每小時回覆上限 ${params.hourlyCap} 則,請稍後再發`;
   }
-  if (params.replied24h >= params.dailyCap) {
+  if (params.dailyCap > 0 && params.replied24h >= params.dailyCap) {
     return `已達每日回覆上限 ${params.dailyCap} 則`;
   }
   return null;
@@ -414,6 +414,7 @@ export async function publishReplyTarget(
     reply_text: string | null; status: string; generated_by_agent_id: string | null;
   };
   if (row.status === 'replied') return { ok: false, error: '這則已經回覆過了' };
+  if (row.status === 'sending') return { ok: false, error: '這則正在發送，不會再發一次' };
 
   const replyText = (params.replyTextOverride ?? row.reply_text ?? '').trim();
   const issue = replyTextIssue(replyText);
@@ -421,6 +422,15 @@ export async function publishReplyTarget(
 
   const account = params.account ?? await getThreadsAccount(env, row.brand_id);
   if (!account) return { ok: false, error: '品牌尚未連接 Threads 帳號' };
+
+  // 先搶下這一則，Go 和秘書同時按也只會發出一次
+  const claimed = await sql`
+    UPDATE threads_reply_targets
+    SET status = 'sending', reply_text = ${replyText}, updated_at = now()
+    WHERE id = ${row.id}::uuid AND status IN ('pending', 'approved', 'failed')
+    RETURNING id
+  `;
+  if (!claimed.length) return { ok: false, error: '這則已經在發送或已經回覆過了' };
 
   try {
     const published = await replyToThreadsPost(account, {
@@ -456,9 +466,9 @@ export async function publishReplyTarget(
     if (isThreadsSafetyBlocked(e)) {
       await sql`
         UPDATE threads_reply_targets
-        SET status = CASE WHEN status = 'approved' THEN 'pending' ELSE status END,
+        SET status = 'approved',
             error_message = ${message.slice(0, 500)}
-        WHERE id = ${row.id}::uuid
+        WHERE id = ${row.id}::uuid AND status = 'sending'
       `;
       return { ok: false, blocked: true, error: message };
     }

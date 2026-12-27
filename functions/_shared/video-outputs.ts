@@ -247,13 +247,21 @@ export async function putOutputFile(env: Env, row: OutputRow, kind: 'video' | 'c
       status = (CASE WHEN ${kind} = 'video' OR edit_pack->>'videoKey' IS NOT NULL THEN 'preview_review' ELSE 'analyzing' END)::video_job_status,
       error_message = NULL, updated_at = now()
     WHERE id = ${row.id}::uuid AND status <> 'ready'
-    RETURNING id
+    RETURNING id, brand_id, title, edit_pack
   `;
   if (!saved.length) {
     await env.MEDIA.delete(key);
     throw new Error('這支影片剛被核准，沒有換檔');
   }
   if (old) await env.MEDIA.delete(old);
+  const next = saved[0] as { id: string; brand_id: string; title: string; edit_pack: { revision?: number; caption?: string; videoKey?: string } };
+  if (next.edit_pack?.videoKey) {
+    const { notifyVideoReview } = await import('./bot-notify');
+    await notifyVideoReview(env, next.brand_id, {
+      id: next.id, title: next.title, caption: next.edit_pack.caption ?? null,
+      videoUrl: null, revision: Number(next.edit_pack.revision ?? 1),
+    }).catch((e) => console.error('[review] 影片通知失敗', e));
+  }
 }
 
 async function copyObject(env: Env, from: string, to: string, contentType: string): Promise<void> {

@@ -111,14 +111,13 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
     if (item.pending) {
       const res = await pendingApi.decide(slug, item.id, 'approve', { ...(at && !item.website && !dryRun ? { scheduledAt: at } : {}), revision: item.pending?.revision });
       if (dryRun) return '測試稿已核准，不會對外發文';
-      return item.website ? '已核准並發布到官網' : `已核准，預計 ${formatTaipei(res.scheduledAt ?? at)} 發出`;
+      return res.sendLabel ?? (item.website ? '已發送' : '已核准，發送中');
     }
     const res = await api.reviewContent(item.id, {
       action: 'approve', contentVersionId: preview?.versionId, comment: '核准發布',
       ...(canSchedule && at ? { scheduledAt: at } : {}),
     });
-    if (res.scheduledAt) return `已核准，預計 ${formatTaipei(res.scheduledAt)} 發出`;
-    return item.website ? '已核准。到「已核准」就能發布到官網' : '已核准，還沒有排程';
+    return res.sendLabel ?? (res.scheduledAt ? '已核准，等待排程' : item.website ? '已核准' : '已核准，發送中');
   });
 
   const revise = () => run('revise', async () => {

@@ -172,7 +172,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       afterState: { status: nextStatus, reviewId: reviewRes.rows[0].id, scheduledAt: when },
     });
 
-    return json({ ok: true, status: nextStatus, scheduledAt: when, review: reviewRes.rows[0] });
+    const waiting = Boolean(when && Date.parse(when) > Date.now() + 3 * 60_000);
+    return json({
+      ok: true, status: nextStatus, scheduledAt: when, review: reviewRes.rows[0],
+      sendState: body.action !== 'approve' ? undefined : waiting ? 'waiting' : when ? 'sending' : 'approved',
+      sendLabel: body.action !== 'approve' ? undefined : waiting ? '已核准，等待排程' : when ? '已核准，發送中' : '已核准',
+    });
   } catch (e) {
     await client.query('ROLLBACK');
     return error(e instanceof Error ? e.message : 'Review failed', 500);

@@ -164,7 +164,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           <dt style={{ color: 'var(--color-text-muted)' }}>關鍵字</dt>
           <dd style={{ margin: 0 }}>{(data.patrolKeywords ?? []).join('、') || '尚未設定'}</dd>
           <dt style={{ color: 'var(--color-text-muted)' }}>回覆上限</dt>
-          <dd style={{ margin: 0 }}>每小時 {data.replyHourlyCap} 則 · 每天 {data.replyDailyCap} 則</dd>
+          <dd style={{ margin: 0 }}>每小時 {data.replyHourlyCap > 0 ? `${data.replyHourlyCap} 則` : '不限制'} · 每天 {data.replyDailyCap > 0 ? `${data.replyDailyCap} 則` : '不限制'}</dd>
         </dl>
       ) : (
         <div style={{ display: 'grid', gap: 10, fontSize: 14 }}>
@@ -185,8 +185,9 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
             <input value={draft.keywords} onChange={(e) => setDraft((d) => ({ ...d, keywords: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
           </label>
           <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <label>每小時上限 <input type="number" min={1} max={20} value={draft.hourlyCap} onChange={(e) => setDraft((d) => ({ ...d, hourlyCap: Number(e.target.value) || 5 }))} style={{ width: 64 }} /></label>
-            <label>每天上限 <input type="number" min={1} max={50} value={draft.dailyCap} onChange={(e) => setDraft((d) => ({ ...d, dailyCap: Number(e.target.value) || 12 }))} style={{ width: 64 }} /></label>
+            <label>每小時上限 <input type="number" min={0} max={999} value={draft.hourlyCap} onChange={(e) => setDraft((d) => ({ ...d, hourlyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>
+            <label>每天上限 <input type="number" min={0} max={999} value={draft.dailyCap} onChange={(e) => setDraft((d) => ({ ...d, dailyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>
+            <small style={{ color: 'var(--color-text-muted)' }}>填 0 表示不限制。</small>
           </div>
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Button disabled={saving} onClick={() => void save()}>

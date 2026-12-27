@@ -12,7 +12,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (!brand) return error('品牌不存在', 404);
   const access = requireBrandAccess(auth, brand.id);
   if (access !== true) return access;
-  return json({ items: await listPending(context.env, brand.id) });
+  const { getPublishOptions } = await import('../../../../_shared/publish-channel');
+  const [items, publish] = await Promise.all([
+    listPending(context.env, brand.id),
+    getPublishOptions(context.env, brand.id),
+  ]);
+  return json({ items, publish });
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -28,6 +33,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     pendingId?: string;
     decision?: 'approve' | 'reject' | 'revise';
     comment?: string;
+    scheduledAt?: string;
     jobId?: string;
     create?: boolean;
     title?: string;
@@ -59,6 +65,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     decision: body.decision,
     decidedBy: `user:${auth.id}`,
     comment: body.comment,
+    scheduledAt: body.scheduledAt,
   });
   if (!result.ok) return error(result.error ?? '確認失敗', 400);
   return json(result);

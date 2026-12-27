@@ -26,7 +26,7 @@ function clipThreads(text: string): string {
   return text.length > 500 ? `${text.slice(0, 497)}…` : text;
 }
 
-function composeText(body: string, hashtags: string[], platform: BufferPlatform): string {
+export function composeText(body: string, hashtags: string[], platform: BufferPlatform): string {
   const tags = hashtags.map((tag) => tag.replace(/^#/, '').trim()).filter(Boolean).map((tag) => `#${tag}`);
   const text = [body.trim(), tags.join(' ')].filter(Boolean).join('\n\n');
   return platform === 'threads' ? clipThreads(text) : text;
@@ -139,6 +139,7 @@ export async function enqueueApprovedPost(
           video_kind = EXCLUDED.video_kind,
           status = 'queued',
           buffer_post_id = NULL,
+          attempt_count = 0,
           last_error = NULL,
           updated_at = now()
         WHERE buffer_publish_queue.status IN ('queued', 'failed', 'cancelled')
@@ -180,14 +181,15 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
         UPDATE buffer_publish_queue
         SET attempt_count = attempt_count + 1, updated_at = now()
         WHERE id = ${String(row.id)}::uuid AND status = 'queued'
+          AND (attempt_count = 0 OR updated_at < now() - interval '4 minutes')
         RETURNING id
       `;
-      if (!claimed[0]) continue;
+      if (!claimed[0]) continue; // 另一個程序正在送這篇
       const scheduledCount = await countScheduledPosts(apiKey, settings.organizationId, channelId);
       if (scheduledCount >= FREE_QUEUE_LIMIT) continue;
       const media = Array.isArray(row.media) ? row.media as Array<{ url: string; kind?: string }> : [];
       const assets = media.length ? await uploadMedia(env, apiKey, settings.organizationId, media) : [];
-      const dueAt = new Date(Math.max(Date.parse(String(row.scheduled_at)), Date.now() + 2 * 60 * 1000)).toISOString();
+      const dueAt = new Date(Math.max(new Date(row.scheduled_at as string).getTime(), Date.now() + 2 * 60 * 1000)).toISOString();
       const created = await createBufferPost(apiKey, {
         channelId,
         platform: String(row.platform) as BufferPlatform,
@@ -196,20 +198,28 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
         assets,
         videoKind: row.video_kind ? String(row.video_kind) : null,
       });
-      await sql`
+      const saved = await sql`
         UPDATE buffer_publish_queue
         SET status = 'pushed_to_buffer', buffer_post_id = ${created.id},
+            scheduled_at = ${dueAt}::timestamptz,
             buffer_asset_ids = ${JSON.stringify(assets.map((asset) => asset.id))}::jsonb,
             last_error = NULL, updated_at = now()
         WHERE id = ${String(row.id)}::uuid AND status = 'queued'
+        RETURNING id
       `;
+      if (!saved[0]) {
+        // 上傳途中被取消，剛建立的 Buffer 貼文要收回，不然取消了還是會發出去。
+        await deleteBufferPost(apiKey, created.id);
+        continue;
+      }
       pushed += 1;
     } catch (e) {
       const message = e instanceof Error ? e.message : 'Buffer 排程失敗';
       await sql`
         UPDATE buffer_publish_queue
-        SET attempt_count = attempt_count + 1, last_error = ${message.slice(0, 400)}, updated_at = now()
-        WHERE id = ${String(row.id)}::uuid
+        SET attempt_count = attempt_count + 1, last_error = ${message.slice(0, 400)}, updated_at = now(),
+            status = CASE WHEN scheduled_at < now() - interval '6 hours' THEN 'failed' ELSE status END
+        WHERE id = ${String(row.id)}::uuid AND status = 'queued'
       `;
     }
   }
@@ -220,7 +230,7 @@ export async function syncBufferMetrics(env: Env): Promise<number> {
   await ensureBufferSchema(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT id, brand_id, platform, buffer_post_id, status
+    SELECT id, brand_id, content_id, platform, buffer_post_id, status
     FROM buffer_publish_queue
     WHERE buffer_post_id IS NOT NULL
       AND status IN ('pushed_to_buffer', 'published')
@@ -234,13 +244,8 @@ export async function syncBufferMetrics(env: Env): Promise<number> {
     if (!apiKey || !row.buffer_post_id) continue;
     try {
       const post = await fetchBufferPostStatus(apiKey, String(row.buffer_post_id));
-      if (post.status === 'sent' || post.status === 'published') {
-        await sql`
-          UPDATE buffer_publish_queue
-          SET status = 'published', published_at = coalesce(published_at, now()), updated_at = now()
-          WHERE id = ${String(row.id)}::uuid
-        `;
-      }
+      const { applyBufferStatus } = await import('./publish-channel');
+      await applyBufferStatus(env, { id: String(row.id), content_id: row.content_id ? String(row.content_id) : null }, post.status);
       await sql`
         INSERT INTO buffer_metric_snapshots (
           brand_id, queue_id, buffer_post_id, platform, metrics, metrics_updated_at, snapshot_date
@@ -314,6 +319,21 @@ export async function cancelBufferQueueItem(
       SET status = 'cancelled', updated_at = now()
       WHERE id = ${row.id}::uuid
     `;
+  }
+  return { ok: true };
+}
+
+/** 內容已經排進 Buffer 時，退回、重寫之前要先把它從 Buffer 收回。 */
+export async function cancelBufferForContent(env: Env, brandId: string, contentId: string): Promise<{ ok: boolean; error?: string }> {
+  await ensureBufferSchema(env);
+  const rows = await getSql(env)`
+    SELECT id FROM buffer_publish_queue
+    WHERE brand_id = ${brandId}::uuid AND content_id = ${contentId}::uuid AND status IN ('queued', 'pushed_to_buffer')
+  ` as Array<{ id: string }>;
+  for (const row of rows) {
+    const result = await cancelBufferQueueItem(env, brandId, row.id)
+      .catch((e) => ({ ok: false, error: e instanceof Error ? e.message : '取消失敗' }));
+    if (!result.ok) return { ok: false, error: `Buffer 排程取消失敗：${result.error}` };
   }
   return { ok: true };
 }

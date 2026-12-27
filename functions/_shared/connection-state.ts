@@ -80,6 +80,28 @@ function goSummary(accounts: ConnectionAccount[], state: ConnectionState): strin
   return '還沒連上任何社群帳號';
 }
 
+/** Go 直接發文的帳號與狀態，不管品牌目前用哪一種方式都查得到。 */
+export async function getGoAccounts(env: Env, brandId: string): Promise<ConnectionAccount[]> {
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT id, platform, account_name, status, token_expires_at, connected_at, updated_at,
+           (access_token_enc IS NOT NULL AND access_token_enc <> '') AS has_token
+    FROM brand_social_accounts
+    WHERE brand_id = ${brandId}::uuid AND platform IN ('facebook', 'instagram', 'threads')
+    ORDER BY platform, created_at
+  ` as unknown as GoAccountRow[];
+  return rows.map((row): ConnectionAccount => {
+    const state = goAccountState(row);
+    return {
+      id: String(row.id),
+      platform: row.platform,
+      name: row.account_name,
+      state,
+      lastCheckedAt: state === 'connected' ? iso(row.connected_at) : row.status === 'error' ? iso(row.updated_at) : null,
+    };
+  });
+}
+
 export async function getPublishConnection(env: Env, brandId: string): Promise<PublishConnection> {
   const buffer = await getBufferSettingsPublic(env, brandId);
 
@@ -112,24 +134,7 @@ export async function getPublishConnection(env: Env, brandId: string): Promise<P
     };
   }
 
-  const sql = getSql(env);
-  const rows = await sql`
-    SELECT id, platform, account_name, status, token_expires_at, connected_at, updated_at,
-           (access_token_enc IS NOT NULL AND access_token_enc <> '') AS has_token
-    FROM brand_social_accounts
-    WHERE brand_id = ${brandId}::uuid AND platform IN ('facebook', 'instagram', 'threads')
-    ORDER BY platform, created_at
-  ` as unknown as GoAccountRow[];
-  const accounts = rows.map((row): ConnectionAccount => {
-    const state = goAccountState(row);
-    return {
-      id: String(row.id),
-      platform: row.platform,
-      name: row.account_name,
-      state,
-      lastCheckedAt: state === 'connected' ? iso(row.connected_at) : row.status === 'error' ? iso(row.updated_at) : null,
-    };
-  });
+  const accounts = await getGoAccounts(env, brandId);
   const state = overallGoState(accounts);
   return {
     channel: 'go',

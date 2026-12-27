@@ -1500,6 +1500,13 @@ async function rehostBrokenMedia(env: Env): Promise<void> {
 
 async function publishDueJobs(env: Env): Promise<void> {
   try {
+    const { routeGoJobsToBuffer } = await import('../../../functions/_shared/publish-channel');
+    const moved = await routeGoJobsToBuffer(env);
+    if (moved) console.log(`[buffer] ${moved} 篇排程轉由 Buffer 發布`);
+  } catch (e) {
+    console.error('[buffer] 排程轉送失敗', e);
+  }
+  try {
     const { refillBufferQueue } = await import('../../../functions/_shared/buffer-publish');
     const pushed = await refillBufferQueue(env);
     if (pushed) console.log(`[buffer] 補送 ${pushed} 則排程`);

@@ -9,6 +9,7 @@ import { toPressCoverage } from '../../../_shared/press';
 import { listBrandPostingSlots } from '../../../_shared/posting-slots';
 import { slotAtToday } from '../../../_shared/threads-slots';
 import { ensurePendingSchema } from '../../../_shared/pending-flow';
+import { ensureBufferSchema } from '../../../_shared/buffer-schema';
 
 const PLATFORM_LABEL: Record<string, string> = {
   facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', x: 'X',
@@ -52,12 +53,13 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const brandId = brand.id;
 
   // 一次 roundtrip 打包儀表板，避免 13 條 Neon HTTP 串成數十秒
-  const [bundleRows, slots, coverages] = await Promise.all([
+  await ensureBufferSchema(context.env);
+  const [bundleRows, slots, coverages, flowRows] = await Promise.all([
     sql`
       SELECT
         (SELECT COUNT(*)::int FROM campaigns c JOIN campaign_brands cb ON cb.campaign_id = c.id
           WHERE cb.brand_id = ${brandId}::uuid AND c.status = 'active') AS active_campaigns,
-        (SELECT COUNT(*)::int FROM contents WHERE brand_id = ${brandId}::uuid AND status = 'pending_review') AS pending_contents,
+        (SELECT COUNT(*)::int FROM contents WHERE brand_id = ${brandId}::uuid AND status IN ('pending_review', 'needs_revision')) AS pending_contents,
         (SELECT COUNT(*)::int FROM market_signals WHERE brand_id = ${brandId}::uuid) AS market_signals,
         (SELECT COUNT(*)::int FROM learning_records WHERE brand_id = ${brandId}::uuid) AS learning_records,
         (SELECT COALESCE(json_agg(x), '[]'::json) FROM (
@@ -93,19 +95,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         (SELECT COALESCE(json_agg(x), '[]'::json) FROM (
           SELECT id, title, target_platform, status, updated_at
           FROM contents
-          WHERE brand_id = ${brandId}::uuid AND status = 'pending_review'
+          WHERE brand_id = ${brandId}::uuid AND status IN ('pending_review', 'needs_revision')
           ORDER BY updated_at DESC LIMIT 8
         ) x) AS pending_items,
-        (SELECT COALESCE(json_agg(x), '[]'::json) FROM (
-          SELECT pj.id, c.title, pj.platform, pj.scheduled_at, lg.detail AS last_log_detail
-          FROM publishing_jobs pj
-          JOIN contents c ON c.id = pj.content_id
-          LEFT JOIN LATERAL (
-            SELECT detail FROM publishing_logs WHERE publishing_job_id = pj.id ORDER BY created_at DESC LIMIT 1
-          ) lg ON true
-          WHERE c.brand_id = ${brandId}::uuid AND pj.status = 'failed'
-          ORDER BY pj.updated_at DESC LIMIT 6
-        ) x) AS failed_items,
         (SELECT COALESCE(json_agg(x), '[]'::json) FROM (
           SELECT pj.platform,
                  coalesce(sum(pr.impressions), 0)::int AS impressions,
@@ -151,6 +143,39 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     `,
     listBrandPostingSlots(context.env, brandId),
     sql`SELECT * FROM press_coverages WHERE brand_id = ${brandId}::uuid AND status IN ('published', 'syndicated') ORDER BY published_on DESC NULLS LAST LIMIT 3`.catch(() => []),
+    // 即將發布與最近 7 天失敗，Go 直發和 Buffer 一起算
+    sql`
+      WITH flow AS (
+        SELECT pj.id, c.title, pj.platform::text AS platform, 'go' AS channel, pj.scheduled_at, pj.updated_at,
+               CASE WHEN pj.status = 'failed' THEN 'failed' ELSE 'upcoming' END AS kind,
+               CASE WHEN pj.status = 'failed' THEN (
+                 SELECT detail FROM publishing_logs WHERE publishing_job_id = pj.id ORDER BY created_at DESC LIMIT 1
+               ) END AS detail
+        FROM publishing_jobs pj
+        JOIN contents c ON c.id = pj.content_id
+        WHERE c.brand_id = ${brandId}::uuid
+          AND ((pj.status IN ('queued', 'scheduled', 'publishing') AND pj.scheduled_at IS NOT NULL)
+            OR (pj.status = 'failed' AND pj.updated_at > now() - interval '7 days'))
+        UNION ALL
+        SELECT q.id, coalesce(c.title, p.title, split_part(q.body, E'\n', 1)), q.platform, 'buffer', q.scheduled_at, q.updated_at,
+               CASE WHEN q.status = 'failed' THEN 'failed' ELSE 'upcoming' END, q.last_error
+        FROM buffer_publish_queue q
+        LEFT JOIN contents c ON c.id = q.content_id
+        LEFT JOIN pending_confirmations p ON p.id = q.pending_id
+        WHERE q.brand_id = ${brandId}::uuid
+          AND (q.status = 'queued'
+            OR (q.status = 'pushed_to_buffer' AND q.scheduled_at > now() - interval '1 hour')
+            OR (q.status = 'failed' AND q.updated_at > now() - interval '7 days'))
+      ), ranked AS (
+        SELECT *, count(*) OVER (PARTITION BY kind)::int AS total,
+               row_number() OVER (
+                 PARTITION BY kind
+                 ORDER BY CASE WHEN kind = 'upcoming' THEN scheduled_at END, updated_at DESC
+               ) AS rn
+        FROM flow
+      )
+      SELECT * FROM ranked WHERE rn <= 5 ORDER BY kind, rn
+    `,
   ]);
 
   const bundle = (bundleRows[0] ?? {}) as Record<string, unknown>;
@@ -159,7 +184,15 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     published: 0, scheduled: 0, failed: 0,
   });
   const pendingRows = asRows<Record<string, unknown>>(bundle.pending_items);
-  const failedRows = asRows<Record<string, unknown>>(bundle.failed_items);
+  const flow = flowRows as Array<{
+    id: string; title: string | null; platform: string; channel: 'go' | 'buffer'; scheduled_at: string | null;
+    kind: 'upcoming' | 'failed'; detail: string | null; total: number;
+  }>;
+  const flowItems = (kind: 'upcoming' | 'failed') => flow.filter((row) => row.kind === kind).map((row) => ({
+    id: row.id, title: row.title, platform: row.platform, channel: row.channel,
+    scheduledAt: row.scheduled_at, lastLogDetail: row.detail,
+  }));
+  const flowTotal = (kind: 'upcoming' | 'failed') => flow.find((row) => row.kind === kind)?.total ?? 0;
   const perfRows = asRows<{ platform: string; impressions: number; comments: number; likes: number }>(bundle.perf_rows);
   const last28 = asObj<Record<string, number>>(bundle.last28, {
     impressions: 0, clicks: 0, comments: 0, shares: 0, saves: 0, likes: 0,
@@ -214,6 +247,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     stats: {
       activeCampaigns: Number(bundle.active_campaigns ?? 0),
       pendingContents: pendingCount,
+      upcoming: flowTotal('upcoming'),
+      failedRecent: flowTotal('failed'),
       marketSignals: Number(bundle.market_signals ?? 0),
       learningRecords: Number(bundle.learning_records ?? 0),
       publishedMonth,
@@ -260,13 +295,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       platform: r.target_platform,
       updatedAt: r.updated_at,
     })),
-    failedItems: (failedRows as Record<string, unknown>[]).map((r) => ({
-      id: r.id,
-      title: r.title,
-      platform: r.platform,
-      scheduledAt: r.scheduled_at,
-      lastLogDetail: r.last_log_detail,
-    })),
+    upcomingItems: flowItems('upcoming'),
+    failedItems: flowItems('failed'),
     histories: (histories as Record<string, unknown>[]).map((h) => ({
       id: h.id,
       brandId: h.brand_id,

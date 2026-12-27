@@ -149,6 +149,8 @@ export interface BrandWorkspacePayload {
   stats: {
     activeCampaigns: number;
     pendingContents: number;
+    upcoming?: number;
+    failedRecent?: number;
     marketSignals: number;
     learningRecords: number;
     publishedMonth: number;
@@ -170,7 +172,8 @@ export interface BrandWorkspacePayload {
     nextSlot: { platform: string; hourTw: number; slotKind: string } | null;
   };
   pendingItems: Array<{ id: string; title: string | null; platform: string | null; updatedAt: string }>;
-  failedItems: Array<{ id: string; title: string | null; platform: string; scheduledAt: string | null; lastLogDetail: string | null }>;
+  upcomingItems?: Array<{ id: string; title: string | null; platform: string; channel: 'go' | 'buffer'; scheduledAt: string | null }>;
+  failedItems: Array<{ id: string; title: string | null; platform: string; channel?: 'go' | 'buffer'; scheduledAt: string | null; lastLogDetail: string | null }>;
   histories: BrandHistory[];
   pressCoverages: PressCoverage[];
   homigoStatus?: {
@@ -598,6 +601,7 @@ export interface ContentListItem {
   versionNumber?: number | null;
   hasImage?: boolean;
   hasVideo?: boolean;
+  slotAt?: string | null;
 }
 
 export type SocialAccountStatus = 'disconnected' | 'manual' | 'connected' | 'error';

@@ -7,13 +7,13 @@ import {
   bindBufferChannels,
   clearBufferApiKey,
   getBufferSettingsPublic,
-  getPublishChannelSwitchPreview,
   refreshBufferChannels,
   saveBufferApiKey,
-  switchPublishChannel,
+  listAvailableBufferChannels,
 } from '../../../_shared/buffer-settings';
 import { listBufferQueue, refillBufferQueue } from '../../../_shared/buffer-publish';
-import type { BufferChannel } from '../../../_shared/buffer-client';
+import { getPublishChannelSwitchPreview, switchPublishChannel } from '../../../_shared/publish-channel';
+import { cacheDelete, cacheKeys } from '../../../_shared/cache';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
@@ -39,20 +39,24 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const body = await context.request.json().catch(() => ({})) as {
     action?: string;
     apiKey?: string;
-    channels?: BufferChannel[];
+    channelIds?: string[];
     publishChannel?: 'go' | 'buffer';
+    reschedule?: boolean;
   };
   try {
     if (body.action === 'save_key') {
       const settings = await saveBufferApiKey(context.env, brand.id, body.apiKey ?? '');
       return json({ settings });
     }
+    if (body.action === 'list_channels') {
+      return json({ channels: await listAvailableBufferChannels(context.env, brand.id) });
+    }
     if (body.action === 'refresh') {
       const settings = await refreshBufferChannels(context.env, brand.id);
       return json({ settings });
     }
-    if (body.action === 'bind_channels' && Array.isArray(body.channels)) {
-      const settings = await bindBufferChannels(context.env, brand.id, body.channels);
+    if (body.action === 'bind_channels' && Array.isArray(body.channelIds)) {
+      const settings = await bindBufferChannels(context.env, brand.id, body.channelIds.map(String));
       return json({ settings });
     }
     if (body.action === 'clear_key') {
@@ -60,8 +64,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return json({ settings });
     }
     if (body.action === 'switch_channel' && (body.publishChannel === 'go' || body.publishChannel === 'buffer')) {
-      const settings = await switchPublishChannel(context.env, brand.id, body.publishChannel, auth.id);
-      return json({ settings, switchPreview: await getPublishChannelSwitchPreview(context.env, brand.id) });
+      const { settings, moved } = await switchPublishChannel(
+        context.env, brand.id, body.publishChannel, auth.id, body.reschedule === true,
+      );
+      if (body.publishChannel === 'buffer' && moved) {
+        context.waitUntil(refillBufferQueue(context.env, brand.id).catch(() => 0));
+      }
+      await cacheDelete(context.env, cacheKeys.workspace(context.params.slug as string));
+      return json({ settings, moved, switchPreview: await getPublishChannelSwitchPreview(context.env, brand.id) });
     }
     if (body.action === 'refill') {
       const pushed = await refillBufferQueue(context.env, brand.id);

@@ -8,16 +8,13 @@ import { StatCard } from '@/components/ui/StatCard';
 import { useBrand } from '@/context/BrandContext';
 import { api, brandSettingsApi, pendingApi, type PendingConfirmation } from '@/lib/api';
 import { CHANNEL_LABEL, CONNECTION_LABEL } from '@/lib/connection';
-import { pendingKindLabel } from '@/pages/content/PendingConfirmations';
+import { fromPending, PLATFORM_LABEL } from '@/pages/content/review-items';
+import { formatTaipei } from '@/lib/time';
 import type { BrandUsage } from '@/types';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import {
   ChartCard, DonutChart, PipelineBarChart, PlatformBarChart, StackedPostsChart, CHART,
 } from '@/components/charts/KpiCharts';
-
-const platformLabel: Record<string, string> = {
-  facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', website: '官網',
-};
 
 export function BrandWorkspace() {
   const { brand: slug } = useParams();
@@ -25,6 +22,7 @@ export function BrandWorkspace() {
   const brand = slug ? brandBySlug(slug) : undefined;
   const [retrying, setRetrying] = useState<string | null>(null);
   const [dismissing, setDismissing] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const workspaceQuery = useAsyncData(() => slug ? api.brandWorkspace(slug) : Promise.reject(new Error('no slug')), [slug]);
@@ -53,15 +51,23 @@ export function BrandWorkspace() {
   const { stats, histories, pressCoverages = [] } = data;
   // Homigo 的稿由執行端送來，資料來源不同，畫面一樣
   const pendingItems = brand.slug === 'homigo'
-    ? (pendingQuery.data?.items ?? []).map((item) => ({ id: item.id, title: item.title || item.body.slice(0, 40), kind: pendingKindLabel(item) }))
-    : (data.pendingItems ?? []).map((item) => ({ id: item.id, title: item.title ?? '(無標題)', kind: platformLabel[item.platform ?? ''] ?? item.platform ?? '' }));
+    ? (pendingQuery.data?.items ?? []).map(fromPending)
+      .map((item) => ({ id: item.id, title: item.title, kind: item.website ? '官網文章' : item.platforms.map((p) => PLATFORM_LABEL[p]).join('、') }))
+    : (data.pendingItems ?? []).map((item) => ({
+      id: item.id, title: item.title || '(無標題)', kind: !item.platform || item.platform === 'website' ? '官網文章' : PLATFORM_LABEL[item.platform] ?? item.platform,
+    }));
+  const upcomingItems = data.upcomingItems ?? [];
+  const failedItems = data.failedItems ?? [];
 
   async function retry(jobId: string) {
     if (!slug) return;
     setRetrying(jobId);
+    setActionError(null);
     try {
       await api.retrySchedule(slug, jobId);
       workspaceQuery.reload();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : '操作失敗，請再試一次');
     } finally {
       setRetrying(null);
     }
@@ -70,9 +76,12 @@ export function BrandWorkspace() {
   async function dismiss(jobId: string) {
     if (!slug) return;
     setDismissing(jobId);
+    setActionError(null);
     try {
       await api.dismissFailedJob(slug, jobId);
       workspaceQuery.reload();
+    } catch (e) {
+      setActionError(e instanceof Error ? e.message : '操作失敗，請再試一次');
     } finally {
       setDismissing(null);
     }
@@ -92,68 +101,72 @@ export function BrandWorkspace() {
         )}
       />
 
-      <div className="grid-4" style={{ marginBottom: 16 }}>
-        <StatCard label="本月已發" value={stats.publishedMonth ?? 0} delay={0} tone="var(--color-primary-dark)" />
-        <StatCard label="本月失敗" value={stats.failedMonth ?? 0} delay={0.03} tone="var(--color-danger)" />
-        <StatCard label="待審" value={brand.slug === 'homigo' ? pendingItems.length : stats.pendingContents} delay={0.06} tone="var(--color-accent)" />
-        <StatCard label="近 28 天曝光" value={data.last28?.impressions ?? 0} delay={0.09} />
+      <div className="grid-3 stat-links">
+        <Link to={`/${brand.slug}/contents`}>
+          <StatCard label="待審" value={stats.pendingContents} suffix=" 篇" tone={stats.pendingContents ? 'var(--color-accent)' : undefined} />
+        </Link>
+        <Link to={`/${brand.slug}/schedule`}>
+          <StatCard label="即將發布" value={stats.upcoming ?? 0} suffix=" 篇" tone="var(--color-primary)" />
+        </Link>
+        <a href="#failed">
+          <StatCard label="近 7 天失敗" value={stats.failedRecent ?? 0} suffix=" 篇" tone={stats.failedRecent ? 'var(--color-danger)' : undefined} />
+        </a>
       </div>
 
-      <div className="grid-2" style={{ gap: 16, marginBottom: 16 }}>
+      <Card style={{ marginBottom: 16 }}>
+        <div className="section-head">
+          <h2>待審內容</h2>
+          <Link to={`/${brand.slug}/contents`}>前往待審</Link>
+        </div>
+        {pendingQuery.error && <p style={{ fontSize: 13 }}>待審內容載入失敗：{pendingQuery.error}</p>}
+        {pendingItems.slice(0, 6).map((item) => (
+          <Link key={item.id} to={`/${brand.slug}/contents?id=${item.id}`} className="line-item">
+            <span>{item.title}</span>
+            <small>{item.kind}</small>
+          </Link>
+        ))}
+        {!pendingQuery.error && !pendingQuery.loading && pendingItems.length === 0 && <p style={{ fontSize: 14 }}>目前沒有待審內容。</p>}
+      </Card>
+
+      <div className="grid-2" style={{ gap: 16, marginBottom: 24 }}>
         <Card>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 8 }}>
-            <h2 style={{ fontSize: 16 }}>待審內容</h2>
-            <Link to={`/${brand.slug}/contents`} style={{ fontSize: 14 }}>前往待審</Link>
+          <div className="section-head">
+            <h2>即將發布</h2>
+            <Link to={`/${brand.slug}/schedule`}>看行程表</Link>
           </div>
-          {pendingQuery.error && <p style={{ fontSize: 13 }}>待審內容載入失敗：{pendingQuery.error}</p>}
-          {pendingItems.slice(0, 6).map((item) => (
-            <Link key={item.id} to={`/${brand.slug}/contents`} style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '10px 0', borderTop: '1px solid var(--color-border)', fontSize: 14, color: 'var(--color-text)', textDecoration: 'none' }}>
-              <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</span>
-              <span style={{ color: 'var(--color-text-muted)', flexShrink: 0 }}>{item.kind}</span>
-            </Link>
+          {upcomingItems.map((item) => (
+            <div key={item.id} className="line-item">
+              <span>{item.title || '(無標題)'}</span>
+              <small>{PLATFORM_LABEL[item.platform] ?? item.platform} · {formatTaipei(item.scheduledAt)}</small>
+            </div>
           ))}
-          {!pendingQuery.error && !pendingQuery.loading && pendingItems.length === 0 && <p style={{ fontSize: 14 }}>目前沒有待審內容。</p>}
+          {upcomingItems.length === 0 && <p style={{ fontSize: 14 }}>目前沒有排好的貼文。</p>}
         </Card>
         <Card>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 12 }}>
-            <h2 style={{ fontSize: 16 }}>最近發文失敗</h2>
-            <Link to={`/${brand.slug}/schedule`} style={{ fontSize: 14 }}>看行程表</Link>
+          <div className="section-head" id="failed">
+            <h2>發布失敗</h2>
+            <Link to={`/${brand.slug}/publishing`}>看發布紀錄</Link>
           </div>
-          {(data.failedItems ?? []).map((item) => (
-            <div key={item.id} style={{ padding: '8px 0', borderTop: '1px solid var(--color-border)' }}>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>{item.title ?? '(無標題)'} · {platformLabel[item.platform] ?? item.platform}</div>
-              {brand.slug === 'homigo' && item.platform === 'facebook' && item.lastLogDetail?.includes('憑證失效') && (
-                <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>
-                  這是 12 月初的舊失敗。Facebook 粉專目前已重新連線，之後的貼文已可發出。舊稿內容已過時，不要直接重發。
-                </div>
-              )}
-              {item.lastLogDetail && (
-                <p style={{ fontSize: 12, marginTop: 4 }}>{item.lastLogDetail.slice(0, 140)}</p>
-              )}
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-                {!(brand.slug === 'homigo' && item.platform === 'facebook' && item.lastLogDetail?.includes('憑證失效')) && (
-                  <Button
-                    variant="ghost"
-                    disabled={retrying === item.id}
-                    onClick={() => retry(item.id)}
-                  >
-                    {retrying === item.id ? '重試中…' : '重新排入'}
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  disabled={dismissing === item.id}
-                  onClick={() => dismiss(item.id)}
-                >
-                  {dismissing === item.id ? '處理中…' : '從總覽拿掉'}
+          {actionError && <p role="alert" style={{ fontSize: 13, color: 'var(--color-danger-text)' }}>{actionError}</p>}
+          {failedItems.map((item) => (
+            <div key={item.id} style={{ padding: '10px 0', borderTop: '1px solid var(--color-border)' }}>
+              <div style={{ fontSize: 14, fontWeight: 600 }}>{item.title || '(無標題)'} · {PLATFORM_LABEL[item.platform] ?? item.platform}</div>
+              {item.lastLogDetail && <p style={{ fontSize: 13, marginTop: 4, overflowWrap: 'anywhere' }}>{item.lastLogDetail.slice(0, 140)}</p>}
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                <Button variant="secondary" disabled={retrying === item.id} onClick={() => void retry(item.id)}>
+                  {retrying === item.id ? '重試中…' : '重新發布'}
+                </Button>
+                <Button variant="ghost" disabled={dismissing === item.id} onClick={() => void dismiss(item.id)}>
+                  {dismissing === item.id ? '處理中…' : '不用再提醒'}
                 </Button>
               </div>
             </div>
           ))}
-          {(data.failedItems ?? []).length === 0 && <p style={{ fontSize: 14 }}>最近沒有發文失敗。</p>}
+          {failedItems.length === 0 && <p style={{ fontSize: 14 }}>近 7 天沒有發布失敗。</p>}
         </Card>
       </div>
 
+      <h2 style={{ fontSize: 18, marginBottom: 12 }}>近期成效</h2>
       <div className="grid-3" style={{ gap: 16, marginBottom: 16 }}>
         <Card>
           <ChartCard title="本月每日發文">

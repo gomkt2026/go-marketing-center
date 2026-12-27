@@ -19,6 +19,18 @@ function parseHashtags(raw: unknown): string[] | undefined {
   return [];
 }
 
+/** 用 Buffer 的品牌馬上送；失敗時排程程式下一輪會再送。用 Go 的品牌不會有動作。 */
+async function kickBuffer(env: Env, brandId: string): Promise<void> {
+  try {
+    const { routeGoJobsToBuffer } = await import('../../../_shared/publish-channel');
+    const { refillBufferQueue } = await import('../../../_shared/buffer-publish');
+    await routeGoJobsToBuffer(env, brandId);
+    await refillBufferQueue(env, brandId);
+  } catch (e) {
+    console.error('[buffer] 重試轉送失敗', e);
+  }
+}
+
 const DEFAULT_RANGE_BEFORE_MS = 3 * 24 * 60 * 60 * 1000;
 const DEFAULT_RANGE_AFTER_MS = 4 * 24 * 60 * 60 * 1000;
 
@@ -166,7 +178,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       WHERE pj.id = ${body.jobId}::uuid AND c.brand_id = ${brand.id}::uuid AND pj.status = 'failed'
       LIMIT 1
     `;
-    if (!rows.length) return error('找不到可從總覽拿掉的失敗排程', 404);
+    if (!rows.length) {
+      const { dismissBufferFailure } = await import('../../../_shared/publish-channel');
+      if (!(await dismissBufferFailure(context.env, brand.id, body.jobId))) return error('找不到可從總覽拿掉的失敗排程', 404);
+      await cacheDelete(context.env, cacheKeys.workspace(slug));
+      return json({ ok: true, status: 'cancelled' });
+    }
     await sql`
       UPDATE publishing_jobs SET status = 'cancelled', updated_at = now()
       WHERE id = ${body.jobId}::uuid
@@ -245,17 +262,20 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   if (!body.jobId) return error('jobId is required', 400);
 
-  const { assertGoDirectSocialPublish } = await import('../../../_shared/buffer-schema');
-  const blocked = await assertGoDirectSocialPublish(context.env, brand.id);
-  if (blocked) return error(blocked, 409);
-
   const rows = await sql`
     SELECT pj.id FROM publishing_jobs pj
     JOIN contents c ON c.id = pj.content_id
     WHERE pj.id = ${body.jobId}::uuid AND c.brand_id = ${brand.id}::uuid AND pj.status = 'failed'
     LIMIT 1
   `;
-  if (!rows.length) return error('找不到可重新排入的失敗排程', 404);
+  if (!rows.length) {
+    const { retryBufferFailure } = await import('../../../_shared/publish-channel');
+    const retried = await retryBufferFailure(context.env, brand.id, body.jobId);
+    if (!retried) return error('找不到可重新排入的失敗排程', 404);
+    context.waitUntil(kickBuffer(context.env, brand.id));
+    await cacheDelete(context.env, cacheKeys.workspace(slug));
+    return json({ ok: true });
+  }
 
   await sql`
     UPDATE publishing_jobs SET status = 'scheduled', scheduled_at = now(), updated_at = now()
@@ -265,6 +285,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     INSERT INTO publishing_logs (publishing_job_id, event, detail)
     VALUES (${body.jobId}::uuid, 'retried', '手動重新排入發布')
   `;
+  // 重試一律走品牌目前的發文方式
+  context.waitUntil(kickBuffer(context.env, brand.id));
+  await cacheDelete(context.env, cacheKeys.workspace(slug));
 
   return json({ ok: true });
 };

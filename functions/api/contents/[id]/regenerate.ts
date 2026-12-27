@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, canAccessBrand } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { logActivity } from '../../../_shared/activity';
 import { json, error } from '../../../_shared/response';
@@ -25,6 +25,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     generation_prompt_meta?: { audienceLane?: 'b2b' | 'b2c'; audienceName?: string };
   };
 
+  if (!canAccessBrand(auth, content.brand_id)) return error('Forbidden', 403);
+  const { cancelBufferForContent } = await import('../../../_shared/buffer-publish');
+  const cancelled = await cancelBufferForContent(context.env, content.brand_id, contentId);
+  if (!cancelled.ok) return error(cancelled.error ?? '取消排程失敗', 409);
+
   const isSeo = content.content_type === 'article'
     && (content.target_platform === 'website' || !content.target_platform);
   const platform = (content.target_platform ?? 'facebook') as SocialPlatform;
@@ -33,10 +38,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const latestRows = await sql`
-    SELECT version_number, body FROM content_versions
+    SELECT id, version_number, body FROM content_versions
     WHERE content_id = ${contentId}::uuid ORDER BY version_number DESC LIMIT 1
   `;
-  const latest = latestRows[0] as { version_number: number; body: string | null } | undefined;
+  const latest = latestRows[0] as { id: string; version_number: number; body: string | null } | undefined;
+  const instruction = body.instruction?.trim() ?? '';
 
   // 帶入原主題與上一版內容,讓 LLM 產生明顯改進的新版
   let topic = content.title ?? '同主題貼文';
@@ -66,8 +72,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       },
       sourceTitle: content.title ?? '同主題長文',
       sourceSummary: excerpt ? `上一版開頭：${excerpt}` : '',
-      extraInstruction: body.instruction
-        ? `修改要求:${body.instruction}。請換切入點重寫，不可整段沿用上一版。`
+      extraInstruction: instruction
+        ? `修改要求:${instruction}。主題和切入點維持不變，照修改要求重寫。`
         : '請換一個讀者會搜的切入點重寫，不可整段沿用上一版。開頭先給 answer_box。',
     });
     const nextVersion = (latest?.version_number ?? 0) + 1;
@@ -107,15 +113,23 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   const brandCtx = await buildBrandContext(context.env, content.brand_id);
-  const extraInstruction = [
-    latest?.body ? `上一版內容如下,請寫一個角度或切入點明顯不同的新版本,不要只是改寫:\n---\n${latest.body}\n---` : '',
-    body.instruction ? `修改要求:${body.instruction}` : '',
-  ].filter(Boolean).join('\n');
+  // 審稿的人寫了意見，就是要改這一篇；沒寫意見才換角度重寫
+  const extraInstruction = !latest?.body ? instruction && `修改要求:${instruction}`
+    : instruction
+      ? `這次是修改既有貼文,不是寫新的一篇。上一版內容如下:\n---\n${latest.body}\n---\n修改要求:${instruction}\n只改要求提到的地方,主題、切入點、事實和其他段落都保留。`
+      : `上一版內容如下,請寫一個角度或切入點明顯不同的新版本,不要只是改寫:\n---\n${latest.body}\n---`;
+
+  const oldMedia = latest ? await sql`
+    SELECT 1 FROM content_assets
+    WHERE content_version_id = ${latest.id}::uuid AND asset_type IN ('image', 'video') AND file_url IS NOT NULL LIMIT 1
+  ` : [];
+  const keepMedia = instruction !== '' && oldMedia.length > 0 && !/圖|照片|影片|畫面/.test(instruction);
 
   const result = await generatePlatformPost(context.env, {
     brandCtx, platform, topic, topicSummary, extraInstruction,
     audienceLane: content.generation_prompt_meta?.audienceLane,
     audienceName: content.generation_prompt_meta?.audienceName,
+    skipImage: keepMedia,
   });
 
   const nextVersion = (latest?.version_number ?? 0) + 1;
@@ -132,6 +146,20 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
       VALUES (${versionId}::uuid, 'image', ${result.imageUrl},
               ${JSON.stringify({ imagePrompt: result.post.imagePrompt ?? '', generated: true })})
+    `;
+  } else if (instruction && latest) {
+    // 沒有新圖就沿用上一版，不要改完字圖就不見
+    await sql`
+      INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
+      SELECT ${versionId}::uuid, asset_type, file_url, metadata FROM content_assets
+      WHERE content_version_id = ${latest.id}::uuid AND asset_type IN ('image', 'video') AND file_url IS NOT NULL
+    `;
+  }
+
+  if (result.post.replyBody) {
+    await sql`
+      UPDATE contents SET generation_prompt_meta = jsonb_set(generation_prompt_meta, '{replyBody}', to_jsonb(${result.post.replyBody}::text))
+      WHERE id = ${contentId}::uuid AND coalesce(generation_prompt_meta->>'replyBody', '') <> ''
     `;
   }
 

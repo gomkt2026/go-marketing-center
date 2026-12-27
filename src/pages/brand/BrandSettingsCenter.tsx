@@ -10,7 +10,7 @@ import { LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import { api, ApiError, brandSettingsApi, type AutomationMode, type BrandSettings, type PublishConnection } from '@/lib/api';
 import { CHANNEL_LABEL, CONNECTION_LABEL, channelName } from '@/lib/connection';
 import { BufferSettingsCard } from '@/pages/brand/BufferSettingsCard';
-import { PublishChannelCard } from '@/pages/brand/PublishChannelCard';
+import { ChannelSwitchGuide } from '@/pages/brand/ChannelSwitchGuide';
 
 const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
   { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
@@ -105,6 +105,7 @@ export function BrandSettingsCenter() {
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [switching, setSwitching] = useState(false);
+  const [switchNote, setSwitchNote] = useState<string | null>(null);
 
   const load = async () => {
     if (!slug) return;
@@ -119,6 +120,7 @@ export function BrandSettingsCenter() {
   useEffect(() => {
     setSettings(null);
     setSwitching(false);
+    setSwitchNote(null);
     void load();
   }, [slug]);
 
@@ -145,44 +147,46 @@ export function BrandSettingsCenter() {
     <div className="stack">
       <PageHeader title="社群發文設定" subtitle={`${brand.name} 用哪一種方式發文、連了哪些社群帳號。`} />
 
-      <Card style={{ display: 'grid', gap: 14 }}>
-        <div className="page-header" style={{ marginBottom: 0 }}>
-          <div className="page-header-text">
-            <p style={{ fontSize: 13 }}>{brand.name} 目前使用</p>
-            <h2 style={{ fontSize: 24, margin: '2px 0 4px' }}>{CHANNEL_LABEL[connection.channel]}</h2>
-            <p style={{ fontSize: 13 }}>
-              {isBuffer ? '貼文審核通過後，由 Go 送到 Buffer 排程發布。' : '貼文審核通過後，由 Go 直接發到社群平台。'}
-            </p>
-          </div>
-          {canManage && (
-            <div className="page-header-actions">
-              <Button variant={switching ? 'secondary' : 'primary'} onClick={() => setSwitching((v) => !v)}>
-                {switching ? '先不更換' : '更換發文方式'}
-              </Button>
+      {!switching && (
+        <Card style={{ display: 'grid', gap: 14 }}>
+          <div className="page-header" style={{ marginBottom: 0 }}>
+            <div className="page-header-text">
+              <p style={{ fontSize: 13 }}>{brand.name} 目前使用</p>
+              <h2 style={{ fontSize: 24, margin: '2px 0 4px' }}>{CHANNEL_LABEL[connection.channel]}</h2>
+              <p style={{ fontSize: 13 }}>
+                {isBuffer ? '貼文審核通過後，由 Go 送到 Buffer 排程發布。' : '貼文審核通過後，由 Go 直接發到社群平台。'}
+              </p>
             </div>
+            {canManage && (
+              <div className="page-header-actions">
+                <Button onClick={() => { setSwitchNote(null); setSwitching(true); }}>更換發文方式</Button>
+              </div>
+            )}
+          </div>
+
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 14 }}>
+            <Badge tone={CONNECTION_LABEL[connection.state].tone}>{CONNECTION_LABEL[connection.state].label}</Badge>
+            <span>{connection.summary}</span>
+          </div>
+
+          <AccountList key={connection.channel} slug={slug} connection={connection} canManage={canManage} onChanged={load} />
+
+          {!isBuffer && canManage && (
+            <div><Link to={`/${slug}/social`} style={{ fontSize: 14 }}>管理 Go 直接發文的帳號</Link></div>
           )}
-        </div>
+        </Card>
+      )}
 
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 14 }}>
-          <Badge tone={CONNECTION_LABEL[connection.state].tone}>{CONNECTION_LABEL[connection.state].label}</Badge>
-          <span>{connection.summary}</span>
-        </div>
-
-        <AccountList key={connection.channel} slug={slug} connection={connection} canManage={canManage} onChanged={load} />
-
-        {!isBuffer && canManage && (
-          <div><Link to={`/${slug}/social`} style={{ fontSize: 14 }}>管理 Go 直接發文的帳號</Link></div>
-        )}
-      </Card>
+      {switchNote && <p role="status" className="review-notice">{switchNote}</p>}
 
       {switching && (
-        <PublishChannelCard
+        <ChannelSwitchGuide
           slug={slug}
-          canManage={canManage}
-          onSwitched={() => { setSwitching(false); void load(); }}
+          onCancel={() => { setSwitching(false); void load(); }}
+          onDone={(note) => { setSwitching(false); setSwitchNote(note); void load(); }}
         />
       )}
-      {(isBuffer || switching) && <BufferSettingsCard slug={slug} canManage={canManage} onChanged={() => void load()} />}
+      {isBuffer && !switching && <BufferSettingsCard slug={slug} canManage={canManage} onChanged={() => void load()} />}
 
       <div className="grid-2">
         <Card style={{ display: 'grid', gap: 10, alignContent: 'start' }}>

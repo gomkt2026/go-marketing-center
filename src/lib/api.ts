@@ -1076,6 +1076,19 @@ export const api = {
       `/api/brands/${slug}/thread-replies?status=${status}`,
     ),
 
+  threadRepliesWatch: (slug: string, ids: string[]) =>
+    request<{
+      items: {
+        id: string;
+        status: import('@/types').ThreadsReplyStatus;
+        replyPermalink?: string | null;
+        errorMessage?: string | null;
+        repliedAt?: string | null;
+      }[];
+    }>(
+      `/api/brands/${slug}/thread-replies?watch=${ids.map(encodeURIComponent).join(',')}`,
+    ),
+
   threadsDesk: (slug: string) =>
     request<import('@/types').ThreadsDeskData>(`/api/brands/${slug}/threads-desk`, {
       timeoutMs: WORKSPACE_TIMEOUT_MS,

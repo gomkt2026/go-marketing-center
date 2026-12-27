@@ -55,6 +55,19 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (!brand) return error('Brand not found', 404);
 
   const url = new URL(context.request.url);
+  const watchRaw = url.searchParams.get('watch');
+  if (watchRaw) {
+    const ids = watchRaw.split(',').map((s) => s.trim()).filter((s) => /^[0-9a-f-]{36}$/i.test(s)).slice(0, 30);
+    if (!ids.length) return json({ items: [] });
+    const sql = getSql(context.env);
+    const rows = await sql`
+      SELECT id, status, reply_permalink, error_message, replied_at
+      FROM threads_reply_targets
+      WHERE brand_id = ${brand.id}::uuid AND id = ANY(${ids}::uuid[])
+    `;
+    return json({ items: rowsToCamel(rows) });
+  }
+
   const status = url.searchParams.get('status') ?? 'pending';
 
   await ensureMusePatrolSchema(context.env);

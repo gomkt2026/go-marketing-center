@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -43,17 +43,34 @@ export function ThreadsReplies() {
   const [draftReplies, setDraftReplies] = useState<Record<string, string>>({});
   const [generated, setGenerated] = useState<Record<string, { logic: string; drafts: ThreadsReplyDraft[] }>>({});
   const [generatingId, setGeneratingId] = useState<string | null>(null);
-  const { data, loading, error, reload } = useAsyncData(
+  const { data, loading, error, reload, reloadQuiet } = useAsyncData(
     () => slug ? api.threadReplies(slug, tab) : Promise.reject(new Error('no slug')),
     [slug, tab],
   );
 
-  const waiting = (data?.targets ?? []).some((row) => row.status === 'approved' || row.status === 'sending');
+  const sendingIds = useMemo(
+    () => (data?.targets ?? []).filter((row) => row.status === 'sending').map((row) => row.id),
+    [data?.targets],
+  );
+  const sendingKey = sendingIds.join(',');
+
   useEffect(() => {
-    if (!waiting) return;
-    const timer = window.setInterval(() => reload(), 8000);
-    return () => window.clearInterval(timer);
-  }, [waiting, reload]);
+    if (!slug || !sendingIds.length) return;
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const res = await api.threadRepliesWatch(slug, sendingIds);
+        if (cancelled) return;
+        if (res.items.some((row) => row.status !== 'sending')) reloadQuiet();
+      } catch { /* 背景輪詢失敗不打斷畫面 */ }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 12_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [slug, sendingKey, reloadQuiet]);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
 
@@ -164,7 +181,7 @@ export function ThreadsReplies() {
     try {
       const res = await api.actThreadReply(slug, { id: target.id, action: 'send' });
       setMessage(res.detail ?? '已核准，發送中');
-      reload();
+      reloadQuiet();
     } catch (e) {
       setMessage(`發送失敗：${e instanceof Error ? e.message : '未知錯誤'}`);
     } finally {
@@ -182,7 +199,7 @@ export function ThreadsReplies() {
         ? (res.detail ?? '已核准，發送中')
         : '已略過這則貼文');
       setEditingId(null);
-      reload();
+      reloadQuiet();
     } catch (e) {
       setMessage(`操作失敗:${e instanceof Error ? e.message : '未知錯誤'}`);
     } finally {

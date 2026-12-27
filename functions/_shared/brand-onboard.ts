@@ -142,6 +142,10 @@ export async function onboardBrand(env: Env, raw: OnboardBrandInput, actorUserId
     RETURNING id
   `;
   const brandId = String((brandRows[0] as { id: string }).id);
+  await sql`
+    UPDATE brands SET daily_post_cap = 1, reply_daily_limit = 3, weekly_plan_count = 7
+    WHERE id = ${brandId}::uuid
+  `.catch(() => undefined);
 
   const versionRows = await sql`
     INSERT INTO brand_versions (

@@ -224,7 +224,7 @@ function connectorAbilityLines(connector: AgentConnector): string[] {
     connector.canDraft ? '看品牌行程並提建議（get_schedule → suggest_schedule_item）。使用者採用並交給你的，get_schedule 會標 canClaim：claim_schedule_item 領取，做好用 submit_pending_post 帶 schedule_item_id 交回同一篇，做不了就 release_schedule_item' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
     connector.canPatrol
-      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → 先拿給品牌主看 → submit_threads_reply_candidates 送 GO → 品牌主同意後 decide_threads_reply → 核准後 list_approved_threads_replies → publish_threads_reply'
+      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → submit_threads_reply_candidates 送 GO。核准後 GO 會通知海巡專員，用這個品牌的 Threads 帳號回覆，再 report_threads_reply 回報連結或失敗原因。不要自己改內容，同一則只發一次。'
       : '',
     '接 GO 主控台派的任務（list_tasks → claim_task → report_progress / report_asset）',
     '做圖卡與短影音：kind 是 card 或 video 的任務，claim_task 會給 brief（品牌色、Logo、產圖風格、貼文內文），照 brief 做，交件用 report_asset，再 report_progress status=needs_review',
@@ -239,7 +239,7 @@ export function buildAgentSystemInstructions(brand: { name: string }, connector:
     ...abilities.map((a) => `- ${a}`),
     '- 每做完一步就 report_progress，讓 GO 主控台看得到進度。',
     connector.canReply ? '- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。' : '',
-    connector.canPatrol ? '- Threads 海巡提交後先問品牌主；品牌主可在你這邊或 GO 留言紀錄確認。同一則只確認一次。核准後再 publish_threads_reply。達上限時先留著，不要重送。' : '',
+    connector.canPatrol ? '- 收到 reply_send 後，用這個品牌的 Threads 帳號回覆原文，不要改已核准內容。完成後 report_threads_reply。同一則只發一次。' : '',
     '- 你不可自己決定發不發，一定要先問品牌主。',
     '- 使用者可在你這邊或 GO 待確認核准。同一篇只確認一次。',
     '- 核准後把預定發布時間告訴使用者。要取消就呼叫 cancel_scheduled_post。',
@@ -675,12 +675,28 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'list_approved_threads_replies',
-    description: '列出 GO 已核准、尚未發出的 Threads 回覆。核准後才能 publish_threads_reply。',
+    description: '列出 GO 已核准、尚未發出的 Threads 回覆。領取後用品牌帳號回覆，再 report_threads_reply。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'report_threads_reply',
+    description: '海巡專員回覆完成或失敗後，把連結、時間或原因寫回 GO。同一則只記錄一次。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        reply_id: { type: 'string' },
+        target_id: { type: 'string' },
+        ok: { type: 'boolean' },
+        permalink: { type: 'string' },
+        error: { type: 'string' },
+      },
+      required: ['ok'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'publish_threads_reply',
-    description: '發布一則 GO 已核准的 Threads 回覆。未核准會拒絕；達上限會警示並保留已核准狀態。',
+    description: '領取一則已核准的回覆。GO 不再直接發送。領取後用品牌 Threads 帳號回覆，再 report_threads_reply。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1410,9 +1426,10 @@ export async function callAgentTool(
       if (!approved.ok) return { ok: false, brandSlug, payload: { error: approved.error ?? '核准失敗' } };
       return { ok: true, brandSlug, payload: { summary: `${brandSlug}｜留言審核：已核准，但已達回覆上限，還沒發送。${capIssue}` } };
     }
-    const published = await publishReplyTarget(env, { targetId, reviewedByUserId: null, replyTextOverride: str(args.reply_text, 500) || undefined });
-    if (!published.ok) return { ok: false, brandSlug, payload: { error: `${brandSlug}｜留言審核：${published.error ?? '發送失敗'}` } };
-    return { ok: true, brandSlug, payload: { summary: `${brandSlug}｜留言審核：已發送`, permalink: published.replyPermalink ?? null } };
+    const { handoffApprovedReply } = await import('./reply-handoff');
+    const handed = await handoffApprovedReply(env, { brandId, targetId, replyText: str(args.reply_text, 500) || undefined });
+    if (!handed.ok) return { ok: false, brandSlug, payload: { error: `${brandSlug}｜留言審核：${handed.error ?? '沒有交給海巡專員'}` } };
+    return { ok: true, brandSlug, payload: { summary: `${brandSlug}｜留言審核：${handed.detail}` } };
   }
 
   if (name === 'list_approved_threads_replies') {
@@ -1441,6 +1458,21 @@ export async function callAgentTool(
     };
   }
 
+  if (name === 'report_threads_reply') {
+    if (!connector.canPatrol) {
+      return { ok: false, brandSlug, payload: { error: '這個品牌尚未開啟 Threads 海巡' } };
+    }
+    const { reportPatrolReply } = await import('./reply-handoff');
+    const reported = await reportPatrolReply(env, brandId, {
+      targetId: str(args.reply_id, 40) || str(args.target_id, 40),
+      ok: args.ok === true,
+      permalink: str(args.permalink, 500) || null,
+      error: str(args.error, 500) || null,
+    });
+    if (!reported.ok) return { ok: false, brandSlug, payload: { error: reported.error ?? '沒有記錄成功' } };
+    return { ok: true, brandSlug, payload: { summary: args.ok === true ? '已記錄回覆連結和時間' : '已記錄失敗原因' } };
+  }
+
   if (name === 'publish_threads_reply') {
     const { assertCurrentExecutor } = await import('./pending-flow');
     const blocked = await assertCurrentExecutor(env, brandId, agent);
@@ -1459,12 +1491,13 @@ export async function callAgentTool(
     if (capIssue) {
       return { ok: false, brandSlug, payload: { warning: `已達上限。${capIssue}`, error: `已達上限。${capIssue}` } };
     }
-    const pub = await musePublishReply(env, brandId, {
-      targetId: str(args.target_id, 40) || undefined,
-      postId: str(args.post_id, 120) || undefined,
-    });
-    if (!pub.ok) return { ok: false, brandSlug, payload: { error: pub.error ?? '發布失敗' } };
-    return { ok: true, brandSlug, payload: { summary: '已發布回覆', permalink: pub.permalink } };
+    const targetId = str(args.target_id, 40);
+    if (!targetId) return { ok: false, brandSlug, payload: { error: '需要 target_id' } };
+    const { claimReplyForPatrol } = await import('./reply-handoff');
+    if (!(await claimReplyForPatrol(env, brandId, targetId))) {
+      return { ok: false, brandSlug, payload: { error: '這則不是待發送，或已經有人在發' } };
+    }
+    return { ok: true, brandSlug, payload: { summary: '已領取。請用這個品牌的 Threads 帳號回覆，完成後呼叫 report_threads_reply', targetId } };
   }
 
   if (name === 'list_tasks') {

@@ -118,6 +118,8 @@ async function autoPublishPendingReplies(
     return 0;
   }
 
+  // 每則都要使用者核准，舊的未發送回覆不自動補發。
+  return 0;
   let remaining = Math.min(
     REPLY_MAX_AUTO_PUBLISH_PER_ROUND,
     account.replyHourlyCap - params.replied1h,

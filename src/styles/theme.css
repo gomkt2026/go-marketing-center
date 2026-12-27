@@ -1027,6 +1027,8 @@ a {
 .notice-danger p, .notice-warn p { color: var(--color-text); }
 
 /* ---------- 待審 ---------- */
+.schedule-limits { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 0 0 14px; }
+.schedule-limits input { width: 4.5rem; margin-left: 6px; }
 .review-filters { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { padding: 8px 14px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }

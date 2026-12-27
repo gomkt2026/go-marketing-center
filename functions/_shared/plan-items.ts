@@ -46,7 +46,7 @@ export const PLAN_MODES: PlanMode[] = ['go', 'external', 'existing'];
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 /** 同一個平台兩篇至少隔這麼久 */
-export const MIN_GAP_MS = HOUR;
+export const MIN_GAP_MS = 2 * HOUR;
 /** 外部 AI 領走後這麼久沒交稿，別人可以接手 */
 export const CLAIM_TTL_HOURS = 24;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

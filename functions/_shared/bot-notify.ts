@@ -233,7 +233,57 @@ export async function notifyReplyReview(env: Env, brandId: string, reply: {
       text: reply.text,
       replyText: reply.replyText,
       permalink: reply.permalink,
-      instruction: `${title}。請把原文和回覆拿給使用者看。使用者同意後呼叫 approve_threads_reply，Go 會直接發送。同一則只發一次。回覆使用者也要標示品牌。`,
+      instruction: `${title}。請把原文和回覆拿給使用者看。使用者同意後呼叫 approve_threads_reply。Go 會通知海巡專員用這個品牌的 Threads 帳號回覆，再回報連結或失敗原因。同一則只發一次。回覆使用者也要標示品牌。`,
+    },
+  });
+}
+
+export async function notifyPatrolHandoff(env: Env, brandId: string, reply: {
+  id: string; replyText: string; permalink: string | null; reason: string;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const title = headline(brand.name, '留言審核');
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: reply.id,
+    versionKey: 'patrol-missing',
+    payload: {
+      event: 'reply_handoff_missing',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      replyId: reply.id,
+      replyText: reply.replyText,
+      permalink: reply.permalink,
+      reason: reply.reason,
+      instruction: `${title}。${reply.reason}。原文：${reply.permalink ?? ''}。已核准回覆：${reply.replyText}。請告訴使用者，同一則不要重發。`,
+    },
+  });
+}
+
+export async function notifyAccountPaused(env: Env, brandId: string, pause: {
+  platform: string; reason: string;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const title = headline(brand.name, '帳號已暫停');
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: brandId,
+    versionKey: `${pause.platform}:${pause.reason}`.slice(0, 80),
+    payload: {
+      event: 'account_paused',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      platform: pause.platform,
+      reason: pause.reason.slice(0, 300),
+      instruction: `${title}。平台：${pause.platform}。原因：${pause.reason.slice(0, 200)}。不要改用其他帳號或方式繼續發送。`,
     },
   });
 }

@@ -341,19 +341,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (existing.length) {
       const row = existing[0] as { id: string; status: string };
       if (row.status === 'replied') return error('這則已經回覆過了', 400);
-      const result = await publishReplyTarget(context.env, {
-        targetId: row.id,
-        reviewedByUserId: auth.id,
-        replyTextOverride: replyText,
+      const { handoffApprovedReply } = await import('../../../_shared/reply-handoff');
+      const result = await handoffApprovedReply(context.env, {
+        brandId: brand.id, targetId: row.id, userId: auth.id, replyText,
       });
-      if (!result.ok) return error(result.error ?? '發布失敗', result.blocked ? 409 : 500);
-      return json({
-        ok: true,
-        status: 'replied',
-        permalink: result.replyPermalink ?? null,
-        replyText,
-        replyPostId: result.replyPostId ?? null,
-      });
+      if (!result.ok) return error(result.error ?? '沒有交給海巡專員', 409);
+      return json({ ok: true, status: result.status, detail: result.detail, replyText });
     }
 
     const inserted = await sql`
@@ -367,18 +360,16 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       RETURNING id
     `;
     const targetId = (inserted[0] as { id: string }).id;
-    const result = await publishReplyTarget(context.env, {
-      targetId,
-      reviewedByUserId: auth.id,
-      replyTextOverride: replyText,
+    const { handoffApprovedReply } = await import('../../../_shared/reply-handoff');
+    const result = await handoffApprovedReply(context.env, {
+      brandId: brand.id, targetId, userId: auth.id, replyText,
     });
-    if (!result.ok) return error(result.error ?? '發布失敗', result.blocked ? 409 : 500);
+    if (!result.ok) return error(result.error ?? '沒有交給海巡專員', 409);
     return json({
       ok: true,
-      status: 'replied',
-      permalink: result.replyPermalink ?? null,
+      status: result.status,
+      detail: result.detail,
       replyText,
-      replyPostId: result.replyPostId ?? null,
     });
   }
 
@@ -399,10 +390,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       replied1h: quota.replied1h, replied24h: quota.replied24h,
       hourlyCap: account?.replyHourlyCap ?? 5, dailyCap: account?.replyDailyCap ?? 15,
     });
-    if (capIssue) return error(`已達上限。${capIssue}`, 429);
-    const sent = await publishReplyTarget(context.env, { targetId: target.id, reviewedByUserId: auth.id });
-    if (!sent.ok) return error(sent.error ?? '發布失敗', sent.blocked ? 409 : 500);
-    return json({ ok: true, status: 'replied', permalink: sent.replyPermalink ?? null, repliedAt: new Date().toISOString() });
+    const { handoffApprovedReply } = await import('../../../_shared/reply-handoff');
+    const sent = await handoffApprovedReply(context.env, { brandId: brand.id, targetId: target.id, userId: auth.id });
+    if (!sent.ok) return error(sent.error ?? '沒有交給海巡專員', 409);
+    return json({ ok: true, status: sent.status, detail: sent.detail });
   }
 
   if (!body.id || !body.action || !['approve', 'skip'].includes(body.action)) {
@@ -444,19 +435,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     hourlyCap: account?.replyHourlyCap ?? 5,
     dailyCap: account?.replyDailyCap ?? 15,
   });
-  if (capIssue) {
-    const approved = await approveReplyForMuse(context.env, {
-      brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
-    });
-    if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
-    return json({ ok: true, status: 'approved', detail: `已核准，但已達回覆上限，還沒發送。${capIssue}` });
-  }
-
-  const result = await publishReplyTarget(context.env, {
-    targetId: target.id,
-    reviewedByUserId: auth.id,
-    replyTextOverride: body.replyText?.trim() || undefined,
+  const { handoffApprovedReply } = await import('../../../_shared/reply-handoff');
+  const handed = await handoffApprovedReply(context.env, {
+    brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
   });
-  if (!result.ok) return error(result.error ?? '發布失敗', result.blocked ? 409 : 500);
-  return json({ ok: true, status: 'replied', permalink: result.replyPermalink ?? null, sendLabel: '已發送' });
+  if (!handed.ok) return error(handed.error ?? '核准失敗', 400);
+  return json({ ok: true, status: handed.status, detail: handed.detail });
 };

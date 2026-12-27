@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -20,7 +20,7 @@ const statusTone: Record<ThreadsReplyStatus, BadgeTone> = {
   pending: 'accent', approved: 'accent', sending: 'accent', replied: 'primary', skipped: 'default', failed: 'danger',
 };
 const statusLabel: Record<ThreadsReplyStatus, string> = {
-  pending: '待審核', approved: '已核准，尚未發送', sending: '已核准，發送中', replied: '已發送', skipped: '已略過', failed: '發送失敗',
+  pending: '待審核', approved: '已核准，等待發送', sending: '已核准，發送中', replied: '已發送', skipped: '已略過', failed: '發送失敗',
 };
 
 function checkTone(ok: boolean | null): BadgeTone {
@@ -47,6 +47,13 @@ export function ThreadsReplies() {
     () => slug ? api.threadReplies(slug, tab) : Promise.reject(new Error('no slug')),
     [slug, tab],
   );
+
+  const waiting = (data?.targets ?? []).some((row) => row.status === 'approved' || row.status === 'sending');
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => reload(), 8000);
+    return () => window.clearInterval(timer);
+  }, [waiting, reload]);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
 
@@ -156,7 +163,7 @@ export function ThreadsReplies() {
     setMessage(null);
     try {
       const res = await api.actThreadReply(slug, { id: target.id, action: 'send' });
-      setMessage(`已發送${res.permalink ? ` ${res.permalink}` : ''}`);
+      setMessage(res.detail ?? '已核准，發送中');
       reload();
     } catch (e) {
       setMessage(`發送失敗：${e instanceof Error ? e.message : '未知錯誤'}`);
@@ -172,7 +179,7 @@ export function ThreadsReplies() {
     try {
       const res = await api.actThreadReply(slug, { id: target.id, action, replyText });
       setMessage(action === 'approve'
-        ? (res.status === 'replied' ? `已發送${res.permalink ? ` ${res.permalink}` : ''}` : (res.detail ?? '已核准，發送中'))
+        ? (res.detail ?? '已核准，發送中')
         : '已略過這則貼文');
       setEditingId(null);
       reload();

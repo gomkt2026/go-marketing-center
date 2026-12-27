@@ -7,7 +7,7 @@ import { logActivity } from '../../../_shared/activity';
 import { json, error } from '../../../_shared/response';
 import { submitPostForReview } from '../../../_shared/post-submit';
 import { writePlanCopy } from '../../../_shared/plan-produce';
-import { readWeekStart, runWeeklyPlan } from '../../../_shared/weekly-plan';
+import { readWeekStart, runWeeklyPlan, weekStartOf } from '../../../_shared/weekly-plan';
 import {
   adoptPlanItems, createPlanItem, getPlanItem, PLAN_MODES, readFormat, readPlatforms, releasePlanItem, removePlanItem,
   settlePlanItem, startPlanItem, updatePlanItem, type PlanFailure, type PlanInput, type PlanMode,
@@ -46,6 +46,24 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         const weekKey = readWeekStart(body.weekStart);
         if (!weekKey) return error('只能產生下一週到四週後的建議', 400);
         return json(await runWeeklyPlan(env, brand, weekKey, { userId: auth.id }));
+      }
+      case 'fill': {
+        const weekKey = readWeekStart(body.weekStart) ?? weekStartOf(Date.now());
+        return json(await runWeeklyPlan(env, brand, weekKey, { userId: auth.id }, { fill: true }));
+      }
+      case 'save_limits': {
+        const weekly = Math.round(Number(body.weeklyPlanCount));
+        const daily = Math.round(Number(body.dailyPostCap));
+        const replies = Math.round(Number(body.replyDailyLimit));
+        if (!(weekly >= 1 && weekly <= 35)) return error('每週建議篇數要在 1 到 35 之間', 400);
+        if (!(daily >= 1 && daily <= 5)) return error('每天最多 5 篇', 400);
+        if (!(replies >= 0 && replies <= 50)) return error('每天海巡回覆要在 0 到 50 之間', 400);
+        await getSql(env)`
+          UPDATE brands SET weekly_plan_count = ${weekly}, daily_post_cap = ${daily}, reply_daily_limit = ${replies}, updated_at = now()
+          WHERE id = ${brand.id}::uuid
+        `;
+        await note('plan.limits_saved', { weekly, daily, replies });
+        return json({ ok: true, weeklyPlanCount: weekly, dailyPostCap: daily, replyDailyLimit: replies });
       }
       case 'create': {
         const result = await createPlanItem(env, brand.id, { ...readInput(body), origin: 'manual', actor, force: body.force === true });

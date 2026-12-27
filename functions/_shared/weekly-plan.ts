@@ -121,6 +121,7 @@ export async function generateWeeklyPlan(
   env: Env,
   brand: { id: string; slug: string; name: string },
   weekKey: string,
+  opts?: { fill?: boolean },
 ): Promise<WeeklyPlanResult> {
   const sql = getSql(env);
   const from = startMs(weekKey);
@@ -148,7 +149,7 @@ export async function generateWeeklyPlan(
   ]);
   const old = oldRows as Array<{ id: string; title: string }>;
   const oldIds = new Set(old.map((row) => row.id));
-  const taken: Taken[] = takenAll.filter((row) => !oldIds.has(row.id));
+  const taken: Taken[] = opts?.fill ? takenAll : takenAll.filter((row) => !oldIds.has(row.id));
   const inWeek = taken.filter((row) => row.at && Date.parse(row.at) >= from && Date.parse(row.at) < from + 7 * DAY);
   const connected = SOCIAL_PLATFORMS.filter((p) => readiness?.platforms[p].ready);
   const platforms = connected.length ? connected : SOCIAL_PLATFORMS;
@@ -158,7 +159,13 @@ export async function generateWeeklyPlan(
   const pillars = profile.contentPillars?.length
     ? profile.contentPillars.map((p) => `${p.title}${p.weight ? ` ${p.weight}%` : ''}`).join('、')
     : '教育 40%、案例 30%、幕後 20%、促銷 10%';
-  const want = Math.max(3, 8 - inWeek.length);
+  const limits = await sql`SELECT coalesce(weekly_plan_count, 14) AS weekly_plan_count, coalesce(daily_post_cap, 2) AS daily_post_cap FROM brands WHERE id = ${brand.id}::uuid`.catch(() => [{ weekly_plan_count: 14, daily_post_cap: 2 }]);
+  const weeklyCount = Math.max(1, Math.min(35, Number((limits[0] as { weekly_plan_count?: number })?.weekly_plan_count ?? 14)));
+  const dailyCap = Math.max(1, Math.min(5, Number((limits[0] as { daily_post_cap?: number })?.daily_post_cap ?? 2)));
+  const want = Math.max(0, weeklyCount - inWeek.length);
+  const today = new Date(Date.now() + 8 * HOUR).toISOString().slice(0, 10);
+  const openDays = days.filter((day) => !opts?.fill || day.date >= today);
+  if (opts?.fill && want === 0) return { weekKey, created: 0, kept: inWeek.length, summary: '這週篇數已經夠了，沒有新增建議' };
   const local = (iso: string) => new Date(Date.parse(iso) + 8 * HOUR).toISOString().slice(0, 16).replace('T', ' ');
 
   const raw = await runWithUsage({ brandId: brand.id, feature: 'weekly_plan' }, () => socialChatJson<{ summary?: string; items?: Suggested[] }>(env, {
@@ -174,7 +181,7 @@ export async function generateWeeklyPlan(
           '- 每篇只講一個主題、一個行動呼籲。主題要具體到看得出要寫什麼，不要寫「品牌介紹」這種大題目。',
           `- platforms 只能用：${platforms.join('、')}。同一個主題適合多個平台時可以一起發。`,
           '- format 只能是 text、image、carousel、video。有步驟或清單用 carousel；要示範動作才用 video，一週最多 2 篇；Instagram 不能用 text。',
-          '- 同一個平台兩篇至少隔 1 小時，一天最多 2 篇，盡量分散在不同天。',
+          `- 同一品牌兩篇至少隔 2 小時，一天最多 ${dailyCap} 篇，所有平台合計。一篇同時發多個平台算一篇。盡量分散在不同天。`,
           '- 照內容支柱的比例分配。表現好的貼文可以延伸切角，但不能重複主題。',
           '- 市場情報只有真的跟這個品牌的客人有關才用，不要硬扯。',
           '- reason 用一句話說為什麼排這篇，要講得出根據，例如哪篇貼文表現好、哪則情報、哪個內容支柱。',
@@ -184,8 +191,8 @@ export async function generateWeeklyPlan(
       {
         role: 'user',
         content: [
-          `這一週：${days.map((d) => `${d.date}（${d.name}）`).join('、')}`,
-          `請排 ${want} 到 ${want + 2} 篇。`,
+          `這一週：${openDays.map((d) => `${d.date}（${d.name}）`).join('、')}`,
+          want ? `請排 ${want} 篇，不要超過。` : '這一週篇數已經夠了，不要再排。',
           `品牌：${profile.name ?? brand.name}｜${profile.tagline ?? ''}`,
           profile.industry ? `在做什麼：${profile.industry}` : '',
           profile.services?.length ? `服務：${profile.services.map((s) => s.name).join('、')}` : '',
@@ -212,7 +219,9 @@ export async function generateWeeklyPlan(
   const ready: Array<{ at: string; platforms: typeof SOCIAL_PLATFORMS; item: Suggested; format: ReturnType<typeof readFormat> }> = [];
   for (const item of Array.isArray(raw.items) ? raw.items : []) {
     const topic = String(item.topic ?? '').trim();
-    const day = days.find((d) => d.date === String(item.date));
+    const day = openDays.find((d) => d.date === String(item.date));
+    const dayCount = taken.filter((row) => row.at && new Date(Date.parse(row.at) + 8 * HOUR).toISOString().slice(0, 10) === day?.date).length;
+    if (day && dayCount >= dailyCap) continue;
     const time = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(String(item.time ?? ''));
     const where = readPlatforms(item.platforms ?? item.platform).filter((p) => platforms.includes(p));
     if (!topic || !day || !time || !where.length || taken.some((row) => similarTopic(row.title, topic))) continue;
@@ -223,12 +232,12 @@ export async function generateWeeklyPlan(
     const format = readFormat(item.format) ?? 'image';
     ready.push({ at, platforms: where, item, format: format === 'text' && where.includes('instagram') ? 'image' : format });
     taken.push({ id: '', at, platforms: where, title: topic });
-    if (ready.length >= want + 2) break;
+    if (ready.length >= want) break;
   }
   if (!ready.length) throw new Error('AI 沒有排出可用的建議');
 
   // 新的都準備好了才換掉舊的，產生失敗時原本的建議還在
-  if (old.length) {
+  if (old.length && !opts?.fill) {
     await sql`
       UPDATE pending_confirmations
       SET status = 'rejected', updated_at = now(), payload = jsonb_set(payload, '{plan,stage}', '"replaced"')
@@ -244,7 +253,7 @@ export async function generateWeeklyPlan(
     });
     if (result.ok) created += 1;
   }
-  if (!created) throw new Error('建議沒有存進行程');
+  if (!created && !opts?.fill) throw new Error('建議沒有存進行程');
   return { weekKey, created, kept: inWeek.length, summary: String(raw.summary ?? '').slice(0, 200) };
 }
 
@@ -254,6 +263,7 @@ export async function runWeeklyPlan(
   brand: { id: string; slug: string; name: string },
   weekKey: string,
   actor: { userId?: string },
+  opts?: { fill?: boolean },
 ): Promise<WeeklyPlanResult> {
   const sql = getSql(env);
   const state = JSON.stringify({ weekKey });
@@ -277,7 +287,7 @@ export async function runWeeklyPlan(
     action, entityType: 'schedule', afterState: { weekKey, ...extra },
   });
   try {
-    const result = await generateWeeklyPlan(env, brand, weekKey);
+    const result = await generateWeeklyPlan(env, brand, weekKey, opts);
     await note(DONE, { created: result.created, summary: result.summary });
     return result;
   } catch (e) {

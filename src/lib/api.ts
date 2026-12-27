@@ -658,6 +658,7 @@ export const api = {
     return request<{
       items: import('@/types').PublishEntry[]; plan?: import('@/types').PlanEntry[]; unscheduled?: number;
       weeklyRun?: { at: string; ok: boolean; created: number | null; summary: string | null } | null; from: string; to: string;
+      weeklyPlanCount?: number; dailyPostCap?: number; replyDailyLimit?: number;
     }>(
       `/api/brands/${slug}/schedule${suffix}`,
       { timeoutMs: WORKSPACE_TIMEOUT_MS },
@@ -2293,6 +2294,12 @@ const planPost = <T>(slug: string, body: Record<string, unknown>, timeoutMs?: nu
 export const planApi = {
   generate: (slug: string, weekStart: string) => (
     planPost<{ weekKey: string; created: number; summary: string }>(slug, { action: 'generate', weekStart }, 150_000)
+  ),
+  fill: (slug: string, weekStart: string) => (
+    planPost<{ weekKey: string; created: number; summary: string }>(slug, { action: 'fill', weekStart }, 150_000)
+  ),
+  saveLimits: (slug: string, limits: { weeklyPlanCount: number; dailyPostCap: number; replyDailyLimit: number }) => (
+    planPost(slug, { action: 'save_limits', ...limits })
   ),
   create: (slug: string, fields: PlanFields) => planPost<{ id: string }>(slug, { action: 'create', ...fields }),
   update: (slug: string, id: string, fields: PlanFields) => planPost<{ id: string }>(slug, { action: 'update', id, ...fields }),

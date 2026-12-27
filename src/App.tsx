@@ -2,7 +2,7 @@ import { Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useParams } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { MetaProvider } from '@/context/MetaContext';
-import { BrandProvider } from '@/context/BrandContext';
+import { BrandProvider, useBrand } from '@/context/BrandContext';
 import { ProtectedRoute } from '@/components/auth/ProtectedRoute';
 import { AppShell } from '@/components/layout/AppShell';
 import { RouteBrandSync } from '@/components/layout/RouteBrandSync';
@@ -75,6 +75,11 @@ const CrewLeads = lazyPage(() => import('@/pages/crews/CrewLeads'), 'CrewLeads')
 const CrewVideoRequests = lazyPage(() => import('@/pages/crews/CrewVideoRequests'), 'CrewVideoRequests');
 const Office = lazyPage(() => import('@/pages/office/Office'), 'Office');
 const OfficeLive = lazyPage(() => import('@/pages/office/Office'), 'OfficeLive');
+const AdminTools = lazyPage(() => import('@/pages/admin/AdminTools'), 'AdminTools');
+const AiConnect = lazyPage(() => import('@/pages/settings/AiConnect'), 'AiConnect');
+const NotificationSettings = lazyPage(() => import('@/pages/settings/Settings'), 'NotificationSettings');
+const PatrolSettings = lazyPage(() => import('@/pages/publishing/PatrolSettings'), 'PatrolSettings');
+const HomigoReview = lazyPage(() => import('@/pages/content/PendingConfirmations'), 'HomigoReview');
 const AgentConsole = lazyPage(() => import('@/pages/agents/AgentConsole'), 'AgentConsole');
 const BrandSettingsCenter = lazyPage(() => import('@/pages/brand/BrandSettingsCenter'), 'BrandSettingsCenter');
 const WebsiteWorkbench = lazyPage(() => import('@/pages/website/WebsiteWorkbench'), 'WebsiteWorkbench');
@@ -107,13 +112,20 @@ function AdminOnly({ children }: { children: ReactNode }) {
 
 function RetiredEditor() {
   const { brand } = useParams();
-  return <Navigate to={brand ? `/${brand}/workspace` : '/home'} replace />;
+  return <Navigate to={brand ? `/${brand}/contents` : '/home'} replace />;
 }
 
-function HomigoContentsRedirect() {
+/** Homigo 的稿由執行端送來，審核資料和其他品牌不同；入口都是「待審」。 */
+function ReviewPage() {
   const { brand } = useParams();
-  if (brand === 'homigo') return <Navigate to="/homigo/workspace" replace />;
-  return <ContentCenter />;
+  return brand === 'homigo' ? <HomigoReview /> : <ContentCenter />;
+}
+
+/** AI 連接器併進「連接我的 AI」；沒有品牌的帳號仍可在原網址管理金鑰。 */
+function McpRedirect() {
+  const { currentBrand, brandsLoading } = useBrand();
+  if (brandsLoading) return <LoadingState />;
+  return currentBrand ? <Navigate to={`/${currentBrand.slug}/ai-connect`} replace /> : <McpConnect />;
 }
 
 function BrandQueueRedirect({ queue }: { queue: 'posts' | 'threads' | 'patrol' }) {
@@ -145,12 +157,14 @@ function AppRoutes() {
         <Route path="/:brand/website" element={<WebsiteWorkbench />} />
         <Route path="/:brand/media" element={<MediaStudio />} />
         <Route path="/:brand/brand-settings" element={<BrandSettingsCenter />} />
+        <Route path="/:brand/ai-connect" element={<AiConnect />} />
+        <Route path="/:brand/patrol" element={<PatrolSettings />} />
         <Route path="/:brand/inspire" element={<InspirationHub />} />
         <Route path="/:brand/market" element={<MarketIntelligence />} />
         <Route path="/:brand/campaigns" element={<Campaigns />} />
         <Route path="/:brand/events" element={<EventList />} />
         <Route path="/:brand/events/:id" element={<EventDetail />} />
-        <Route path="/:brand/contents" element={<HomigoContentsRedirect />} />
+        <Route path="/:brand/contents" element={<ReviewPage />} />
         <Route path="/:brand/shorts" element={<Shorts />} />
         <Route path="/:brand/tutorials" element={<HomigoTutorials />} />
         <Route path="/:brand/publishing" element={<Publishing />} />
@@ -165,17 +179,19 @@ function AppRoutes() {
         <Route path="/:brand/analytics" element={<Analytics />} />
         <Route path="/:brand/learning" element={<Learning />} />
 
-        <Route path="/podcast" element={<Podcast />} />
+        <Route path="/podcast" element={<AdminOnly><Podcast /></AdminOnly>} />
         <Route path="/:brand/podcast" element={<BrandPodcast />} />
-        <Route path="/meetings" element={<MeetingList />} />
-        <Route path="/meetings/:meetingId" element={<MeetingList />} />
-        <Route path="/decisions" element={<DecisionCenter />} />
-        <Route path="/collaborations" element={<CollaborationList />} />
-        <Route path="/collaborations/:id/schedule" element={<EcosystemSchedule />} />
+        <Route path="/meetings" element={<AdminOnly><MeetingList /></AdminOnly>} />
+        <Route path="/meetings/:meetingId" element={<AdminOnly><MeetingList /></AdminOnly>} />
+        <Route path="/decisions" element={<AdminOnly><DecisionCenter /></AdminOnly>} />
+        <Route path="/collaborations" element={<AdminOnly><CollaborationList /></AdminOnly>} />
+        <Route path="/collaborations/:id/schedule" element={<AdminOnly><EcosystemSchedule /></AdminOnly>} />
 
-        <Route path="/timeline" element={<Timeline />} />
+        <Route path="/timeline" element={<AdminOnly><Timeline /></AdminOnly>} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/settings/mcp" element={<McpConnect />} />
+        <Route path="/settings/mcp" element={<McpRedirect />} />
+        <Route path="/settings/notifications" element={<NotificationSettings />} />
+        <Route path="/admin" element={<AdminOnly><AdminTools /></AdminOnly>} />
         <Route path="/settings/meta-threads" element={<MetaThreadsPlaybook />} />
         <Route path="/settings/game" element={<AdminOnly><GameSeasons /></AdminOnly>} />
         <Route path="/settings/usage" element={<AdminOnly><TokenSpend /></AdminOnly>} />

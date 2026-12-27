@@ -147,7 +147,7 @@ function TokenHowTo({ brandName, brandSlug }: { brandName: string; brandSlug: st
           </li>
           <li>
             自動回覆搜的是「別人的」熱門公開文。Meta 規定 <code>threads_keyword_search</code> <strong>未過 App Review 前只會搜到自己的貼文</strong>，
-            系統會略過自己的文，所以「Threads 工作台」回覆區會一直是空的。送審畫面、可貼文案與錄影在{' '}
+            系統會略過自己的文，所以待審的回覆區會一直是空的。送審畫面、可貼文案與錄影在{' '}
             <Link to="/settings/meta-threads">Threads 申請手冊</Link>。
           </li>
           <li>
@@ -269,7 +269,7 @@ export function SocialAccounts() {
     <div>
       <PageHeader
         title={`${brand.name} 社群帳號串接`}
-        subtitle="這是品牌設定的一部分。Threads 用授權視窗一鍵連線；FB／IG 粉專權杖在 Meta 產生、在這一頁貼上。"
+        subtitle="這裡管理 Go 直接發文用的帳號。Threads 用授權視窗一鍵連線；FB／IG 粉專權杖在 Meta 產生、在這一頁貼上。"
       />
 
       <Card style={{ marginBottom: 14, borderLeft: '4px solid var(--color-primary)' }}>

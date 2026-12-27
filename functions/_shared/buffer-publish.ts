@@ -96,7 +96,7 @@ export async function enqueueApprovedPost(
   await ensureBufferSchema(env);
   const settings = await getBufferSettingsPublic(env, params.brandId);
   if (!settings.keySet || settings.keyStatus !== 'valid') {
-    throw new Error('這個品牌還沒接好 Buffer，請先在品牌設定貼上 Personal API Key');
+    throw new Error('這個品牌還沒接好 Buffer，請先到「社群發文設定」貼上 Personal API Key');
   }
   const platforms = resolvePlatforms(params.platforms);
   const prepared: Array<{

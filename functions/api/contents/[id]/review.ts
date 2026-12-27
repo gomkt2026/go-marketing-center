@@ -78,7 +78,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         versionId,
         auth.id,
         reviewAction,
-        body.comment ?? (body.action === 'unschedule' ? '拉回工作台待審' : ''),
+        body.comment ?? (body.action === 'unschedule' ? '拉回待審' : ''),
       ],
     );
 

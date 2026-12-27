@@ -131,11 +131,11 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
     <Card style={{ display: 'grid', gap: 12 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
         <div>
-          <h3 style={{ fontSize: 16, margin: 0 }}>Threads 海巡</h3>
+          <h2 style={{ fontSize: 16, margin: 0 }}>Threads 海巡</h2>
           <p style={{ fontSize: 13, margin: '6px 0 0', color: 'var(--color-text-muted)' }}>
             這裡設時段、關鍵字與上限。日常核准回覆請到
             {' '}
-            <Link to={slug === 'homigo' ? `/${slug}/thread-replies` : `/${slug}/contents?queue=patrol`}>{slug === 'homigo' ? '留言紀錄' : '工作台'}</Link>
+            <Link to={slug === 'homigo' ? `/${slug}/thread-replies` : `/${slug}/contents?queue=patrol`}>{slug === 'homigo' ? '留言紀錄' : '待審'}</Link>
             。回覆客人請到
             {' '}
             <Link to={`/${slug}/help`}>客服資料庫</Link>

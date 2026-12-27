@@ -173,11 +173,11 @@ function AccountSettings({ slug, account, busy, onSave, onCancel }: {
     <div style={{ display: 'grid', gap: 10, maxWidth: 560 }}>
       <label style={{ fontSize: 12.5, display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
         <input type="checkbox" checked={form.autoPublish} onChange={(e) => setForm((f) => ({ ...f, autoPublish: e.target.checked }))} />
-        <span>到期安全網(每天六檔先到工作台待批准;勾選後到期還沒人審仍會自動發出)</span>
+        <span>到期安全網(每天六檔先到待審;勾選後到期還沒人審仍會自動發出)</span>
       </label>
       <label style={{ fontSize: 12.5, display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
         <input type="checkbox" checked={form.autoReply} onChange={(e) => setForm((f) => ({ ...f, autoReply: e.target.checked }))} />
-        <span>自動回覆熱門貼文(需 threads_keyword_search 與 threads_manage_replies;關閉則全部進工作台待審)</span>
+        <span>自動回覆熱門貼文(需 threads_keyword_search 與 threads_manage_replies;關閉則全部進待審)</span>
       </label>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <label style={{ fontSize: 12.5 }}>

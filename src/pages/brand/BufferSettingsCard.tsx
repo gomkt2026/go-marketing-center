@@ -13,7 +13,7 @@ const inputStyle: CSSProperties = {
   width: '100%',
 };
 
-export function BufferSettingsCard({ slug, canManage }: { slug: string; canManage: boolean }) {
+export function BufferSettingsCard({ slug, canManage, onChanged }: { slug: string; canManage: boolean; onChanged?: () => void }) {
   const [settings, setSettings] = useState<BufferSettings | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
@@ -32,6 +32,7 @@ export function BufferSettingsCard({ slug, canManage }: { slug: string; canManag
     try {
       await fn();
       await load();
+      onChanged?.();
     } catch (e) {
       setMessage(e instanceof ApiError ? e.message : '操作失敗');
     } finally {
@@ -42,20 +43,19 @@ export function BufferSettingsCard({ slug, canManage }: { slug: string; canManag
   return (
     <Card style={{ display: 'grid', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <h3 style={{ fontSize: 16, margin: 0 }}>Buffer 發布</h3>
+        <h2 style={{ fontSize: 16, margin: 0 }}>Buffer 連線</h2>
         <Badge tone={settings?.keySet && settings.keyStatus === 'valid' ? 'success' : 'default'}>
-          {settings?.keySet ? (settings.keyStatus === 'valid' ? 'Buffer 已連線' : settings.keyStatus) : '尚未設定 Buffer'}
+          {settings?.keySet ? (settings.keyStatus === 'valid' ? 'Key 有效' : 'Key 無效') : '還沒設定 Key'}
         </Badge>
       </div>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
         每個品牌用自己的免費 Buffer 帳號。請在 Buffer 後台接好 Facebook、Instagram、Threads，再到 Settings → API 產生 Personal API Key。
         請勾選 posts、assets、engagements、insights。Key 只存在 GO，畫面不會再顯示完整金鑰。
-        儲存 Key 只會綁定頻道，不會自動切換發文方式。確認連線正常後，再到上方「發文方式」切到 Buffer。
+        儲存 Key 只會綁定頻道，不會自動切換發文方式。確認連線正常後，再按「更換發文方式」切到 Buffer。
         免費方案每個社群網路終身最多換 8 個頻道，不要拿正式帳號亂綁測試粉專。
       </p>
       <p style={{ fontSize: 13, margin: 0 }}>
-        狀態：{settings?.keySet ? (settings.keyStatus === 'valid' ? '已設定' : settings.keyStatus) : '未設定'}
-        {settings?.channels?.length ? ` · 已綁 ${settings.channels.map((c) => c.platform).join('、')}` : ''}
+        {settings?.channels?.length ? '已綁定的帳號' : '還沒綁定帳號'}
       </p>
       {settings?.channels?.length ? (
         <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}>
@@ -80,12 +80,15 @@ export function BufferSettingsCard({ slug, canManage }: { slug: string; canManag
               setApiKey('');
             })}>儲存並綁定頻道</Button>
             <Button variant="secondary" disabled={busy || !settings?.keySet} onClick={() => void run(async () => { await bufferApi.refresh(slug); })}>重新檢查頻道</Button>
-            <Button variant="ghost" disabled={busy || !settings?.keySet} onClick={() => void run(async () => { await bufferApi.clearKey(slug); })}>清除 Key（暫停 Buffer 發布）</Button>
+            <Button variant="ghost" disabled={busy || !settings?.keySet} onClick={() => {
+              if (!window.confirm('清除 Key 後，Go 就不能再把貼文送到 Buffer，要重新貼上 Key 才會恢復。已經排進 Buffer 的貼文，請到 Buffer 後台確認。確定清除？')) return;
+              void run(async () => { await bufferApi.clearKey(slug); });
+            }}>清除 Key（暫停 Buffer 發布）</Button>
           </div>
         </>
       )}
-      {settings?.lastError && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{settings.lastError}</p>}
-      {message && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{message}</p>}
+      {settings?.lastError && <p style={{ color: 'var(--color-danger-text)', fontSize: 13, margin: 0 }}>{settings.lastError}</p>}
+      {message && <p style={{ color: 'var(--color-danger-text)', fontSize: 13, margin: 0 }}>{message}</p>}
     </Card>
   );
 }

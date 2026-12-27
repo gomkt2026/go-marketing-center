@@ -32,6 +32,8 @@ export interface Brand {
   hasIngestKey?: boolean;
   currentVersionId: string;
   versionNumber?: number | null;
+  organizationName?: string | null;
+  organizationSlug?: string | null;
 }
 
 export interface BrandKnowledgeChange {

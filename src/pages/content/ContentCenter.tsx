@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { useParams, Navigate, Link, useSearchParams } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { HubShortcuts } from '@/components/layout/HubShortcuts';
 import { Card } from '@/components/ui/Card';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -180,7 +179,7 @@ export function ContentCenter() {
 
   async function archiveIds(ids: string[]) {
     if (!slug || !ids.length) return;
-    if (!window.confirm(`確定封存 ${ids.length} 篇？工作台會看不到，之後可在已封存還原。`)) return;
+    if (!window.confirm(`確定封存 ${ids.length} 篇？待審會看不到，之後可在已封存還原。`)) return;
     await api.contentsArchive(slug, { action: 'archive', ids });
     setChecked([]);
     setSelectedId(null);
@@ -219,7 +218,7 @@ export function ContentCenter() {
     await api.reviewContent(selected.id, {
       action,
       contentVersionId: version?.id,
-      comment: action === 'approve' ? '核准發布' : action === 'unschedule' ? '拉回工作台待審' : '',
+      comment: action === 'approve' ? '核准發布' : action === 'unschedule' ? '拉回待審' : '',
     });
     reload();
     const res = await api.contentDetail(selected.id);
@@ -319,8 +318,8 @@ export function ContentCenter() {
   return (
     <div>
       <PageHeader
-        title={`${brand.name} 工作台`}
-        subtitle="今天要處理的待辦：貼文待審、官網長文待審、Threads 回覆待審。時段、帳號與海巡規則在品牌設定。"
+        title={`${brand.name} 待審`}
+        subtitle="核准後才會排程發布。貼文、官網長文、Threads 回覆分開審。"
         actions={
           queue === 'posts' || queue === 'website' ? (
             <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -333,13 +332,6 @@ export function ContentCenter() {
             </div>
           ) : undefined
         }
-      />
-      <HubShortcuts
-        items={[
-          { to: `/${brand.slug}/inspire`, label: '靈感' },
-          { to: `/${brand.slug}/schedule`, label: '行程表' },
-          { to: `/${brand.slug}/brand-settings`, label: '品牌設定' },
-        ]}
       />
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
         {WORK_QUEUES.map((item) => (

@@ -151,7 +151,8 @@ export async function guardPodcast(request: Request, env: Env): Promise<Response
   const bbbox = canAccessBrandSlug(auth, 'bbbox');
 
   if (head === 'theme' || head === 'interview') return forbidden();
-  if (head === 'guests') return bbbox ? null : forbidden();
+  // 來賓的聲音屬於其他組織，品牌帳號只能讀自己節目用過的，不能新增或刪除。
+  if (head === 'guests') return bbbox && request.method === 'GET' ? null : forbidden();
 
   const id = head && UUID_RE.test(head) ? head : null;
   if (!id) return null;

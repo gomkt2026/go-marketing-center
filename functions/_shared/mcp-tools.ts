@@ -417,7 +417,7 @@ async function publishGate(env: Env, brandId: string, platform: (typeof PLATFORM
     const account = accounts[0] as { auto_publish?: boolean } | undefined;
     if (!account) return { open: false, reason: `尚未連接 ${label} 帳號，稿留在待審，沒有建立發布單。` };
     if (!account.auto_publish) {
-      return { open: false, reason: `${label} 的自動發佈是關的，稿留在待審。請到社群帳號打開，或在工作台核准。` };
+      return { open: false, reason: `${label} 的自動發佈是關的，稿留在待審。請到社群帳號打開，或在待審核准。` };
     }
   } catch {
     return { open: false, reason: '讀不到社群帳號的自動發佈開關，稿留在待審，沒有建立發布單。' };

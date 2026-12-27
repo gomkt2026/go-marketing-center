@@ -1890,12 +1890,31 @@ export interface Organization { id: string; slug: string; name: string; defaultC
 
 export interface ChecklistItem { id: string; label: string; done: boolean; required: boolean; hint: string; link: string }
 
+export type ConnectionState = 'connected' | 'not_set' | 'unchecked' | 'key_invalid' | 'no_channel' | 'needs_reconnect';
+
+export interface PublishConnection {
+  channel: 'go' | 'buffer';
+  state: ConnectionState;
+  ready: boolean;
+  summary: string;
+  lastCheckedAt: string | null;
+  accounts: Array<{
+    id: string;
+    platform: 'facebook' | 'instagram' | 'threads';
+    name: string | null;
+    state: ConnectionState;
+    lastCheckedAt: string | null;
+  }>;
+}
+
 export interface BrandSettings {
   automationMode: AutomationMode;
   organizationId: string | null;
   interviewCompletedAt: string | null;
   organizations: Organization[];
   checklist: ChecklistItem[];
+  connection: PublishConnection;
+  channelHistory: Array<{ id: string; at: string; by: string | null; from: string | null; to: string | null }>;
   reviewAgent?: 'muse' | 'grokbot';
   executorAgent?: 'muse' | 'grokbot';
   mediaAgent?: 'muse' | 'grokbot';
@@ -2243,6 +2262,7 @@ export interface PendingConfirmation {
   platform: string | null;
   title: string | null;
   body: string;
+  media: Array<{ url: string; kind?: string }>;
   scheduledAt: string | null;
 }
 

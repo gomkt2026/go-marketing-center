@@ -206,9 +206,9 @@ export function MediaStudio() {
             <Card style={{ display: 'grid', gap: 8 }}>
               <strong>這個品牌還沒接 Grokbot</strong>
               <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
-                到品牌設定中心接上 Grokbot、產生金鑰，把設定包貼給 Grokbot，就可以在這裡派圖卡與影片。
+                到「連接我的 AI」接上 Grokbot、產生金鑰，把設定包貼給 Grokbot，就可以在這裡派圖卡與影片。
               </span>
-              <div><Link to={`/${slug}/brand-settings`}><Button>去接 Grokbot</Button></Link></div>
+              <div><Link to={`/${slug}/ai-connect`}><Button>去接 Grokbot</Button></Link></div>
             </Card>
           ) : canAct && (
             <Card style={{ display: 'grid', gap: 12 }}>
@@ -224,7 +224,7 @@ export function MediaStudio() {
                 {activeAgent && (
                   <span style={{ fontSize: 12, color: activeAgent.paused || !activeAgent.connected ? 'var(--color-accent)' : 'var(--color-text-muted)' }}>
                     {activeAgent.paused ? `${AGENT_LABEL[agent]} 暫停中，派了也不會做`
-                      : !activeAgent.connected ? `${AGENT_LABEL[agent]} 還沒產生金鑰，到品牌設定中心完成連線`
+                      : !activeAgent.connected ? `${AGENT_LABEL[agent]} 還沒產生金鑰，到「連接我的 AI」完成連線`
                         : activeAgent.lastSeenAt ? `${AGENT_LABEL[agent]} 最後上線 ${new Date(activeAgent.lastSeenAt).toLocaleString('zh-TW', { hour12: false })}`
                           : `${AGENT_LABEL[agent]} 還沒連線過`}
                   </span>

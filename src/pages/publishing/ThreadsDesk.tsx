@@ -119,7 +119,7 @@ export function ThreadsDesk({
     <div>
       {!embedded && (
         <PageHeader
-          title={`${brand.name} Threads 工作台`}
+          title={`${brand.name} Threads 待審`}
           subtitle={`${todayLabel} · AI 提前寫好,小編在這一頁改字、批准、跳過或現在發。批准後依原時段發出。`}
           actions={
             <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
@@ -155,10 +155,10 @@ export function ThreadsDesk({
             </p>
             <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 4 }}>
               {showPatrol && !showPosts
-                ? '海巡時段、關鍵字與上限在品牌設定。這裡只審 Muse 送回的回覆。'
-                : '每檔主題與到期安全網在品牌設定的發文時段。'}
+                ? '海巡時段、關鍵字與上限在海巡設定。這裡只審 Muse 送回的回覆。'
+                : '每檔主題與到期安全網在發文時段。'}
               {' '}
-              <Link to={`/${slug}/brand-settings`}>去品牌設定</Link>
+              <Link to={`/${slug}/${showPatrol && !showPosts ? 'patrol' : 'posting-times'}`}>去調整</Link>
             </p>
             {data.blockReason && (
               <p style={{ fontSize: 12.5, color: '#B85454', marginTop: 6 }}>{data.blockReason}</p>

@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
+import { BrandFilter } from '@/components/brand/BrandFilter';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { MeetingStatus } from '@/types';
@@ -19,7 +20,8 @@ const statusLabel: Record<MeetingStatus, string> = {
 
 export function MeetingList() {
   const { meetingId } = useParams();
-  const { brandById, currentBrand } = useBrand();
+  const { brandById, brands, currentBrand } = useBrand();
+  const [brandFilter, setBrandFilter] = useState('');
   const navigate = useNavigate();
   const [creating, setCreating] = useState(false);
   const { data, loading, error, reload } = useAsyncData(() => api.meetings(), []);
@@ -74,15 +76,15 @@ export function MeetingList() {
   if (error || !data) return <ErrorState message={error ?? '載入失敗'} onRetry={reload} />;
 
   const collaborations = collabQuery.data?.collaborations ?? [];
-  // 跟隨上方品牌切換:單一品牌時只顯示該品牌會議與跨品牌合作會議
-  const meetings = currentBrand
-    ? data.meetings.filter((m) => m.brandId === currentBrand.id || !m.brandId)
+  // 跨品牌會議不屬於單一品牌，篩選時一律保留
+  const meetings = brandFilter
+    ? data.meetings.filter((m) => m.brandId === brandFilter || !m.brandId)
     : data.meetings;
 
   return (
     <div className="grid-split" style={{ gap: 20, alignItems: 'start' }}>
       <div>
-        <PageHeader title="AI 會議室" />
+        <PageHeader title="AI 會議室" actions={<BrandFilter brands={brands} value={brandFilter} onChange={setBrandFilter} />} />
         <Button variant="primary" style={{ width: '100%', justifyContent: 'center', marginBottom: 8 }} disabled={creating} onClick={() => void createLiveMeeting()}>
           {creating ? '⏳ 建立中...' : '⚡ 小編快閃會議(3 分鐘直播)'}
         </Button>

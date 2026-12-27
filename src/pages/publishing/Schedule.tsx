@@ -212,7 +212,7 @@ export function Schedule() {
 
   async function handleUnschedule(jobId: string) {
     if (!slug) return;
-    if (!window.confirm('確定取消這則排程？文案會回到工作台待審，不會自動發出。')) return;
+    if (!window.confirm('確定取消這則排程？文案會回到待審，不會自動發出。')) return;
     setBusy(setUnscheduling, jobId, true);
     setActionError((prev) => ({ ...prev, [jobId]: '' }));
     try {
@@ -261,12 +261,10 @@ export function Schedule() {
     <div>
       <PageHeader
         title={`${brand.name} 行程表`}
-        subtitle="一份行程表看所有平台。可用 Facebook、Instagram、Threads、官網篩選。時段規則在品牌設定。"
+        subtitle="一份行程表看所有平台。可用 Facebook、Instagram、Threads、官網篩選。"
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Link to={`/${brand.slug}/brand-settings`} style={{ textDecoration: 'none' }}>
-              <NavButton onClick={() => undefined}>品牌設定</NavButton>
-            </Link>
+            <Link to={`/${brand.slug}/posting-times`} style={{ fontSize: 14, alignSelf: 'center' }}>調整發文時段</Link>
             <NavButton onClick={() => setWeekOffset((n) => n - 1)}>‹ 上一週</NavButton>
             <NavButton onClick={() => setWeekOffset(0)}>本週</NavButton>
             <NavButton onClick={() => setWeekOffset((n) => n + 1)}>下一週 ›</NavButton>
@@ -443,10 +441,10 @@ export function Schedule() {
                                 disabled={unscheduling.has(item.id)}
                                 style={{ ...actionBtnStyle, color: '#B85454' }}
                               >
-                                {unscheduling.has(item.id) ? '取消中…' : '取消排程，拉回工作台'}
+                                {unscheduling.has(item.id) ? '取消中…' : '取消排程，拉回待審'}
                               </button>
                               <Link to={`/${brand.slug}/contents`} style={{ fontSize: 12, fontWeight: 600 }}>
-                                去工作台重審 / 重新產圖 →
+                                去待審重審 / 重新產圖 →
                               </Link>
                             </div>
                           ) : (

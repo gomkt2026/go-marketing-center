@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { ApiError, bufferApi, type BufferSettings, type PublishChannelSwitchPreview } from '@/lib/api';
 
-export function PublishChannelCard({ slug, canManage }: { slug: string; canManage: boolean }) {
+export function PublishChannelCard({ slug, canManage, onSwitched }: { slug: string; canManage: boolean; onSwitched?: () => void }) {
   const [settings, setSettings] = useState<BufferSettings | null>(null);
   const [preview, setPreview] = useState<PublishChannelSwitchPreview | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,6 +34,7 @@ export function PublishChannelCard({ slug, canManage }: { slug: string; canManag
       const data = await bufferApi.switchChannel(slug, next);
       setSettings(data.settings);
       setPreview(data.switchPreview);
+      onSwitched?.();
     } catch (e) {
       setMessage(e instanceof ApiError ? e.message : '切換失敗');
     } finally {
@@ -44,13 +45,13 @@ export function PublishChannelCard({ slug, canManage }: { slug: string; canManag
   return (
     <Card style={{ display: 'grid', gap: 12 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <h3 style={{ fontSize: 16, margin: 0 }}>發文方式</h3>
+        <h2 style={{ fontSize: 16, margin: 0 }}>更換發文方式</h2>
         <Badge tone={current === 'buffer' ? 'success' : 'default'}>
           {current === 'buffer' ? 'Buffer 發文' : 'Go 直接發文'}
         </Badge>
       </div>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-        同一個品牌同一時間只用一種方式。可以先填 Buffer Key、綁定頻道，儲存本身不會切換。確認連線正常後再切到 Buffer。過渡期間也可以切回 Go 直接發文。
+        同一個品牌同一時間只用一種方式。可以先填 Buffer Key、綁定頻道，儲存本身不會切換。確認連線正常後再切換，按下之前都照原本的方式發文。
       </p>
       {preview && (
         <p style={{ fontSize: 13, margin: 0 }}>
@@ -68,7 +69,7 @@ export function PublishChannelCard({ slug, canManage }: { slug: string; canManag
           </Button>
         </div>
       )}
-      {message && <p style={{ color: '#B85454', fontSize: 13, margin: 0 }}>{message}</p>}
+      {message && <p style={{ color: 'var(--color-danger-text)', fontSize: 13, margin: 0 }}>{message}</p>}
     </Card>
   );
 }

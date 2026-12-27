@@ -16,13 +16,13 @@ export function InspirationHub() {
     <div>
       <PageHeader
         title={`${brand.name} 靈感`}
-        subtitle="寫稿前先看時事與熱門。這裡只提供參考，審稿與海巡請回工作台。"
+        subtitle="寫稿前先看時事與熱門。這裡只提供參考，審稿請到待審。"
       />
       <div className="grid-2" style={{ gap: 14 }}>
         <Card style={{ display: 'grid', gap: 10 }}>
           <strong style={{ fontSize: 16 }}>時事產題</strong>
           <p style={{ fontSize: 13.5, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
-            看這個品牌相關的新聞、政策與時事，可一鍵生成貼文草稿，再回工作台審。
+            看這個品牌相關的新聞、政策與時事，可一鍵生成貼文草稿，再到待審核准。
           </p>
           <Link to={`/${brand.slug}/market`}>
             <Button variant="secondary">看時事產題</Button>

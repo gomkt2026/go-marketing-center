@@ -1,82 +1,17 @@
-import { useEffect, useState } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
-import { motion } from 'framer-motion';
+import { Fragment } from 'react';
+import { Link } from 'react-router-dom';
 import { useAuth } from '@/context/AuthContext';
-import { useBrand } from '@/context/BrandContext';
 import { useLayout } from '@/context/LayoutContext';
-import { Avatar } from '@/components/ui/Avatar';
-import { Button } from '@/components/ui/Button';
-import {
-  adjustItem,
-  canSeeItem,
-  mainItems,
-  navStepsFor,
-  otherItems,
-  pathMatches,
-  resolveTo,
-  sidebarLinks,
-  type MenuItem,
-} from './nav';
-
-function SidebarLink({
-  item,
-  scopedSlug,
-  onNavigate,
-}: {
-  item: MenuItem;
-  scopedSlug?: string;
-  onNavigate: () => void;
-}) {
-  const to = resolveTo(item, scopedSlug);
-  return (
-    <NavLink
-      to={to}
-      end={Boolean(item.end)}
-      onClick={onNavigate}
-      className="app-sidebar-nav-link"
-      style={({ isActive }) => ({
-        fontWeight: isActive ? 700 : 500,
-        color: isActive ? 'var(--color-primary-dark)' : 'var(--color-text-muted)',
-      })}
-    >
-      {({ isActive }) => (
-        <>
-          {isActive && (
-            <motion.div
-              layoutId="sidebar-active"
-              transition={{ duration: 0.2, ease: 'easeOut' }}
-              style={{
-                position: 'absolute', inset: 0, background: 'var(--color-primary-soft)',
-                borderRadius: 8, zIndex: -1,
-              }}
-            />
-          )}
-          {item.label}
-        </>
-      )}
-    </NavLink>
-  );
-}
+import { USER_ROLE_LABELS } from '@/lib/constants';
+import { BrandSwitcher } from './BrandSwitcher';
+import { resolveTo } from './nav';
+import { useNav } from './useNav';
 
 export function Sidebar() {
-  const { currentBrand, brands } = useBrand();
   const { user, logout } = useAuth();
-  const isAdmin = user?.role === 'super_admin';
   const { isMobile, sidebarOpen, closeSidebar } = useLayout();
-  const { pathname } = useLocation();
-  const scopedBrand = currentBrand ?? brands[0];
-  const scopedSlug = scopedBrand?.slug;
-
-  const stepLinks = navStepsFor(scopedSlug).flatMap((step) => sidebarLinks(step, isAdmin, scopedSlug));
-  const others = otherItems
-    .filter((item) => canSeeItem(item, isAdmin, scopedSlug))
-    .map((item) => adjustItem(item, scopedSlug));
-  const otherActive = others.some((item: MenuItem) => pathMatches(pathname, resolveTo(item, scopedSlug), item.end));
-  const [otherOpen, setOtherOpen] = useState(otherActive);
-
-  useEffect(() => {
-    if (otherActive) setOtherOpen(true);
-  }, [otherActive]);
+  const { slug, sections, active } = useNav();
+  const hidden = isMobile && !sidebarOpen;
 
   return (
     <>
@@ -84,86 +19,54 @@ export function Sidebar() {
         <div className="sidebar-backdrop" onClick={closeSidebar} aria-hidden />
       )}
       <aside
+        id="app-sidebar"
         className={`app-sidebar${sidebarOpen ? ' is-open' : ''}`}
-        aria-hidden={isMobile && !sidebarOpen}
+        aria-hidden={hidden}
+        // 收起時不要讓鍵盤或報讀軟體跑進去
+        {...(hidden ? { inert: '' } : {})}
       >
-        <div style={{ padding: '20px 20px 12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div
-              style={{
-                width: 32, height: 32, borderRadius: 8, background: 'var(--color-primary)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2E3B26', fontWeight: 800,
-              }}
-            >
-              G
-            </div>
-            <div style={{ fontWeight: 800, fontSize: 15 }}>GO 行銷中心</div>
-          </div>
+        <div className="app-sidebar-head">
+          <Link to="/home" className="app-logo" onClick={closeSidebar}>Go 行銷中心</Link>
           {isMobile && (
-            <button className="app-icon-btn" aria-label="關閉選單" onClick={closeSidebar}>
-              ✕
-            </button>
+            <button type="button" className="app-icon-btn" aria-label="關閉選單" onClick={closeSidebar}>✕</button>
           )}
         </div>
 
-        <nav style={{ flex: 1, padding: '4px 12px 20px' }}>
-          <div style={{ marginBottom: 16 }}>
-            {mainItems.filter((item) => canSeeItem(item, isAdmin, scopedSlug) && scopedSlug !== 'homigo').map((item) => {
-              const entry = item.path === '/office' && scopedSlug === 'bbbox'
-                ? { ...item, path: '/bbbox/center', brandScoped: false, adminOnly: false }
-                : item;
-              return <SidebarLink key={entry.path} item={entry} scopedSlug={scopedSlug} onNavigate={closeSidebar} />;
-            })}
-          </div>
+        {!isMobile && <BrandSwitcher />}
 
-          <div className="app-sidebar-steps">
-            {stepLinks.map((item) => (
-              <SidebarLink
-                key={`${item.path}-${item.label}`}
-                item={item}
-                scopedSlug={scopedSlug}
-                onNavigate={closeSidebar}
-              />
-            ))}
-          </div>
-
-          <div className="app-sidebar-more">
-            <button
-              type="button"
-              className={`app-sidebar-more-toggle${otherOpen ? ' is-open' : ''}${otherActive ? ' is-active' : ''}`}
-              aria-expanded={otherOpen}
-              onClick={() => setOtherOpen((open) => !open)}
-            >
-              其他
-              <span aria-hidden>{otherOpen ? '▴' : '▾'}</span>
-            </button>
-            {otherOpen && others.map((item) => (
-              <SidebarLink
-                key={item.path}
-                item={item}
-                scopedSlug={scopedSlug}
-                onNavigate={closeSidebar}
-              />
-            ))}
-          </div>
+        <nav className="app-sidebar-nav" aria-label="主選單">
+          {sections.map((section, i) => {
+            const isActive = active?.id === section.id;
+            const to = resolveTo(section.entry, slug);
+            const className = `app-nav-link${isActive ? ' is-active' : ''}`;
+            const content = (
+              <>
+                <span>{section.label}</span>
+                {section.entry.external
+                  ? <span className="app-nav-note" aria-label="另開分頁">↗</span>
+                  : section.note && <span className="app-nav-note">{section.note}</span>}
+              </>
+            );
+            return (
+              <Fragment key={section.id}>
+                {i > 0 && sections[i - 1].group !== section.group && <div className="app-nav-sep" role="separator" />}
+                {section.entry.external ? (
+                  <a href={to} target="_blank" rel="noreferrer" className={className} onClick={closeSidebar}>{content}</a>
+                ) : (
+                  <Link to={to} className={className} aria-current={isActive ? 'page' : undefined} onClick={closeSidebar}>{content}</Link>
+                )}
+              </Fragment>
+            );
+          })}
         </nav>
 
-        {isMobile && user && (
-          <div style={{ padding: 16, borderTop: '1px solid var(--color-border)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12 }}>
-              <Avatar label={user.displayName} color="var(--color-secondary)" size={36} />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 13, fontWeight: 600 }}>{user.displayName}</div>
-                <div style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>{user.role}</div>
-              </div>
+        {user && (
+          <div className="app-sidebar-user">
+            <div>
+              <strong>{user.displayName}</strong>
+              <span>{USER_ROLE_LABELS[user.role]}</span>
             </div>
-            <Button
-              variant="ghost"
-              onClick={() => void logout()}
-              style={{ width: '100%', justifyContent: 'center' }}
-            >
-              登出
-            </Button>
+            <button type="button" onClick={() => void logout()}>登出</button>
           </div>
         )}
       </aside>

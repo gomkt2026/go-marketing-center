@@ -3,6 +3,7 @@ import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { ThreadsPostingRulesCard } from '@/pages/brand/ThreadsPostingRulesCard';
 import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
@@ -253,6 +254,12 @@ export function PostingTimes() {
           </Card>
         ))}
       </div>
+
+      {brand.slug !== 'homigo' && (
+        <div style={{ marginTop: 16 }}>
+          <ThreadsPostingRulesCard key={brand.slug} slug={brand.slug} />
+        </div>
+      )}
     </div>
   );
 }

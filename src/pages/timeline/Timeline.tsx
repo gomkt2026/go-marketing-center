@@ -99,7 +99,7 @@ function FilterChip({ active, onClick, children }: { active: boolean; onClick: (
         padding: '6px 14px', borderRadius: 999, fontSize: 13, fontWeight: 600, cursor: 'pointer',
         border: active ? 'none' : '1px solid var(--color-border)',
         background: active ? 'var(--color-primary)' : 'var(--color-bg)',
-        color: active ? '#2E3B26' : 'var(--color-text-muted)',
+        color: active ? 'var(--color-on-primary, #2E3B26)' : 'var(--color-text-muted)',
       }}
     >
       {children}

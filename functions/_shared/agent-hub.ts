@@ -270,7 +270,7 @@ export function buildConnectorSetupGuide(
 /** 純文字備份（給需要整包存檔的人）；畫面上請用 buildConnectorSetupGuide。 */
 export function buildConfigPack(origin: string, brand: { slug: string; name: string }, connector: AgentConnector, token: string | null): string {
   const guide = buildConnectorSetupGuide(origin, brand, connector);
-  const tokenText = token ?? '<請到品牌設定中心重新產生金鑰>';
+  const tokenText = token ?? '<請到「連接我的 AI」重新產生金鑰>';
   return [
     `# ${brand.name} × ${AGENT_LABEL[connector.agent]} 連線設定`,
     '',
@@ -284,7 +284,7 @@ export function buildConfigPack(origin: string, brand: { slug: string; name: str
     guide.systemInstructions,
     '',
     '## 測試',
-    '設定好後請 Agent 呼叫 ping_go，品牌設定中心顯示「已連線」即完成。',
+    '設定好後請 Agent 呼叫 ping_go，「連接我的 AI」顯示「已連線」即完成。',
   ].join('\n');
 }
 
@@ -876,7 +876,7 @@ export async function callAgentTool(
 ): Promise<AgentToolOutcome> {
   const brandSlug = principal.brandSlug;
   if (!principal.brandId || !brandSlug) {
-    return { ok: false, brandSlug: null, payload: { error: '這支工具要用品牌 Agent 金鑰（到品牌設定中心「接 Agent」產生）。' } };
+    return { ok: false, brandSlug: null, payload: { error: '這支工具要用品牌 Agent 金鑰（到「連接我的 AI」的進階區產生）。' } };
   }
   const brandId = principal.brandId;
   const connector = principal.connectorId ? await getConnector(env, principal.connectorId) : null;

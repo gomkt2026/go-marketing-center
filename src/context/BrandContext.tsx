@@ -5,8 +5,7 @@ import { brandSlugFromPath } from '@/lib/constants';
 
 interface BrandContextValue {
   currentBrand: Brand | null;
-  isAllBrands: boolean;
-  setBrandBySlug: (slug: string | null) => void;
+  setBrandBySlug: (slug: string) => void;
   brands: Brand[];
   brandsLoading: boolean;
   reloadBrands: () => Promise<void>;
@@ -14,11 +13,17 @@ interface BrandContextValue {
   brandById: (id: string) => Brand | undefined;
 }
 
+const LAST_BRAND_KEY = 'go-last-brand';
+
+function readLastBrand(): string | null {
+  try { return window.localStorage.getItem(LAST_BRAND_KEY); } catch { return null; }
+}
+
 const BrandContext = createContext<BrandContextValue | undefined>(undefined);
 
 export function BrandProvider({ children }: { children: ReactNode }) {
   const [slug, setSlug] = useState<string | null>(() =>
-    typeof window === 'undefined' ? null : brandSlugFromPath(window.location.pathname),
+    typeof window === 'undefined' ? null : brandSlugFromPath(window.location.pathname) ?? readLastBrand(),
   );
   const [brands, setBrands] = useState<Brand[]>([]);
   const [brandsLoading, setBrandsLoading] = useState(true);
@@ -30,7 +35,8 @@ export function BrandProvider({ children }: { children: ReactNode }) {
       setBrands(list);
       setSlug((current) => {
         if (current && list.some((b) => b.slug === current)) return current;
-        return list[0]?.slug ?? null;
+        const last = readLastBrand();
+        return list.find((b) => b.slug === last)?.slug ?? list[0]?.slug ?? null;
       });
     } catch {
       setBrands([]);
@@ -43,13 +49,18 @@ export function BrandProvider({ children }: { children: ReactNode }) {
     void reloadBrands();
   }, []);
 
+  // 記住上次看的品牌，下次登入或從管理頁回來時接著看
+  useEffect(() => {
+    if (!slug || !brands.some((b) => b.slug === slug)) return;
+    try { window.localStorage.setItem(LAST_BRAND_KEY, slug); } catch { /* 無痕模式可能不能存 */ }
+  }, [slug, brands]);
+
   const value = useMemo<BrandContextValue>(() => {
     const brandBySlugFn = (s: string) => brands.find((b) => b.slug === s);
     const brandByIdFn = (id: string) => brands.find((b) => b.id === id);
     const currentBrand = slug ? brandBySlugFn(slug) ?? null : null;
     return {
       currentBrand,
-      isAllBrands: slug === null,
       setBrandBySlug: setSlug,
       brands,
       brandsLoading,

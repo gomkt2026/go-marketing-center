@@ -333,7 +333,7 @@ export async function dispatchMuseThreadsScan(
     return { dispatched: false, detail: '這個品牌還沒接目前執行端，或尚未開啟海巡' };
   }
   if (!muse.mcpKeyId) {
-    return { dispatched: false, detail: '請到品牌設定中心替目前執行端產生金鑰' };
+    return { dispatched: false, detail: '請到「連接我的 AI」替目前執行端產生金鑰' };
   }
   const sql = getSql(env);
   const executorRows = await sql`

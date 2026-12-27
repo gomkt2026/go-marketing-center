@@ -5,11 +5,11 @@ import {
 } from 'recharts';
 
 export const CHART = {
-  primary: '#8CAA71',
-  accent: '#ED9121',
-  danger: '#D97B7B',
-  secondary: '#A87C64',
-  muted: '#C5CBBE',
+  primary: '#1D4ED8',
+  accent: '#F59E0B',
+  danger: '#DC2626',
+  secondary: '#64748B',
+  muted: '#CBD5E1',
 };
 
 const tooltipStyle = {

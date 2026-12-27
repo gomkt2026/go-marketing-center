@@ -155,7 +155,7 @@ export function ThreadsDesk({
             </p>
             <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 4 }}>
               {showPatrol && !showPosts
-                ? '海巡時段、關鍵字與上限在海巡設定。這裡只審 Muse 送回的回覆。'
+                ? '海巡時段、關鍵字與上限在海巡設定。這裡只審海巡專員送回的回覆。'
                 : '稿件要核准才會發。要排整週的內容請到行程表，偏好的時段在發文時段。'}
               {' '}
               <Link to={`/${slug}/${showPatrol && !showPosts ? 'patrol' : 'posting-times'}`}>去調整</Link>
@@ -545,6 +545,7 @@ function ReplyCard({
               action: 'reply_approve',
               replyId: reply.id,
               replyText: draft || reply.replyText || undefined,
+              revision: reply.revision ?? 1,
             });
             return res.detail ?? '已核准，發送中';
           })}
@@ -556,7 +557,7 @@ function ReplyCard({
           variant="danger"
           disabled={busy}
           onClick={() => onAction(key, async () => {
-            await api.actThreadsDesk(slug, { action: 'reply_skip', replyId: reply.id });
+            await api.actThreadsDesk(slug, { action: 'reply_skip', replyId: reply.id, revision: reply.revision ?? 1 });
             return '已略過這則';
           })}
         >

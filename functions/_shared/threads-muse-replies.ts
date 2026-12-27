@@ -141,6 +141,7 @@ export interface MuseReplyCandidate {
   replyText?: string | null;
   relevance?: number | null;
   reason?: string | null;
+  postedAt?: string | null;
 }
 
 export async function ingestMuseReplyCandidates(
@@ -175,15 +176,17 @@ export async function ingestMuseReplyCandidates(
     try {
       const rows = await sql`
         INSERT INTO threads_reply_targets (
-          brand_id, target_post_id, target_permalink, target_username, target_text,
+          brand_id, target_post_id, target_permalink, target_username, target_text, target_timestamp,
           source_keyword, relevance_score, relevance_reason, reply_text, status
         ) VALUES (
           ${brandId}::uuid, ${postId}, ${c.permalink ?? null}, ${c.username ?? null},
-          ${c.text?.slice(0, 2000) ?? null}, ${keyword}, ${relevanceScore}, ${c.reason?.slice(0, 500) ?? null},
+          ${c.text?.slice(0, 2000) ?? null}, ${c.postedAt ?? null},
+          ${keyword}, ${relevanceScore}, ${c.reason?.slice(0, 500) ?? null},
           ${replyText}, 'pending'
         )
         ON CONFLICT (brand_id, target_post_id) DO UPDATE SET
           reply_text = EXCLUDED.reply_text,
+          target_timestamp = COALESCE(EXCLUDED.target_timestamp, threads_reply_targets.target_timestamp),
           relevance_score = COALESCE(EXCLUDED.relevance_score, threads_reply_targets.relevance_score),
           relevance_reason = COALESCE(EXCLUDED.relevance_reason, threads_reply_targets.relevance_reason),
           revision = CASE
@@ -457,51 +460,64 @@ export function mapApprovedReplyForAgent(row: MuseApprovedReplyRow) {
   };
 }
 
-const MUSE_SCAN_INSTRUCTION = `Threads 熱門回覆（Muse 海巡）：
-1. 呼叫 get_threads_reply_brief 看關鍵字、品牌口吻、海巡時段與 24h 還能發幾則。
-2. 到 Threads 搜尋這些關鍵字的公開貼文，挑值得互動的（不要自家帳號、不要太舊）。
+const PATROL_SCAN_INSTRUCTION = `Threads 熱門回覆（海巡專員）：
+1. 呼叫 list_patrol_brands，再對這個品牌 get_threads_reply_brief，看關鍵字、品牌口吻、海巡時段與還能發幾則。
+2. 到 Threads 搜尋這些關鍵字的公開貼文，挑值得互動的（不要自家帳號、不要太舊）。提交時帶原文發布時間 posted_at。
 3. 用 submit_threads_reply_candidates 提交；要回就帶 reply_text。提交後一律等 GO 審核，不要自己 publish。
 4. 核准後等 GO 通知。用這個品牌的 Threads 帳號回覆，再 report_threads_reply。
-5. 若還沒到發送時間或已達上限，保持已核准，不要重送。
-6. 完成後 report_progress status=done。`;
+5. 若還沒到發送時間或已達上限，保持已核准，不要重送。`;
+
+export async function brandPatrolBotReady(env: Env, brandId: string): Promise<boolean> {
+  const { brandPatrolBot } = await import('./bot-notify');
+  const bot = await brandPatrolBot(env, brandId);
+  return Boolean(bot.hasUrl && bot.hasAuth);
+}
 
 export async function dispatchMuseThreadsScan(
   env: Env,
   params: { brandId: string; brandSlug: string; brandName: string; createdBy?: string | null },
 ): Promise<{ dispatched: boolean; detail: string }> {
-  const muse = await getMuseReplyConnector(env, params.brandId);
-  if (!muse) {
-    return { dispatched: false, detail: '這個品牌還沒接目前執行端，或尚未開啟海巡' };
-  }
-  if (!muse.mcpKeyId) {
-    return { dispatched: false, detail: '請到「連接我的 AI」替目前執行端產生金鑰' };
+  if (!(await brandPatrolBotReady(env, params.brandId))) {
+    return { dispatched: false, detail: '請先在「連接我的 AI」設定海巡專員通知' };
   }
   const sql = getSql(env);
-  const executorRows = await sql`
-    SELECT CASE WHEN executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END AS agent
-    FROM brands WHERE id = ${params.brandId}::uuid LIMIT 1
-  `;
-  const agent = ((executorRows[0] as { agent?: string } | undefined)?.agent === 'muse' ? 'muse' : 'grokbot');
   const active = await sql`
-    SELECT id FROM agent_tasks
-    WHERE brand_id = ${params.brandId}::uuid AND agent = ${agent}
-      AND kind = 'reply' AND status IN ('queued', 'claimed', 'in_progress')
-      AND instruction LIKE '%Threads 熱門回覆%'
+    SELECT id FROM bot_notices
+    WHERE brand_id = ${params.brandId}::uuid AND kind = 'patrol'
+      AND payload->>'event' = 'patrol_scan'
+      AND created_at > now() - interval '10 minutes'
+      AND status IN ('pending', 'sent')
     LIMIT 1
-  `;
+  `.catch(() => []);
   if (active.length) {
-    return { dispatched: true, detail: '目前執行端已在海巡中，請稍後刷新' };
+    return { dispatched: true, detail: '海巡專員剛收到掃描通知，請稍後刷新' };
   }
-  const creator = params.createdBy && /^[0-9a-f-]{36}$/i.test(params.createdBy) ? params.createdBy : null;
-  const instruction = MUSE_SCAN_INSTRUCTION.replace('Muse 海巡', `${agent === 'muse' ? 'Muse' : 'Grokbot'} 海巡`);
-  await sql`
-    INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, created_by)
-    VALUES (${params.brandId}::uuid, ${muse.id}::uuid, ${agent}, 'reply', 'Threads 海巡回覆',
-            ${instruction}, ${creator}::uuid)
-  `;
+  const muse = await getMuseReplyConnector(env, params.brandId);
+  if (muse) {
+    const executorRows = await sql`
+      SELECT CASE WHEN executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END AS agent
+      FROM brands WHERE id = ${params.brandId}::uuid LIMIT 1
+    `;
+    const agent = ((executorRows[0] as { agent?: string } | undefined)?.agent === 'muse' ? 'muse' : 'grokbot');
+    const running = await sql`
+      SELECT id FROM agent_tasks
+      WHERE brand_id = ${params.brandId}::uuid AND agent = ${agent}
+        AND kind = 'reply' AND status IN ('queued', 'claimed', 'in_progress')
+        AND instruction LIKE '%Threads 熱門回覆%'
+      LIMIT 1
+    `;
+    if (!running.length) {
+      const creator = params.createdBy && /^[0-9a-f-]{36}$/i.test(params.createdBy) ? params.createdBy : null;
+      await sql`
+        INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, created_by)
+        VALUES (${params.brandId}::uuid, ${muse.id}::uuid, ${agent}, 'reply', 'Threads 海巡回覆',
+                ${PATROL_SCAN_INSTRUCTION}, ${creator}::uuid)
+      `;
+    }
+  }
   const { notifyPatrolScanWork } = await import('./bot-notify');
-  await notifyPatrolScanWork(env, params.brandId, '已建立海巡任務，請海巡專員依時段執行搜尋').catch(() => undefined);
-  return { dispatched: true, detail: '已請目前執行端去 Threads 搜尋相關貼文，完成後會出現在待審核' };
+  await notifyPatrolScanWork(env, params.brandId, '已建立海巡任務，請海巡專員搜尋公開貼文並提交候選回覆').catch(() => undefined);
+  return { dispatched: true, detail: '已通知海巡專員去 Threads 搜尋相關貼文，完成後會出現在待審核' };
 }
 
 function taipeiParts(now = new Date()) {
@@ -526,15 +542,14 @@ export async function dispatchDueMusePatrols(env: Env): Promise<number> {
   await ensureMusePatrolSchema(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT b.id, b.slug, b.name, a.patrol_times, a.patrol_daily_count,
-           CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END AS agent
+    SELECT b.id, b.slug, b.name, a.patrol_times, a.patrol_daily_count
     FROM brands b
-    JOIN brand_agent_connectors c ON c.brand_id = b.id
-      AND c.agent = CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
-      AND c.enabled AND NOT c.paused AND c.can_patrol
+    JOIN patrol_bots p ON p.id = b.patrol_bot_id
     LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
     WHERE b.is_active = true AND coalesce(b.patrol_search_driver, 'agent') = 'agent'
-  ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null; agent: string }>;
+      AND p.webhook_url IS NOT NULL AND p.webhook_auth IS NOT NULL
+      AND p.organization_id = b.organization_id
+  ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null }>;
   const now = taipeiParts();
   let dispatched = 0;
   for (const brand of rows) {
@@ -546,12 +561,12 @@ export async function dispatchDueMusePatrols(env: Env): Promise<number> {
     });
     if (!due) continue;
     const existing = await sql`
-      SELECT id FROM agent_tasks
-      WHERE brand_id = ${brand.id}::uuid AND agent = ${brand.agent} AND kind = 'reply'
-        AND instruction LIKE '%Threads 熱門回覆%'
+      SELECT id FROM bot_notices
+      WHERE brand_id = ${brand.id}::uuid AND kind = 'patrol'
+        AND payload->>'event' = 'patrol_scan'
         AND created_at >= (${now.day}::date + ${due}::time) AT TIME ZONE 'Asia/Taipei'
       LIMIT 1
-    `;
+    `.catch(() => []);
     if (existing.length) continue;
     const result = await dispatchMuseThreadsScan(env, {
       brandId: brand.id, brandSlug: brand.slug, brandName: brand.name,

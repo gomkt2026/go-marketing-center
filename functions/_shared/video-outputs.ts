@@ -39,6 +39,9 @@ interface OutputPack {
   social: Partial<Record<OutputPlatform, string>>;
   crewPage: boolean;
   downloadToken: string | null;
+  platforms: OutputPlatform[];
+  scheduledAt: string | null;
+  videoKind: string | null;
 }
 
 interface OutputRow {
@@ -86,6 +89,9 @@ export function publicOutput(row: OutputRow) {
     reviewedAt: p.reviewedAt,
     reason: row.error_message,
     social: Object.keys(p.social ?? {}),
+    platforms: p.platforms ?? [],
+    scheduledAt: p.scheduledAt ?? null,
+    videoKind: p.videoKind ?? null,
     crewPage: p.crewPage,
     downloadPath: p.downloadToken ? `/api/public/video-outputs/${p.downloadToken}` : null,
     createdAt: row.created_at,
@@ -161,6 +167,9 @@ export interface OutputInput {
   crewName?: unknown;
   crewSlug?: unknown;
   editLog?: unknown;
+  platforms?: unknown;
+  scheduledAt?: unknown;
+  videoKind?: unknown;
 }
 
 function cleanInput(body: OutputInput) {
@@ -172,6 +181,9 @@ function cleanInput(body: OutputInput) {
     crewName: text(body.crewName, 60),
     crewSlug: (CREW_SLUGS as readonly string[]).includes(slug) ? slug : null,
     editLog: text(typeof body.editLog === 'object' && body.editLog ? JSON.stringify(body.editLog) : body.editLog, 20000),
+    platforms: PLATFORMS.filter((p) => Array.isArray(body.platforms) && body.platforms.includes(p)),
+    scheduledAt: typeof body.scheduledAt === 'string' && Number.isFinite(Date.parse(body.scheduledAt)) ? new Date(body.scheduledAt).toISOString() : null,
+    videoKind: typeof body.videoKind === 'string' ? body.videoKind.slice(0, 40) : null,
   };
 }
 
@@ -254,6 +266,8 @@ export async function putOutputFile(env: Env, row: OutputRow, kind: 'video' | 'c
     throw new Error('這支影片剛被核准，沒有換檔');
   }
   if (old) await env.MEDIA.delete(old);
+  const { revokeMobileReviewToken } = await import('./mobile-review');
+  await revokeMobileReviewToken(env, 'video_output', row.id).catch(() => undefined);
   const next = saved[0] as { id: string; brand_id: string; title: string; edit_pack: { revision?: number; caption?: string; videoKey?: string } };
   if (next.edit_pack?.videoKey) {
     const { notifyVideoReview } = await import('./bot-notify');
@@ -306,6 +320,40 @@ export async function approveOutput(env: Env, row: OutputRow, user: AuthUser, re
     throw new Error('影片剛換過新版，請重新看過再核准');
   }
   await env.MEDIA!.delete([pack.videoKey, ...(pack.coverKey ? [pack.coverKey] : [])]);
+  const { revokeMobileReviewToken } = await import('./mobile-review');
+  await revokeMobileReviewToken(env, 'video_output', row.id).catch(() => undefined);
+  const approved = await readRow(env, row.id);
+  if (approved) await publishApprovedOutput(env, approved, user).catch((e) => console.error('[video] 核准後發布失敗', e));
+}
+
+async function publishApprovedOutput(env: Env, row: OutputRow, user: AuthUser): Promise<void> {
+  const pack = row.edit_pack;
+  if (pack.videoKind === 'tutorial') return;
+  const platforms = (pack.platforms ?? []).filter((p) => PLATFORMS.includes(p));
+  if (!platforms.length || !row.final_url) return;
+  const { submitPending, decidePending } = await import('./pending-flow');
+  const item = await submitPending(env, {
+    brandId: row.brand_id,
+    kind: 'post',
+    clientKey: `video-output:${row.id}`,
+    title: row.title,
+    body: pack.caption || row.title || '',
+    hashtags: pack.hashtags,
+    media: [{ url: row.final_url, kind: 'video' }],
+    scheduledAt: pack.scheduledAt,
+    platforms,
+    videoKind: pack.videoKind && pack.videoKind !== 'tutorial' ? pack.videoKind : 'short_drama',
+    payload: { source: 'video_output', videoJobId: row.id },
+    silent: true,
+  });
+  await decidePending(env, {
+    brandId: row.brand_id,
+    pendingId: item.id,
+    decision: 'approve',
+    decidedBy: user.id,
+    revision: item.revision,
+    scheduledAt: pack.scheduledAt ?? undefined,
+  });
 }
 
 export async function returnOutput(
@@ -321,6 +369,8 @@ export async function returnOutput(
       updated_at = now()
     WHERE id = ${row.id}::uuid AND status = 'preview_review'
   `;
+  const { revokeMobileReviewToken } = await import('./mobile-review');
+  await revokeMobileReviewToken(env, 'video_output', row.id).catch(() => undefined);
   if (decision === 'changes' && reason) {
     const { notifyVideoProduceRevise } = await import('./bot-notify');
     await notifyVideoProduceRevise(env, row.brand_id, {

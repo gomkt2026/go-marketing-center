@@ -4,7 +4,7 @@ import { requireAuth } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { json, error } from '../../../_shared/response';
 import { buildBrandContext, type BrandContext } from '../../../_shared/prompts';
-import { generatePlatformPost, saveGeneratedContent, findBrandAgent, type SocialPlatform } from '../../../_shared/generate';
+import { generatePlatformPost, findBrandAgent, type SocialPlatform } from '../../../_shared/generate';
 import { logActivity } from '../../../_shared/activity';
 import { meetingBrands } from '../../../_shared/meeting-access';
 import type { PostPlanItem } from '../../../_shared/meeting-ai';
@@ -57,34 +57,26 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           topic: item.topic,
           extraInstruction: `切入角度(來自小編會議結論):${item.angle}`,
         });
-        const { contentId } = await saveGeneratedContent(context.env, {
-          brandCtx: ctx,
+        const { submitPending } = await import('../../../_shared/pending-flow');
+        const pending = await submitPending(context.env, {
+          brandId: brandBySlug.get(item.brandSlug)!,
+          kind: 'post',
+          clientKey: `meeting:${meetingId}:${item.brandSlug}:${platform}`,
           platform,
-          result,
-          generatedByAgentId: agentId,
-          status: 'pending_review',
-          promptMeta: { source: 'meeting_plan', meetingId, topic: item.topic, angle: item.angle },
+          platforms: [platform],
+          title: result.post.title,
+          body: result.post.body,
+          hashtags: result.post.hashtags ?? [],
+          payload: { source: 'meeting_plan', meetingId, topic: item.topic, angle: item.angle, agentId },
+          submittedByAgent: 'meeting',
         });
-        created.push({ brandSlug: item.brandSlug, platform, contentId, title: result.post.title });
+        created.push({ brandSlug: item.brandSlug, platform, contentId: pending.id, title: result.post.title });
       } catch (e) {
         failures.push({ brandSlug: item.brandSlug, platform, error: e instanceof Error ? e.message : '未知錯誤' });
       }
     }
 
     if (created.length) {
-      const { ingestSocialInboxItem } = await import('../../../_shared/social-inbox');
-      for (const item of created) {
-        const brandId = brandBySlug.get(item.brandSlug);
-        if (!brandId) continue;
-        await ingestSocialInboxItem(context.env, {
-          brandId,
-          channel: 'meeting_room',
-          externalId: item.contentId,
-          authorName: '小編會議室',
-          body: `${item.title}（${item.platform}）`,
-          permalink: `/${item.brandSlug}/contents/${item.contentId}`,
-        }).catch(() => undefined);
-      }
       await sql`
         UPDATE meetings SET metadata = metadata || '{"planExecuted": true}'::jsonb, updated_at = now()
         WHERE id = ${meetingId}::uuid

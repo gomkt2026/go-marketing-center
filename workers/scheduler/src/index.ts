@@ -346,7 +346,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
     await ensureMusePatrolSchema(env);
     await dispatchDueMusePatrols(env);
   } catch (e) {
-    console.error('[patrol] Muse 海巡派單失敗', e);
+    console.error('[patrol] 海巡專員派單失敗', e);
   }
 
   try {
@@ -371,12 +371,6 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
       WHERE b.is_active = true
         AND coalesce(b.patrol_search_driver, 'agent') = 'go'
         AND b.slug = ANY(${autoPostSlugs()}::text[])
-        AND NOT EXISTS (
-          SELECT 1 FROM brand_agent_connectors c
-          WHERE c.brand_id = b.id
-            AND c.agent = CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
-            AND c.enabled AND NOT c.paused AND c.can_patrol
-        )
       ORDER BY b.slug
     `;
     for (const brand of brands as { id: string; slug: string; name: string }[]) {

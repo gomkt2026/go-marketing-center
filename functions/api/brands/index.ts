@@ -4,6 +4,7 @@ import { requireAuth } from '../../_shared/auth';
 import { getBrandsForUser, getBrandBySlug } from '../../_shared/queries';
 import { json, error, failLoad } from '../../_shared/response';
 import { onboardBrand } from '../../_shared/brand-onboard';
+import { canManageOrg } from '../../_shared/org-access';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
@@ -19,7 +20,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
-  if (auth.role !== 'super_admin') return error('只有集團管理者可以新增品牌', 403);
+  const bodyPeek = await context.request.clone().json().catch(() => ({})) as { organizationId?: string };
+  if (auth.role !== 'super_admin') {
+    if (auth.role !== 'brand_manager' || !bodyPeek.organizationId || !(await canManageOrg(context.env, auth, bodyPeek.organizationId))) {
+      return error('只有該組織管理者可以新增品牌', 403);
+    }
+  }
 
   const body = await context.request.json().catch(() => ({})) as {
     name?: string;

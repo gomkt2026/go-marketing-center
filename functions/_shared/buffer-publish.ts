@@ -271,8 +271,8 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
             status = CASE WHEN scheduled_at < now() - interval '6 hours' THEN 'failed' ELSE status END
         WHERE id = ${String(row.id)}::uuid AND status = 'queued'
       `;
-      if (/警告|限制|驗證|challenge|restricted|suspended|rate limit|429/i.test(message) || Number(row.attempt_count ?? 0) >= 2) {
-        const { pauseBrandAccount } = await import('./account-pause');
+      const { pauseBrandAccount, shouldAutoPauseAccount } = await import('./account-pause');
+      if (shouldAutoPauseAccount(message)) {
         await pauseBrandAccount(env, String(row.brand_id), String(row.platform ?? 'buffer'), message).catch(() => undefined);
       }
     }

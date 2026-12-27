@@ -15,13 +15,13 @@ type NoticeRow = {
   entityId: string | null;
 };
 
-type FailedProduce = { id: string; kind: string; status: string; lastError: string | null; createdAt: string };
-
-type MissedPlan = { id: string; title: string | null; scheduledAt: string; status: string; revision: number };
+type MissedPlan = {
+  id: string; title: string | null; scheduledAt: string | null; status: string; revision: number;
+  noticeId?: string; noticeStatus?: string; lastError?: string | null;
+};
 
 export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: boolean }) {
   const [notices, setNotices] = useState<NoticeRow[]>([]);
-  const [failedProduce, setFailedProduce] = useState<FailedProduce[]>([]);
   const [missedPlan, setMissedPlan] = useState<MissedPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -32,7 +32,6 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
     try {
       const data = await brandSettingsApi.botNotices(slug);
       setNotices(data.notices as NoticeRow[]);
-      setFailedProduce(data.failedProduce as FailedProduce[]);
       setMissedPlan(data.missedPlan as MissedPlan[]);
     } catch (e) {
       setMessage(e instanceof Error ? e.message : '載入失敗');
@@ -57,12 +56,26 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
     }
   }
 
+  async function resendPlan(planItemId: string) {
+    setBusyId(planItemId);
+    setMessage(null);
+    try {
+      await brandSettingsApi.resendPlanNotice(slug, planItemId);
+      setMessage('已重送這筆行程通知');
+      await load();
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : '重送失敗');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   return (
     <Card style={{ display: 'grid', gap: 12 }}>
       <div>
         <h3 style={{ fontSize: 16, margin: 0 }}>通知紀錄與漏送</h3>
         <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '6px 0 0' }}>
-          審核／製作／海巡 webhook 送出的最近紀錄。失敗可重送；漏送行程請到行程頁處理或重送製作通知。
+          只列出通知未送達、且行程仍有效的項目。可逐筆重送。
         </p>
       </div>
       {message && <p style={{ fontSize: 13, margin: 0 }}>{message}</p>}
@@ -89,28 +102,20 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
               </ul>
             )}
           </div>
-          {(failedProduce.length > 0 || missedPlan.length > 0) && (
+          {missedPlan.length > 0 && (
             <div style={{ fontSize: 12.5 }}>
-              {failedProduce.length > 0 && (
-                <p style={{ margin: '0 0 6px' }}>
-                  <strong>製作通知失敗 {failedProduce.length} 則</strong>
-                  {failedProduce.slice(0, 5).map((f) => (
-                    <span key={f.id} style={{ display: 'block', color: 'var(--color-text-muted)' }}>
-                      {new Date(f.createdAt).toLocaleString('zh-TW')} · {f.lastError ?? f.status}
-                    </span>
-                  ))}
-                </p>
-              )}
-              {missedPlan.length > 0 && (
-                <p style={{ margin: 0 }}>
-                  <strong>近兩週待處理行程 {missedPlan.length} 筆</strong>
-                  {missedPlan.slice(0, 5).map((m) => (
-                    <span key={m.id} style={{ display: 'block', color: 'var(--color-text-muted)' }}>
-                      {m.title ?? '（無標題）'} · {new Date(m.scheduledAt).toLocaleString('zh-TW')} · {m.status}
-                    </span>
-                  ))}
-                </p>
-              )}
+              <strong>漏送且仍有效的行程 {missedPlan.length} 筆</strong>
+              {missedPlan.map((m) => (
+                <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
+                  <span style={{ color: 'var(--color-text-muted)' }}>
+                    {m.title ?? '（無標題）'} · {m.scheduledAt ? new Date(m.scheduledAt).toLocaleString('zh-TW') : '未排時間'} · {m.noticeStatus ?? m.status}
+                    {m.lastError ? ` · ${m.lastError}` : ''}
+                  </span>
+                  {canManage && (
+                    <Button variant="ghost" disabled={busyId === m.id} onClick={() => void resendPlan(m.id)}>重送</Button>
+                  )}
+                </div>
+              ))}
             </div>
           )}
         </>

@@ -3,7 +3,7 @@ import type { Env } from '../../../_shared/env';
 import { requireAuth } from '../../../_shared/auth';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { json, error } from '../../../_shared/response';
-import { listBotNoticesForBrand, listFailedProduceNotices, resendBotNotice } from '../../../_shared/bot-notify';
+import { listBotNoticesForBrand, resendBotNotice, notifyProduceWork } from '../../../_shared/bot-notify';
 import { getSql } from '../../../_shared/db';
 import { rowsToCamel } from '../../../_shared/case';
 
@@ -13,19 +13,20 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('品牌不存在', 404);
   const notices = rowsToCamel(await listBotNoticesForBrand(context.env, brand.id) as Record<string, unknown>[]);
-  const failedProduce = rowsToCamel(await listFailedProduceNotices(context.env, brand.id) as Record<string, unknown>[]);
   const sql = getSql(context.env);
   const missedPlan = rowsToCamel(await sql`
-    SELECT id, title, scheduled_at, status, revision
-    FROM pending_confirmations
-    WHERE brand_id = ${brand.id}::uuid AND payload ? 'plan'
-      AND status IN ('revise', 'pending', 'approved')
-      AND scheduled_at IS NOT NULL AND scheduled_at < now() + interval '7 days'
-      AND scheduled_at > now() - interval '14 days'
-    ORDER BY scheduled_at ASC
+    SELECT p.id, p.title, p.scheduled_at, p.status, p.revision, n.id AS notice_id, n.status AS notice_status, n.last_error
+    FROM pending_confirmations p
+    JOIN bot_notices n ON n.entity_id = p.id AND n.brand_id = p.brand_id
+      AND n.kind IN ('produce', 'video_produce') AND n.status <> 'sent'
+    WHERE p.brand_id = ${brand.id}::uuid AND p.payload ? 'plan'
+      AND p.status IN ('revise', 'pending')
+      AND coalesce(p.payload->'plan'->>'stage', '') IN ('assigned', 'working', '')
+      AND (p.expires_at IS NULL OR p.expires_at > now())
+    ORDER BY p.scheduled_at ASC NULLS LAST
     LIMIT 20
   `.catch(() => []) as Record<string, unknown>[]);
-  return json({ notices, failedProduce, missedPlan });
+  return json({ notices, missedPlan });
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {
@@ -34,8 +35,28 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('品牌不存在', 404);
   if (auth.role !== 'super_admin' && auth.role !== 'brand_manager') return error('沒有權限', 403);
-  const body = await context.request.json().catch(() => ({})) as { noticeId?: string };
-  if (!body.noticeId) return error('需要 noticeId', 400);
+  const body = await context.request.json().catch(() => ({})) as { noticeId?: string; planItemId?: string };
+  if (body.planItemId) {
+    const sql = getSql(context.env);
+    const rows = await sql`
+      SELECT id, title, scheduled_at, platforms, payload, revision, updated_at
+      FROM pending_confirmations
+      WHERE id = ${body.planItemId}::uuid AND brand_id = ${brand.id}::uuid
+      LIMIT 1
+    `;
+    const item = rows[0] as {
+      id: string; title: string | null; scheduled_at: string | null; platforms: string[] | null;
+      payload: { plan?: { format?: string } }; revision: number; updated_at: string;
+    } | undefined;
+    if (!item) return error('找不到這筆行程', 404);
+    await notifyProduceWork(context.env, brand.id, {
+      id: item.id, title: item.title, scheduledAt: item.scheduled_at, platforms: item.platforms ?? [],
+      format: item.payload?.plan?.format ?? null, reason: '漏送重送', feedback: null,
+      updatedAt: `${item.updated_at}:resend:${Date.now()}`,
+    });
+    return json({ ok: true });
+  }
+  if (!body.noticeId) return error('需要 noticeId 或 planItemId', 400);
   const ok = await resendBotNotice(context.env, body.noticeId, brand.id);
   if (!ok) return error('找不到通知或已送出', 404);
   return json({ ok: true });

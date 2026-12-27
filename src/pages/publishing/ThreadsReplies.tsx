@@ -267,7 +267,7 @@ export function ThreadsReplies() {
                   : '尚未確認搜尋權限'}
             </Badge>
             {data.museReplyReady && (
-              <Badge tone="primary">Muse 可海巡</Badge>
+              <Badge tone="primary">海巡專員可海巡</Badge>
             )}
             <Badge tone={data.autoReply ? 'primary' : 'default'}>
               {data.autoReply ? '自動回覆已開啟' : '自動回覆關閉(僅人工核准)'}
@@ -312,7 +312,8 @@ export function ThreadsReplies() {
         ))}
         {data && (
           <span style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginLeft: 'auto' }}>
-            本小時 {data.replied1h}/{data.replyHourlyCap > 0 ? data.replyHourlyCap : '不限制'} · 近 24 小時 {data.replied24h}/{data.replyDailyCap > 0 ? data.replyDailyCap : '不限制'}
+            本小時 {data.replied1h}/{data.replyHourlyCap} · 近 24 小時 {data.replied24h}/{data.replyDailyCap}
+            {data.replyHourlyCap <= 0 || data.replyDailyCap <= 0 ? '（上限 0 表示停止回覆）' : ''}
           </span>
         )}
         <Button variant="secondary" disabled={scanning} onClick={() => void scanNow()}>

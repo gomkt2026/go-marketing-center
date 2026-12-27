@@ -322,12 +322,14 @@ export async function createPodcastEpisode(env: Env): Promise<CreatedEpisode> {
   `;
   const episodeSeq = ((seqRows[0] as { n: number })?.n ?? 0) + 1;
 
+  const brandRows = await sql`SELECT id FROM brands WHERE slug = 'homigo' LIMIT 1`;
+  const homigoId = (brandRows[0] as { id: string } | undefined)?.id ?? null;
   const inserted = await sql`
-    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status)
+    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, brand_id)
     VALUES (
       ${weekOf}::date, ${episodeSeq}, ${title}, ${topicSummary},
       ${JSON.stringify(topics.map((t) => t.signalId))},
-      ${JSON.stringify(lines)}, 'script_draft'
+      ${JSON.stringify(lines)}, 'script_draft', ${homigoId}::uuid
     ) RETURNING id
   `;
   const episodeId = (inserted[0] as { id: string }).id;
@@ -522,11 +524,12 @@ export async function createBbboxPodcastEpisode(env: Env, guestSlug: string): Pr
   const episodeSeq = ((seqRows[0] as { n: number })?.n ?? 0) + 1;
   const inserted = await sql`
     INSERT INTO podcast_episodes (
-      week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, show_slug, guest_host_slug
+      week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, show_slug, guest_host_slug, brand_id
     ) VALUES (
       ${weekOf}::date, ${episodeSeq}, ${title}, ${topicSummary},
       ${JSON.stringify(topics.map((topic) => topic.signalId))},
-      ${JSON.stringify(lines)}, 'script_draft', 'bbbox', ${guestSlug}
+      ${JSON.stringify(lines)}, 'script_draft', 'bbbox', ${guestSlug},
+      (SELECT id FROM brands WHERE slug = 'bbbox' LIMIT 1)
     ) RETURNING id
   `;
   const episodeId = (inserted[0] as { id: string }).id;
@@ -539,7 +542,7 @@ export async function createEpisodeFromMeeting(env: Env, meetingId: string): Pro
   const sql = getSql(env);
   const tag = JSON.stringify([`meeting:${meetingId}`]);
   const [meetingRows, existing, messageRows] = await Promise.all([
-    sql`SELECT title, topic FROM meetings WHERE id = ${meetingId}::uuid LIMIT 1`,
+    sql`SELECT title, topic, brand_id FROM meetings WHERE id = ${meetingId}::uuid LIMIT 1`,
     sql`
       SELECT id, title, jsonb_array_length(script) AS n FROM podcast_episodes
       WHERE show_slug = 'meeting' AND source_signal_ids @> ${tag}::jsonb AND status NOT IN ('rejected', 'archived')
@@ -553,7 +556,7 @@ export async function createEpisodeFromMeeting(env: Env, meetingId: string): Pro
       ORDER BY mm.created_at, mm.id
     `,
   ]);
-  const meeting = meetingRows[0] as { title: string; topic: string | null } | undefined;
+  const meeting = meetingRows[0] as { title: string; topic: string | null; brand_id: string | null } | undefined;
   if (!meeting) throw new Error('找不到這場會議');
   const found = existing[0] as { id: string; title: string; n: number } | undefined;
   if (found) return { episodeId: found.id, title: found.title, topicCount: 1, lineCount: Number(found.n), totalChars: 0, existed: true };
@@ -575,9 +578,9 @@ export async function createEpisodeFromMeeting(env: Env, meetingId: string): Pro
   const weekOf = taipeiWeekMonday();
   const seqRows = await sql`SELECT count(*)::int AS n FROM podcast_episodes WHERE week_of = ${weekOf}::date AND show_slug = 'meeting'`;
   const inserted = await sql`
-    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, show_slug)
+    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, show_slug, brand_id)
     VALUES (${weekOf}::date, ${((seqRows[0] as { n: number }).n ?? 0) + 1}, ${meeting.title}, ${meeting.topic ?? ''},
-            ${tag}, ${JSON.stringify(lines)}, 'script_draft', 'meeting')
+            ${tag}, ${JSON.stringify(lines)}, 'script_draft', 'meeting', ${meeting.brand_id}::uuid)
     RETURNING id
   `;
   return {
@@ -807,10 +810,11 @@ export async function createInterviewEpisode(env: Env, guestId: string): Promise
   const episodeSeq = ((seqRows[0] as { n: number })?.n ?? 0) + 1;
 
   const inserted = await sql`
-    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, episode_type, guest_id)
+    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, episode_type, guest_id, brand_id)
     VALUES (
       ${weekOf}::date, ${episodeSeq}, ${title}, ${topicSummary},
-      '[]', ${JSON.stringify(lines)}, 'script_draft', 'interview', ${guestId}::uuid
+      '[]', ${JSON.stringify(lines)}, 'script_draft', 'interview', ${guestId}::uuid,
+      (SELECT id FROM brands WHERE slug = 'homigo' LIMIT 1)
     ) RETURNING id
   `;
   const episodeId = (inserted[0] as { id: string }).id;

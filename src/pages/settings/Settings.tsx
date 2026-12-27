@@ -46,10 +46,12 @@ const labelStyle: React.CSSProperties = {
 export function Settings() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'super_admin';
+  const canOnboard = isAdmin || user?.role === 'brand_manager';
   const tabs = [
     { id: 'agents', label: 'AI 成員' },
     { id: 'permissions', label: '權限說明' },
-    ...(isAdmin ? [{ id: 'brands', label: '品牌' }, { id: 'accounts', label: '品牌帳號' }, { id: 'orgs', label: '組織成員' }] : []),
+    ...(canOnboard ? [{ id: 'brands', label: '品牌' }] : []),
+    ...(isAdmin ? [{ id: 'accounts', label: '品牌帳號' }, { id: 'orgs', label: '組織成員' }] : []),
   ];
   const requestedTab = new URLSearchParams(window.location.search).get('tab');
   const [tab, setTab] = useState(requestedTab && tabs.some((t) => t.id === requestedTab) ? requestedTab : 'agents');
@@ -61,7 +63,7 @@ export function Settings() {
 
   return (
     <div>
-      <PageHeader title="組織設定" subtitle={isAdmin ? 'AI 成員、權限、品牌、帳號與組織成員' : 'AI 成員與權限說明'} />
+      <PageHeader title="組織設定" subtitle={canOnboard ? 'AI 成員、權限、品牌與組織開通' : 'AI 成員與權限說明'} />
       <Card style={{ padding: 0, marginBottom: 16 }}>
         <div style={{ padding: '4px 16px 0' }}>
           <Tabs tabs={tabs} active={tab} onChange={setTab} />
@@ -130,7 +132,7 @@ export function Settings() {
         </>
       )}
 
-      {tab === 'brands' && isAdmin && <BrandsOnboardPanel />}
+      {tab === 'brands' && canOnboard && <BrandsOnboardPanel />}
       {tab === 'accounts' && isAdmin && <BrandAccountsPanel />}
       {tab === 'orgs' && isAdmin && <OrgMembersPanel />}
     </div>
@@ -419,6 +421,9 @@ function BrandsOnboardPanel() {
   const [finishNote, setFinishNote] = useState('');
   const [organizations, setOrganizations] = useState<Organization[]>([]);
   const [organizationId, setOrganizationId] = useState('');
+  const [orgName, setOrgName] = useState('');
+  const [orgSlug, setOrgSlug] = useState('');
+  const [creatingOrg, setCreatingOrg] = useState(false);
 
   useEffect(() => {
     brandSettingsApi.organizations()
@@ -430,6 +435,23 @@ function BrandsOnboardPanel() {
 
   function guessSlug(value: string) {
     return value.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 32);
+  }
+
+  async function handleCreateOrg(e: FormEvent) {
+    e.preventDefault();
+    setError('');
+    setCreatingOrg(true);
+    try {
+      const res = await orgApi.create({ name: orgName, slug: orgSlug || guessSlug(orgName) });
+      setOrganizations((list) => [...list, res.organization]);
+      setOrganizationId(res.organization.id);
+      setOrgName('');
+      setOrgSlug('');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : '新增組織失敗');
+    } finally {
+      setCreatingOrg(false);
+    }
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -513,6 +535,30 @@ function BrandsOnboardPanel() {
 
   return (
     <div style={{ display: 'grid', gap: 16 }}>
+      <Card>
+        <h3 style={{ fontSize: 15, marginBottom: 6 }}>新增組織</h3>
+        <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 14, lineHeight: 1.7 }}>
+          先建立不屬於既有集團的新組織，再新增第一個品牌。組織管理者可以為自己的組織加品牌。
+        </p>
+        <form onSubmit={(e) => void handleCreateOrg(e)} style={{ display: 'grid', gap: 12, maxWidth: 640, marginBottom: 8 }}>
+          <div className="grid-2" style={{ gap: 12 }}>
+            <label style={labelStyle}>
+              <span>組織名稱 *</span>
+              <input required value={orgName} onChange={(e) => {
+                setOrgName(e.target.value);
+                if (!orgSlug) setOrgSlug(guessSlug(e.target.value));
+              }} style={inputStyle} placeholder="例如 新品牌工作室" />
+            </label>
+            <label style={labelStyle}>
+              <span>組織代碼 *</span>
+              <input required value={orgSlug} onChange={(e) => setOrgSlug(guessSlug(e.target.value))} style={inputStyle} placeholder="studio" />
+            </label>
+          </div>
+          <div>
+            <Button type="submit" disabled={creatingOrg}>{creatingOrg ? '建立中…' : '建立組織'}</Button>
+          </div>
+        </form>
+      </Card>
       <Card>
         <h3 style={{ fontSize: 15, marginBottom: 6 }}>新增品牌</h3>
         <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 14, lineHeight: 1.7 }}>

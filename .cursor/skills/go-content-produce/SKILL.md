@@ -18,6 +18,17 @@ description: 通用內容製作 Skill：用 GO MCP 讀行程、領單、submit_p
 4. 依品牌語氣產圖文／影片，**不要自行核准或發布**
 5. `submit_pending_post` 交回同一 `schedule_item_id`（帶 revision 若被退回）
 
+## 手動任務
+
+- 通知事件是 `agent_task`，帶 `taskId`
+- 用 `list_tasks` → `claim_task` → 完成後 `report_progress`
+- 不要當成 `plan_work` 或 `video_plan_work`
+
+## 獨立草稿退回
+
+- 事件是 `content_revise`
+- 用 `list_pending_posts` 且 `status=revise`，改好後用同一個 `client_key` 再 `submit_pending_post`
+
 ## 影片
 
 - 行程 `format=video` 走 `video_produce` 通知

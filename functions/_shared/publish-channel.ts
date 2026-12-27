@@ -278,10 +278,10 @@ export async function applyBufferStatus(
 ): Promise<void> {
   const sql = getSql(env);
   const meta = await sql`
-    SELECT brand_id, platform, pending_id, video_kind, last_error
+    SELECT brand_id, platform, pending_id, video_kind, last_error, buffer_post_id
     FROM buffer_publish_queue WHERE id = ${row.id}::uuid LIMIT 1
   `;
-  const m = meta[0] as { brand_id: string; platform: string; pending_id: string | null; video_kind: string | null; last_error: string | null } | undefined;
+  const m = meta[0] as { brand_id: string; platform: string; pending_id: string | null; video_kind: string | null; last_error: string | null; buffer_post_id: string | null } | undefined;
   if (status === 'sent' || status === 'published') {
     await sql`
       UPDATE buffer_publish_queue
@@ -292,13 +292,29 @@ export async function applyBufferStatus(
       await sql`UPDATE contents SET status = 'published', updated_at = now() WHERE id = ${row.content_id}::uuid AND status = 'scheduled'`;
     }
     if (m) {
+      const permalinks: Array<{ platform: string; url: string | null }> = [];
+      const siblings = await sql`
+        SELECT platform, buffer_post_id FROM buffer_publish_queue
+        WHERE brand_id = ${m.brand_id}::uuid
+          AND (${m.pending_id}::uuid IS NULL AND id = ${row.id}::uuid OR pending_id = ${m.pending_id}::uuid)
+      `.catch(() => []) as Array<{ platform: string; buffer_post_id: string | null }>;
+      const apiKey = await loadBufferApiKey(env, m.brand_id);
+      for (const sib of siblings.length ? siblings : [{ platform: m.platform, buffer_post_id: m.buffer_post_id }]) {
+        let url: string | null = null;
+        if (apiKey && sib.buffer_post_id) {
+          const post = await fetchBufferPostStatus(apiKey, sib.buffer_post_id).catch(() => null);
+          url = post?.externalLink ?? null;
+        }
+        permalinks.push({ platform: sib.platform, url });
+      }
       const { notifyPublishResult } = await import('./bot-notify');
       await notifyPublishResult(env, m.brand_id, {
         id: m.pending_id ?? row.id,
         ok: true,
         kind: 'post',
         contentType: m.video_kind ? '影片審核' : '文章審核',
-        permalink: null,
+        permalink: permalinks.find((p) => p.url)?.url ?? null,
+        permalinks,
       }).catch(() => undefined);
     }
   } else if (status === 'error') {

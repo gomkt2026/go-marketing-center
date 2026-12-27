@@ -82,10 +82,12 @@ export function replyQuotaIssue(params: {
   hourlyCap: number;
   dailyCap: number;
 }): string | null {
-  if (params.hourlyCap > 0 && params.replied1h >= params.hourlyCap) {
+  if (params.hourlyCap <= 0) return '每小時回覆上限為 0，已停止回覆';
+  if (params.dailyCap <= 0) return '每日回覆上限為 0，已停止回覆';
+  if (params.replied1h >= params.hourlyCap) {
     return `已達每小時回覆上限 ${params.hourlyCap} 則,請稍後再發`;
   }
-  if (params.dailyCap > 0 && params.replied24h >= params.dailyCap) {
+  if (params.replied24h >= params.dailyCap) {
     return `已達每日回覆上限 ${params.dailyCap} 則`;
   }
   return null;

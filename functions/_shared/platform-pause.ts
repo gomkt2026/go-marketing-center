@@ -16,7 +16,13 @@ export async function isBrandPlatformPaused(env: Env, brandId: string, platform:
       WHERE brand_id = ${brandId}::uuid AND platform::text = ${platform}
       LIMIT 1
     `.catch(() => []);
-    return Boolean((fallback[0] as { paused?: boolean } | undefined)?.paused);
+    if (fallback.length) return Boolean((fallback[0] as { paused?: boolean }).paused);
+    const anyPaused = await getSql(env)`
+      SELECT 1 FROM brand_social_accounts
+      WHERE brand_id = ${brandId}::uuid AND paused = true
+      LIMIT 1
+    `.catch(() => []);
+    return anyPaused.length > 0;
   }
   return Boolean((rows[0] as { paused?: boolean }).paused);
 }

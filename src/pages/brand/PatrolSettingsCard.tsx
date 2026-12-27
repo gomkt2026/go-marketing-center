@@ -174,7 +174,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           <dt style={{ color: 'var(--color-text-muted)' }}>公開搜尋</dt>
           <dd style={{ margin: 0 }}>{data.patrolSearchDriver === 'go' ? '由 GO 關鍵字搜尋' : '由海巡專員／執行端搜尋'}</dd>
           <dt style={{ color: 'var(--color-text-muted)' }}>回覆上限</dt>
-          <dd style={{ margin: 0 }}>每小時 {data.replyHourlyCap > 0 ? `${data.replyHourlyCap} 則` : '不限制'} · 每天 {data.replyDailyCap > 0 ? `${data.replyDailyCap} 則` : '不限制'}</dd>
+          <dd style={{ margin: 0 }}>每小時 {data.replyHourlyCap} 則 · 每天 {data.replyDailyCap} 則（0 表示停止回覆）</dd>
         </dl>
       ) : (
         <div style={{ display: 'grid', gap: 10, fontSize: 14 }}>

@@ -3,13 +3,34 @@ import { getSql } from './db';
 import { notifyAccountPaused } from './bot-notify';
 import { cancelBufferQueueItem } from './buffer-publish';
 
-/** 平台警告、限制或連續失敗：暫停這個品牌受影響的帳號，撤回還沒發出的 Buffer 內容，並通知審核秘書。 */
-export async function pauseBrandAccount(env: Env, brandId: string, platform: string, reason: string): Promise<void> {
+const PLATFORMS = ['facebook', 'instagram', 'threads'] as const;
+
+/** 只有平台警告、限流、驗證要求才自動暫停。 */
+export function shouldAutoPauseAccount(reason: string): boolean {
+  return /警告|限制|驗證|challenge|restricted|suspended|rate limit|429|captcha|checkpoint/i.test(reason);
+}
+
+async function ensurePausedRow(env: Env, brandId: string, platform: string): Promise<void> {
   const sql = getSql(env);
-  await sql`
+  const updated = await sql`
     UPDATE brand_social_accounts SET paused = true, updated_at = now()
     WHERE brand_id = ${brandId}::uuid AND platform::text = ${platform}
+    RETURNING id
+  `.catch(() => []);
+  if (updated.length) return;
+  await sql`
+    INSERT INTO brand_social_accounts (brand_id, platform, status, paused, is_primary)
+    VALUES (${brandId}::uuid, ${platform}::publishing_platform, 'disconnected', true, true)
   `.catch(() => undefined);
+}
+
+/** 暫停這個品牌受影響的帳號。Buffer-only 品牌沒有社群列時也會寫入暫停狀態。 */
+export async function pauseBrandAccount(env: Env, brandId: string, platform: string, reason: string): Promise<void> {
+  const sql = getSql(env);
+  const targets = platform === 'buffer' || !PLATFORMS.includes(platform as typeof PLATFORMS[number])
+    ? [...PLATFORMS]
+    : [platform];
+  for (const p of targets) await ensurePausedRow(env, brandId, p);
   const queueRows = await sql`
     SELECT id FROM buffer_publish_queue
     WHERE brand_id = ${brandId}::uuid AND status IN ('queued', 'pushed_to_buffer')

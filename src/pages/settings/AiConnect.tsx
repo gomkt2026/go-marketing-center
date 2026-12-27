@@ -22,6 +22,7 @@ import { VideoProduceBotCard } from '@/pages/settings/VideoProduceBotCard';
 import { McpConnect } from '@/pages/settings/McpConnect';
 import { ShortsSkillCard } from '@/pages/shorts/ShortsSkillCard';
 import { BotNoticesCard } from '@/pages/settings/BotNoticesCard';
+import { ContentProduceSkillCard } from '@/pages/settings/ContentProduceSkillCard';
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
   muse: { label: 'Muse', hint: '負責 Threads 海巡與起草回覆。審過後由 Muse 送出，24 小時最多 15 則。接上後請在 Muse 裡說：「請呼叫 GO 的 ping_go。」' },
@@ -503,6 +504,7 @@ export function AiConnect() {
       />
 
       <McpConnect embedded />
+      <ContentProduceSkillCard slug={slug} />
       <ShortsSkillCard slug={slug} />
 
       {error && <ErrorState message={error} onRetry={() => void load()} />}

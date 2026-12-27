@@ -181,14 +181,14 @@ function AccountSettings({ slug, account, busy, onSave, onCancel }: {
       </label>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <label style={{ fontSize: 12.5 }}>
-          每小時回覆上限（0 表示不限制）
+          每小時回覆上限（0 表示停止回覆）
           <input
             style={{ ...inputStyle, width: 110, display: 'block' }} type="number" min={0} max={999} value={form.replyHourlyCap}
             onChange={(e) => setForm((f) => ({ ...f, replyHourlyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))}
           />
         </label>
         <label style={{ fontSize: 12.5 }}>
-          每日回覆上限（0 表示不限制）
+          每日回覆上限（0 表示停止回覆）
           <input
             style={{ ...inputStyle, width: 110, display: 'block' }} type="number" min={0} max={999} value={form.replyDailyCap}
             onChange={(e) => setForm((f) => ({ ...f, replyDailyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))}

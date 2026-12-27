@@ -9,7 +9,7 @@ import type { PendingItem } from './pending-flow';
 // 產稿通知叫醒做內容的外部 AI；審核通知叫醒審核 bot。兩邊分開設定。
 // 同一篇的同一個版本只通知一次。失敗會記下來，排程再送。
 
-export type NoticeKind = 'produce' | 'review' | 'patrol' | 'video_produce';
+export type NoticeKind = 'produce' | 'review' | 'patrol' | 'video_produce' | 'task';
 
 let schemaReady = false;
 
@@ -51,7 +51,7 @@ export async function ensureBotNoticeSchema(env: Env): Promise<void> {
     CREATE TABLE IF NOT EXISTS bot_notices (
       id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       brand_id       UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-      kind           TEXT NOT NULL CHECK (kind IN ('produce', 'review', 'patrol', 'video_produce')),
+      kind           TEXT NOT NULL CHECK (kind IN ('produce', 'review', 'patrol', 'video_produce', 'task')),
       entity_id      UUID NOT NULL,
       version_key    TEXT NOT NULL,
       payload        JSONB NOT NULL DEFAULT '{}',
@@ -65,6 +65,8 @@ export async function ensureBotNoticeSchema(env: Env): Promise<void> {
       UNIQUE (kind, entity_id, version_key)
     )
   `;
+  await sql`ALTER TABLE bot_notices DROP CONSTRAINT IF EXISTS bot_notices_kind_check`;
+  await sql`ALTER TABLE bot_notices ADD CONSTRAINT bot_notices_kind_check CHECK (kind IN ('produce', 'review', 'patrol', 'video_produce', 'task'))`;
   schemaReady = true;
 }
 
@@ -112,7 +114,7 @@ async function videoProduceDestination(env: Env, brandId: string): Promise<{ url
 async function destination(env: Env, brandId: string, kind: NoticeKind): Promise<{ url: string; auth: string } | null> {
   const sql = getSql(env);
   if (kind === 'video_produce') return videoProduceDestination(env, brandId);
-  if (kind === 'produce') {
+  if (kind === 'produce' || kind === 'task') {
     return produceDestination(env, brandId);
   }
   if (kind === 'patrol') {
@@ -206,7 +208,7 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
   const notice = rows[0] as { id: string; brand_id: string; kind: NoticeKind; payload: Record<string, unknown>; attempts: number } | undefined;
   if (!notice) return;
   const dest = await destination(env, notice.brand_id, notice.kind);
-  const miss = notice.kind === 'produce' ? '還沒設定產稿通知'
+  const miss = notice.kind === 'produce' || notice.kind === 'task' ? '還沒設定產稿通知'
     : notice.kind === 'patrol' ? '還沒設定海巡專員通知'
       : notice.kind === 'video_produce' ? '還沒設定影片製作通知，也沒有產稿通知可沿用'
         : '還沒設定審核 bot';
@@ -399,7 +401,10 @@ export async function notifyPodcastReadyForReview(env: Env, params: {
   const rows = await sql`
     SELECT b.id AS brand_id, b.slug, b.name, o.slug AS org_slug
     FROM podcast_episodes e
-    JOIN brands b ON b.slug = CASE WHEN coalesce(e.show_slug, 'trio') = 'bbbox' THEN 'bbox' ELSE 'homigo' END
+    JOIN brands b ON b.id = coalesce(
+      e.brand_id,
+      (SELECT id FROM brands WHERE slug = CASE WHEN coalesce(e.show_slug, 'trio') = 'bbbox' THEN 'bbbox' ELSE 'homigo' END LIMIT 1)
+    )
     LEFT JOIN organizations o ON o.id = b.organization_id
     WHERE e.id = ${params.episodeId}::uuid
     LIMIT 1
@@ -473,10 +478,38 @@ export async function notifyPatrolScanWork(env: Env, brandId: string, detail: st
       event: 'patrol_scan',
       headline: title,
       brand: brand.slug,
+      brand_slug: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
       detail,
-      instruction: `${title}。${detail}`,
+      instruction: `${title}。${detail}。請先 list_patrol_brands，再對這個品牌 get_threads_reply_brief，搜尋後 submit_threads_reply_candidates。不要自己核准或發布。`,
+    },
+  });
+}
+
+export async function notifyAgentTask(env: Env, brandId: string, item: {
+  taskId: string; title: string | null; instruction: string; kind: string;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const video = item.kind === 'video';
+  const title = headline(brand.name, video ? '影片製作' : '手動任務');
+  await queueNotice(env, {
+    brandId,
+    kind: video ? 'video_produce' : 'task',
+    entityId: item.taskId,
+    versionKey: 'created',
+    payload: {
+      event: 'agent_task',
+      headline: title,
+      brand: brand.slug,
+      brand_slug: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      taskId: item.taskId,
+      taskKind: item.kind,
+      title: item.title,
+      instruction: `${title}。任務編號 ${item.taskId}。請 list_tasks 找到這筆，claim_task 後依說明完成，再用 report_progress 回報。不要當成行程 plan_work，也不要自己核准或發布。說明：${item.instruction.slice(0, 500)}`,
     },
   });
 }
@@ -527,6 +560,7 @@ export async function notifyReplyReview(env: Env, brandId: string, reply: {
 
 export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
   id: string; replyText: string; permalink: string | null; revision: number; approvedAt?: string | null;
+  forceNew?: boolean;
 }): Promise<boolean> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return false;
@@ -534,9 +568,10 @@ export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
   const threadsUsername = await threadsUsernameForBrand(env, brandId);
   const title = headline(brand.name, '留言審核');
   await ensureBotNoticeSchema(env);
+  const versionKey = reply.forceNew ? `send:${reply.revision}:retry:${Date.now()}` : `send:${reply.revision}`;
   const rows = await getSql(env)`
     INSERT INTO bot_notices (brand_id, kind, entity_id, version_key, payload)
-    VALUES (${brandId}::uuid, 'patrol', ${reply.id}::uuid, ${`send:${reply.revision}`},
+    VALUES (${brandId}::uuid, 'patrol', ${reply.id}::uuid, ${versionKey},
       ${JSON.stringify({
         event: 'reply_send',
         headline: title,
@@ -558,7 +593,7 @@ export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
   if (!noticeId) {
     const existing = await getSql(env)`
       SELECT id, status FROM bot_notices
-      WHERE kind = 'patrol' AND entity_id = ${reply.id}::uuid AND version_key = ${`send:${reply.revision}`}
+      WHERE kind = 'patrol' AND entity_id = ${reply.id}::uuid AND version_key = ${versionKey}
       LIMIT 1
     `;
     const ex = existing[0] as { id: string; status: string } | undefined;
@@ -629,14 +664,14 @@ export async function notifyContentRevise(env: Env, brandId: string, item: {
       reason: item.reason,
       originalTitle: item.title,
       originalBody: item.originalBody ?? null,
-      instruction: `${title}。修改原因：${item.reason}。請依原因改好後，用同一篇（revision 對齊）重新送審，不要另開新稿。`,
+      instruction: `${title}。修改原因：${item.reason}。這是獨立草稿或既有稿：請用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再 submit_pending_post，不要另開新稿，也不要當成行程去 claim_schedule_item。`,
     },
   });
 }
 
 export async function notifyPublishResult(env: Env, brandId: string, item: {
   id: string; ok: boolean; kind: string; permalink?: string | null; error?: string | null;
-  contentType?: string | null;
+  contentType?: string | null; permalinks?: Array<{ platform: string; url: string | null }>;
 }): Promise<void> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
@@ -656,10 +691,11 @@ export async function notifyPublishResult(env: Env, brandId: string, item: {
       organization: brand.org_slug,
       contentType: label,
       ok: item.ok,
-      permalink: item.permalink ?? null,
+      permalink: item.permalink ?? item.permalinks?.find((p) => p.url)?.url ?? null,
+      permalinks: item.permalinks ?? null,
       error: item.error ?? null,
       instruction: item.ok
-        ? `${title}。已發布成功。${item.permalink ? `連結：${item.permalink}` : ''}`
+        ? `${title}。已發布成功。${(item.permalinks ?? []).filter((p) => p.url).map((p) => `${p.platform}：${p.url}`).join('；') || (item.permalink ? `連結：${item.permalink}` : '')}`
         : `${title}。發布失敗：${item.error ?? '未知錯誤'}`,
     },
   });
@@ -676,13 +712,13 @@ export async function testWebhook(
   if (!brand) return { ok: false, error: '找不到品牌' };
   const dest = await destination(env, brandId, kind);
   if (!dest) {
-    const msg = kind === 'produce' ? '還沒設定產稿通知'
+    const msg = kind === 'produce' || kind === 'task' ? '還沒設定產稿通知'
       : kind === 'patrol' ? '還沒設定海巡專員通知'
         : kind === 'video_produce' ? '還沒設定影片製作通知，也沒有產稿 webhook 可沿用'
           : '還沒設定審核 bot';
     return { ok: false, error: msg };
   }
-  const title = headline(brand.name, kind === 'video_produce' ? '影片製作' : kind === 'patrol' ? '留言審核' : kind === 'produce' ? '產稿' : '測試');
+  const title = headline(brand.name, kind === 'video_produce' ? '影片製作' : kind === 'patrol' ? '留言審核' : kind === 'produce' || kind === 'task' ? '產稿' : '測試');
   const err = await postWebhook(dest.url, dest.auth, {
     event,
     headline: title,

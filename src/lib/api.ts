@@ -1113,6 +1113,7 @@ export const api = {
     replyBody?: string;
     replyId?: string;
     replyText?: string;
+    revision?: number;
     autoReply?: boolean;
     autoPublish?: boolean;
   }) =>
@@ -2128,10 +2129,14 @@ export const brandSettingsApi = {
       method: 'POST', body: JSON.stringify({ action, connectorId }),
     }),
   botNotices: (slug: string) =>
-    request<{ notices: unknown[]; failedProduce: unknown[]; missedPlan: unknown[] }>(`/api/brands/${slug}/bot-notices`),
+    request<{ notices: unknown[]; missedPlan: unknown[] }>(`/api/brands/${slug}/bot-notices`),
   resendBotNotice: (slug: string, noticeId: string) =>
     request<{ ok: boolean }>(`/api/brands/${slug}/bot-notices`, {
       method: 'POST', body: JSON.stringify({ noticeId }),
+    }),
+  resendPlanNotice: (slug: string, planItemId: string) =>
+    request<{ ok: boolean }>(`/api/brands/${slug}/bot-notices`, {
+      method: 'POST', body: JSON.stringify({ planItemId }),
     }),
 };
 
@@ -2467,6 +2472,8 @@ export const chiefApi = {
 
 export const orgApi = {
   list: () => request<{ organizations: Organization[] }>('/api/organizations'),
+  create: (body: { name: string; slug?: string }) =>
+    request<{ organization: Organization }>('/api/organizations', { method: 'POST', body: JSON.stringify(body) }),
   members: (organizationId: string) =>
     request<{ members: Array<{ userId: string; role: string; displayName: string; username: string | null; email: string }> }>(
       `/api/organizations/${organizationId}/members`,
@@ -2526,6 +2533,9 @@ export interface VideoOutputInput {
   hashtags: string;
   crewName: string;
   crewSlug: string;
+  platforms?: OutputPlatform[];
+  scheduledAt?: string;
+  videoKind?: string;
 }
 
 export interface ShortsStyle {

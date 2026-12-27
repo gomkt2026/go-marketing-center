@@ -179,6 +179,7 @@ export async function handoffApprovedReply(
 
   const notified = await notifyPatrolReplySend(env, params.brandId, {
     id: row.id, replyText, permalink: row.target_permalink, revision, approvedAt,
+    forceNew: Boolean(params.confirmRetry),
   });
   if (!notified) {
     await sql`

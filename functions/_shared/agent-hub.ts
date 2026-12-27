@@ -628,13 +628,18 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   {
-    name: 'get_threads_reply_brief',
-    description: '取得 Threads 海巡關鍵字、品牌回覆口吻、24 小時剩餘可發則數。',
+    name: 'list_patrol_brands',
+    description: '組織海巡金鑰列出這個組織底下可海巡的品牌。不需要品牌代號。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
+    name: 'get_threads_reply_brief',
+    description: '取得 Threads 海巡關鍵字、品牌回覆口吻、24 小時剩餘可發則數。組織海巡金鑰須帶 brand_slug。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' } }, additionalProperties: false },
+  },
+  {
     name: 'submit_threads_reply_candidates',
-    description: '提交你在 Threads 找到的貼文與是否要回、回什麼。decision 為 reply 時必填 reply_text。提交後先問品牌主，不要自己發布。',
+    description: '提交你在 Threads 找到的貼文與是否要回、回什麼。decision 為 reply 時必填 reply_text，並帶 posted_at。組織海巡金鑰須帶 brand_slug。提交後先問品牌主，不要自己發布。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -648,6 +653,7 @@ export const AGENT_MCP_TOOLS = [
               username: { type: 'string' },
               permalink: { type: 'string' },
               keyword: { type: 'string' },
+              posted_at: { type: 'string', description: '原文發布時間 ISO，用來判斷是否超過 7 天' },
               decision: { type: 'string', enum: ['reply', 'skip'] },
               reply_text: { type: 'string' },
               relevance: { type: 'number' },
@@ -1375,6 +1381,7 @@ export async function callAgentTool(
         username: str(o.username, 80) || null,
         permalink: str(o.permalink, 500) || null,
         keyword: str(o.keyword, 80) || null,
+        postedAt: str(o.posted_at, 40) || str(o.timestamp, 40) || null,
         decision: o.decision === 'skip' ? 'skip' : 'reply',
         replyText: str(o.reply_text, 500) || null,
         relevance: Number(o.relevance),
@@ -1490,6 +1497,14 @@ export async function callAgentTool(
       return { ok: false, brandSlug, payload: { error: claimed.error ?? '這則不是待發送，或已經有人在發' } };
     }
     return { ok: true, brandSlug, payload: { summary: '已領取。請用這個品牌的 Threads 帳號回覆，完成後呼叫 report_threads_reply', targetId, revision } };
+  }
+
+  if (name === 'list_patrol_brands') {
+    const rows = await sql`
+      SELECT b.slug, b.name FROM brands b
+      WHERE b.id = ${brandId}::uuid
+    `;
+    return { ok: true, brandSlug, payload: { brands: rows, summary: '品牌金鑰只看得到自己的品牌。組織海巡請用組織海巡金鑰。' } };
   }
 
   if (name === 'list_tasks') {
@@ -1863,17 +1878,15 @@ export async function createTasks(env: Env, params: {
       RETURNING id, created_at
     `;
     const task = inserted[0] as { id: string; created_at: string };
-    const { notifyProduceWork } = await import('./bot-notify');
-    await notifyProduceWork(env, brandId, {
-      id: task.id,
-      title: params.title?.trim() || params.instruction.trim().slice(0, 80),
-      scheduledAt: null,
-      platforms: [],
-      format: params.kind === 'video' ? 'video' : null,
-      reason: null,
-      feedback: null,
-      updatedAt: task.created_at,
-    }).catch(() => undefined);
+    if (params.kind !== 'review' && params.kind !== 'reply') {
+      const { notifyAgentTask } = await import('./bot-notify');
+      await notifyAgentTask(env, brandId, {
+        taskId: task.id,
+        title: params.title?.trim() || params.instruction.trim().slice(0, 80),
+        instruction: params.instruction.trim(),
+        kind: params.kind,
+      }).catch(() => undefined);
+    }
     created += 1;
   }
   return { created, skipped };
@@ -1913,20 +1926,7 @@ export async function callPatrolOrgTool(
   if (!PATROL_ORG_TOOL_NAMES.has(name)) {
     return { ok: false, brandSlug: null, payload: { error: '海巡金鑰不能呼叫這個工具。' } };
   }
-  const brandSlug = str(args.brand_slug, 40) || str(args.brand, 40);
-  if (!brandSlug) return { ok: false, brandSlug: null, payload: { error: '請帶 brand_slug' } };
-  if (!principal.user.brandSlugs.includes(brandSlug)) {
-    return { ok: false, brandSlug, payload: { error: '沒有這個品牌的權限' } };
-  }
   const sql = getSql(env);
-  const brands = await sql`
-    SELECT id FROM brands
-    WHERE slug = ${brandSlug} AND organization_id = ${principal.organizationId}::uuid AND is_active = true
-    LIMIT 1
-  `;
-  const brandId = (brands[0] as { id: string } | undefined)?.id;
-  if (!brandId) return { ok: false, brandSlug, payload: { error: '找不到品牌' } };
-
   if (name === 'list_patrol_brands') {
     const rows = await sql`
       SELECT b.slug, b.name, coalesce(b.patrol_search_driver, 'agent') AS patrol_search_driver,
@@ -1945,6 +1945,19 @@ export async function callPatrolOrgTool(
       },
     };
   }
+
+  const brandSlug = str(args.brand_slug, 40) || str(args.brand, 40);
+  if (!brandSlug) return { ok: false, brandSlug: null, payload: { error: '請帶 brand_slug' } };
+  if (!principal.user.brandSlugs.includes(brandSlug)) {
+    return { ok: false, brandSlug, payload: { error: '沒有這個品牌的權限' } };
+  }
+  const brands = await sql`
+    SELECT id FROM brands
+    WHERE slug = ${brandSlug} AND organization_id = ${principal.organizationId}::uuid AND is_active = true
+    LIMIT 1
+  `;
+  const brandId = (brands[0] as { id: string } | undefined)?.id;
+  if (!brandId) return { ok: false, brandSlug, payload: { error: '找不到品牌' } };
 
   if (name === 'get_threads_reply_brief') {
     const { buildMuseReplyBrief } = await import('./threads-muse-replies');
@@ -1966,6 +1979,7 @@ export async function callPatrolOrgTool(
         username: str(o.username, 80) || null,
         permalink: str(o.permalink, 500) || null,
         keyword: str(o.keyword, 80) || null,
+        postedAt: str(o.posted_at, 40) || str(o.timestamp, 40) || null,
         decision: o.decision === 'skip' ? 'skip' : 'reply',
         replyText: str(o.reply_text, 500) || null,
         relevance: Number(o.relevance),

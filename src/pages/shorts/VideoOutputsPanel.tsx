@@ -18,7 +18,7 @@ const STATUS: Record<VideoOutput['status'], { label: string; tone: BadgeTone }> 
   approved: { label: '已核准', tone: 'success' },
 };
 const PLATFORM: Record<OutputPlatform, string> = { facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads' };
-const EMPTY: VideoOutputInput = { title: '', caption: '', hashtags: '', crewName: '', crewSlug: '' };
+const EMPTY: VideoOutputInput = { title: '', caption: '', hashtags: '', crewName: '', crewSlug: '', platforms: [], scheduledAt: '', videoKind: 'short_drama' };
 
 /** 剪好的成品：上傳、審核、決定去向。工班影片和一般品牌共用。 */
 export function VideoOutputsPanel({ slug, crew = false }: { slug: string; crew?: boolean }) {
@@ -161,6 +161,33 @@ function Fields({ form, crew, onChange }: { form: VideoOutputInput; crew: boolea
       </label>
       <label className="field">標籤
         <input value={form.hashtags} placeholder="用空格分開" onChange={(e) => onChange({ ...form, hashtags: e.target.value })} />
+      </label>
+      <fieldset className="field">
+        <legend>送審時指定平台（核准一次就依預定時間發布；不選則只歸檔）</legend>
+        {(['facebook', 'instagram', 'threads'] as OutputPlatform[]).map((p) => (
+          <label key={p} style={{ marginRight: 12 }}>
+            <input
+              type="checkbox"
+              checked={(form.platforms ?? []).includes(p)}
+              onChange={(e) => {
+                const cur = new Set(form.platforms ?? []);
+                if (e.target.checked) cur.add(p); else cur.delete(p);
+                onChange({ ...form, platforms: [...cur] });
+              }}
+            /> {PLATFORM[p]}
+          </label>
+        ))}
+      </fieldset>
+      <label className="field">預定發布時間
+        <input type="datetime-local" value={form.scheduledAt ?? ''} onChange={(e) => onChange({ ...form, scheduledAt: e.target.value })} />
+      </label>
+      <label className="field">影片類型
+        <select value={form.videoKind ?? 'short_drama'} onChange={(e) => onChange({ ...form, videoKind: e.target.value })}>
+          <option value="short_drama">短影音</option>
+          <option value="pain_point_video">痛點影片</option>
+          <option value="repair_weekly">修繕週報</option>
+          <option value="tutorial">內部教學片（只歸檔）</option>
+        </select>
       </label>
     </>
   );

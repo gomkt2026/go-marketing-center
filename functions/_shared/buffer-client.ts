@@ -289,8 +289,20 @@ export async function createBufferPost(apiKey: string, input: CreateBufferPostIn
 export async function fetchBufferPostStatus(
   apiKey: string,
   postId: string,
-): Promise<{ status: string; metrics: Record<string, number>; metricsUpdatedAt: string | null }> {
+): Promise<{ status: string; metrics: Record<string, number>; metricsUpdatedAt: string | null; externalLink: string | null }> {
   const data = await bufferGraphql<{ post?: Record<string, unknown> }>(
+    apiKey,
+    `query($id: PostId!) {
+      post(input: { id: $id }) {
+        id
+        status
+        metrics { type value }
+        metricsUpdatedAt
+        externalLink
+      }
+    }`,
+    { id: postId },
+  ).catch(async () => bufferGraphql<{ post?: Record<string, unknown> }>(
     apiKey,
     `query($id: PostId!) {
       post(input: { id: $id }) {
@@ -301,7 +313,7 @@ export async function fetchBufferPostStatus(
       }
     }`,
     { id: postId },
-  );
+  ));
   const post = data.post ?? {};
   const metrics: Record<string, number> = {};
   if (Array.isArray(post.metrics)) {
@@ -313,6 +325,7 @@ export async function fetchBufferPostStatus(
     status: String(post.status ?? ''),
     metrics,
     metricsUpdatedAt: post.metricsUpdatedAt ? String(post.metricsUpdatedAt) : null,
+    externalLink: post.externalLink ? String(post.externalLink) : null,
   };
 }
 

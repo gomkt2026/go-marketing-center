@@ -292,13 +292,13 @@ export async function submitReviewDecision(
     SET status = 'done', updated_at = now(), completed_at = now()
     WHERE content_id = ${contentId}::uuid AND kind = 'review' AND status NOT IN ('cancelled', 'done')
   `;
-  if (decision === 'revise' && comment?.trim()) {
+  if (decision === 'revise') {
     const { notifyContentRevise } = await import('./bot-notify');
     await notifyContentRevise(env, brandId, {
       id: contentId,
       title: content.title,
       revision,
-      reason: comment.trim(),
+      reason: comment?.trim() || '請依審核意見修改後重新送審',
       kind: 'post',
       originalBody: content.body_preview,
     }).catch(() => undefined);

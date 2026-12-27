@@ -221,6 +221,7 @@ export async function submitPending(
     platforms?: string[];
     /** 交回行程上的哪一篇。要先領取，claimedBy 對不上就不收。 */
     planItem?: { id: string; claimedBy: string };
+    silent?: boolean;
   },
 ): Promise<PendingItem> {
   await ensurePendingSchema(env);
@@ -296,7 +297,7 @@ export async function submitPending(
     RETURNING *
   `;
   const item = mapPending(rows[0] as Record<string, unknown>);
-  if (item.status === 'pending') {
+  if (item.status === 'pending' && !params.silent) {
     const { notifyReviewDraft } = await import('./bot-notify');
     await notifyReviewDraft(env, item).catch((e) => console.error('[review] 審核通知失敗', e));
   }
@@ -425,15 +426,16 @@ export async function decidePending(
     const decided = mapPending(updated[0] as Record<string, unknown>);
     if (params.decision === 'revise') {
       const plan = decided.payload.plan as { mode?: string; stage?: string; format?: string } | undefined;
+      const isVideo = Boolean(decided.videoKind) || (decided.media ?? []).some((m) => m.kind === 'video');
       if (plan?.mode === 'external') {
         const { notifyProduceWork } = await import('./bot-notify');
         await notifyProduceWork(env, params.brandId, {
           id: decided.id, title: decided.title, scheduledAt: decided.scheduledAt, platforms: decided.platforms,
           format: typeof plan.format === 'string' ? plan.format : null,
-          reason: null, feedback: decided.decisionComment, updatedAt: decided.decidedAt ?? new Date().toISOString(),
+          reason: params.comment?.trim() || '請依審核意見修改後重新送審',
+          feedback: decided.decisionComment, updatedAt: decided.decidedAt ?? new Date().toISOString(),
         }).catch((e) => console.error('[plan] 產稿通知失敗', e));
       } else {
-        const isVideo = Boolean(decided.videoKind) || (decided.media ?? []).some((m) => m.kind === 'video');
         const { notifyContentRevise } = await import('./bot-notify');
         await notifyContentRevise(env, params.brandId, {
           id: decided.id,

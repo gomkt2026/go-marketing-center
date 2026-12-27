@@ -13,6 +13,7 @@ import { processBrandReplyRound } from '../../../_shared/threads-reply-round';
 import {
   approveReplyForMuse,
   ensureMusePatrolSchema,
+  brandPatrolBotReady,
   getMuseReplyConnector,
   getPatrolSearchDriver,
   normalizePatrolKeywords,
@@ -127,7 +128,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   });
   const autoReply = !!acc.auto_reply;
   const museConnector = await getMuseReplyConnector(context.env, brand.id);
-  const museReplyReady = Boolean(museConnector?.mcpKeyId);
+  const patrolBotReady = await brandPatrolBotReady(context.env, brand.id);
+  const museReplyReady = patrolBotReady || Boolean(museConnector?.mcpKeyId);
   const patrolDailyCount = Math.max(1, Math.min(6, Number((acc as { patrol_daily_count?: number }).patrol_daily_count ?? 2) || 2));
   const patrolTimes = normalizePatrolTimes((acc as { patrol_times?: string[] }).patrol_times, patrolDailyCount);
   const patrolKeywords = normalizePatrolKeywords((acc as { patrol_keywords?: string[] }).patrol_keywords, slug, brand.name);
@@ -235,20 +237,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (body.action === 'scan') {
     const driver = await getPatrolSearchDriver(context.env, brand.id);
     if (driver === 'agent') {
-      const muse = await getMuseReplyConnector(context.env, brand.id);
-      if (!muse) {
-        return error('已選「海巡專員／執行端搜尋」，請先在整合設定連接海巡執行端', 400);
+      if (!(await brandPatrolBotReady(context.env, brand.id))) {
+        return error('已選「海巡專員搜尋」，請先在「連接我的 AI」設定海巡專員', 400);
       }
       const { dispatchMuseThreadsScan } = await import('../../../_shared/threads-muse-replies');
       const dispatched = await dispatchMuseThreadsScan(context.env, {
         brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,
       });
-      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
-      await notifyPatrolScanWork(context.env, brand.id, dispatched.detail).catch(() => undefined);
+      if (!dispatched.dispatched) return error(dispatched.detail, 400);
       return json({
-        ok: dispatched.dispatched,
+        ok: true,
         status: 'muse_scan',
-        detail: `${dispatched.detail}。任務已排進 GO，要等海巡專員／執行端來領取後才會開始搜尋。`,
+        detail: dispatched.detail,
         queued: 0,
         published: 0,
       });
@@ -259,10 +259,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       brandName: brand.name,
       mode: 'manual',
     });
-    if (result.queued > 0 || result.status === 'queued') {
-      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
-      await notifyPatrolScanWork(context.env, brand.id, result.detail).catch(() => undefined);
-    }
     return json({
       ok: result.ok || result.queued > 0 || result.published > 0,
       status: result.status,

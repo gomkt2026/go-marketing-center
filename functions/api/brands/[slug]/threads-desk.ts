@@ -74,6 +74,7 @@ interface DeskAction {
   replyBody?: string;
   replyId?: string;
   replyText?: string;
+  revision?: number;
   autoReply?: boolean;
   autoPublish?: boolean;
 }
@@ -242,7 +243,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     });
 
     const { getMuseReplyConnector } = await import('../../../_shared/threads-muse-replies');
-    const musePatrol = Boolean(await getMuseReplyConnector(context.env, brand.id));
+    const { brandPatrolBotReady } = await import('../../../_shared/threads-muse-replies');
+    const musePatrol = await brandPatrolBotReady(context.env, brand.id);
     const { getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
     const patrolSearchDriver = await getPatrolSearchDriver(context.env, brand.id);
     const pendingCount = slots.filter((s) => s.contentId && !s.skipped && (s.status === 'pending_review' || s.status === 'approved')).length;
@@ -320,7 +322,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (typeof body.autoReply !== 'boolean') return error('需要 autoReply: true / false', 400);
     const { getMuseReplyConnector } = await import('../../../_shared/threads-muse-replies');
     if (body.autoReply && await getMuseReplyConnector(context.env, brand.id)) {
-      return error('這個品牌已改由 Muse 海巡，舊的自動回覆先關閉', 400);
+      return error('這個品牌已改由海巡專員處理，舊的自動回覆先關閉', 400);
     }
     const accRows = await sql`
       SELECT id, access_token_enc FROM brand_social_accounts
@@ -373,20 +375,20 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   if (action === 'scan') {
-    const { getMuseReplyConnector, dispatchMuseThreadsScan, getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
+    const { brandPatrolBotReady, dispatchMuseThreadsScan, getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
     const driver = await getPatrolSearchDriver(context.env, brand.id);
     if (driver === 'agent') {
-      const muse = await getMuseReplyConnector(context.env, brand.id);
-      if (!muse) return error('已選「海巡專員／執行端搜尋」，請先連接海巡執行端', 400);
+      if (!(await brandPatrolBotReady(context.env, brand.id))) {
+        return error('已選「海巡專員搜尋」，請先在「連接我的 AI」設定海巡專員', 400);
+      }
       const dispatched = await dispatchMuseThreadsScan(context.env, {
         brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,
       });
-      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
-      await notifyPatrolScanWork(context.env, brand.id, dispatched.detail).catch(() => undefined);
+      if (!dispatched.dispatched) return error(dispatched.detail, 400);
       return ok({
-        ok: dispatched.dispatched,
+        ok: true,
         status: 'muse_scan',
-        detail: `${dispatched.detail}。任務已排進 GO，已通知海巡專員；待執行端領取後才會開始搜尋。`,
+        detail: dispatched.detail,
         queued: 0,
         published: 0,
       });
@@ -397,10 +399,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       brandName: brand.name,
       mode: 'manual',
     });
-    if (result.queued > 0 || result.status === 'queued') {
-      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
-      await notifyPatrolScanWork(context.env, brand.id, result.detail).catch(() => undefined);
-    }
     return ok({
       ok: result.ok || result.queued > 0 || result.published > 0,
       status: result.status,
@@ -413,18 +411,21 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (action === 'reply_approve' || action === 'reply_skip') {
     if (!body.replyId) return error('需要 replyId', 400);
     const rows = await sql`
-      SELECT id, status FROM threads_reply_targets
+      SELECT id, status, coalesce(revision, 1) AS revision FROM threads_reply_targets
       WHERE id = ${body.replyId}::uuid AND brand_id = ${brand.id}::uuid LIMIT 1
     `;
     if (!rows.length) return error('找不到這則回覆目標', 404);
-    const target = rows[0] as { id: string; status: string };
+    const target = rows[0] as { id: string; status: string; revision: number };
     if (target.status === 'replied') return error('這則已經發布過了', 400);
+    const wantRevision = typeof body.revision === 'number' ? body.revision : Number(body.revision);
+    if (!Number.isInteger(wantRevision) || wantRevision < 1) return error('請重新整理後再操作，內容可能已改過', 409);
+    if (Number(target.revision) !== wantRevision) return error('這則內容已改過，請重新整理', 409);
 
     if (action === 'reply_skip') {
       await sql`
         UPDATE threads_reply_targets
         SET status = 'skipped', reviewed_by_user_id = ${auth.id}::uuid
-        WHERE id = ${target.id}::uuid
+        WHERE id = ${target.id}::uuid AND revision = ${wantRevision}
       `;
       await logActivity(context.env, {
         brandId: brand.id, actorType: 'user', actorUserId: auth.id,

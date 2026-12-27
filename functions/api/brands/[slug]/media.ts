@@ -87,7 +87,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         created += result.created;
         skipped = result.skipped;
       }
-      if (!created) return error(`這個品牌還沒接 ${body.agent === 'grokbot' ? 'Grokbot' : 'Muse'}，請到品牌設定中心接好`, 400);
+      if (!created) return error(`這個品牌還沒接 ${body.agent === 'grokbot' ? 'Grokbot' : 'Muse'}，請到「連接我的 AI」接好`, 400);
       return json({ created, skipped }, 201);
     }
     if (!body.taskId || !/^[0-9a-f-]{36}$/i.test(body.taskId)) return error('缺少任務 id', 400);

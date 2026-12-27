@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, isSuperAdmin } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { rowsToCamel } from '../../../_shared/case';
 import { json, error } from '../../../_shared/response';
@@ -14,11 +14,19 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (auth instanceof Response) return auth;
 
   const sql = getSql(context.env);
-  const rows = await sql`
-    SELECT id, name, title, bio, voice_id, status, error_message, consent_confirmed_at, created_at
-    FROM podcast_guests
-    ORDER BY created_at DESC LIMIT 100
-  `;
+  // 品牌帳號（目前只有 bbbox 進得來）只拿到自己節目用過的來賓
+  const rows = isSuperAdmin(auth)
+    ? await sql`
+        SELECT id, name, title, bio, voice_id, status, error_message, consent_confirmed_at, created_at
+        FROM podcast_guests
+        ORDER BY created_at DESC LIMIT 100
+      `
+    : await sql`
+        SELECT g.id, g.name, g.title, g.bio, g.status, g.created_at
+        FROM podcast_guests g
+        WHERE EXISTS (SELECT 1 FROM podcast_episodes e WHERE e.guest_id = g.id AND e.show_slug = 'bbbox')
+        ORDER BY g.created_at DESC LIMIT 100
+      `;
   return json({ guests: rowsToCamel(rows as Record<string, unknown>[]) });
 };
 

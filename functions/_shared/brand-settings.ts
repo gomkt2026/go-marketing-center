@@ -10,6 +10,7 @@ import {
   saveGrokbotWebhook,
   buildMuseReviewPrompt,
 } from './review-flow';
+import { getPublishConnection, type PublishConnection } from './connection-state';
 
 export interface ChecklistItem {
   id: string;
@@ -39,21 +40,16 @@ export async function listOrganizations(env: Env): Promise<Organization[]> {
 }
 
 /** 品牌可以切「全自動」前要過的檢查。 */
-export async function goLiveChecklist(env: Env, brand: { id: string; slug: string }): Promise<ChecklistItem[]> {
-  const { ensureBufferSchema } = await import('./buffer-schema');
-  await ensureBufferSchema(env).catch(() => undefined);
+export async function goLiveChecklist(
+  env: Env,
+  brand: { id: string; slug: string },
+  connection: PublishConnection,
+): Promise<ChecklistItem[]> {
   const sql = getSql(env);
   const rows = await sql`
     SELECT
       b.interview_completed_at IS NOT NULL OR coalesce(bv.confidence_score, 0) >= 0.6 AS knowledge_ok,
       EXISTS (SELECT 1 FROM brand_image_prompts p WHERE p.brand_id = b.id) AS image_ok,
-      EXISTS (SELECT 1 FROM brand_social_accounts s WHERE s.brand_id = b.id AND s.status = 'connected') AS social_ok,
-      coalesce(b.publish_channel, 'go') = 'buffer' AS buffer_channel,
-      EXISTS (
-        SELECT 1 FROM brand_buffer_settings bs
-        WHERE bs.brand_id = b.id AND bs.api_key_enc IS NOT NULL AND bs.key_status = 'valid'
-          AND jsonb_array_length(coalesce(bs.channels, '[]'::jsonb)) > 0
-      ) AS buffer_ok,
       EXISTS (
         SELECT 1 FROM brand_agent_connectors c
         WHERE c.brand_id = b.id AND c.enabled AND c.can_post AND c.mcp_key_id IS NOT NULL AND c.last_seen_at IS NOT NULL
@@ -67,6 +63,7 @@ export async function goLiveChecklist(env: Env, brand: { id: string; slug: strin
   `.catch(() => []);
   const r = (rows[0] ?? {}) as Record<string, boolean>;
   const slug = brand.slug;
+  const agentPosts = connection.channel === 'go' && Boolean(r.agent_ok);
   return [
     {
       id: 'knowledge', label: '品牌智慧已建立', done: Boolean(r.knowledge_ok), required: true,
@@ -77,10 +74,8 @@ export async function goLiveChecklist(env: Env, brand: { id: string; slug: strin
       hint: '品牌問答完成後會自動產生，不用自己寫 Prompt。', link: `/${slug}/intelligence`,
     },
     {
-      id: 'channel', label: '至少一個發文管道', done: Boolean(r.buffer_channel ? r.buffer_ok : (r.social_ok || r.agent_ok)), required: true,
-      hint: r.buffer_channel
-        ? 'Buffer Key 已設定且至少綁定一個頻道。'
-        : 'GO 直發帳號已連線，或 Muse／Grokbot 已接上並測試成功。',
+      id: 'channel', label: '社群發文已連上', done: connection.ready || agentPosts, required: true,
+      hint: !connection.ready && agentPosts ? 'Muse／Grokbot 已接上並測試成功。' : `${connection.summary}。`,
       link: `/${slug}/brand-settings`,
     },
     {
@@ -102,10 +97,19 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
   const { ensurePendingSchema } = await import('./pending-flow');
   await ensurePendingSchema(env);
   const sql = getSql(env);
-  const [rows, organizations, checklist] = await Promise.all([
+  const connection = await getPublishConnection(env, brand.id);
+  const [rows, organizations, checklist, switchRows] = await Promise.all([
     sql`SELECT automation_mode, organization_id, interview_completed_at FROM brands WHERE id = ${brand.id}::uuid`,
     listOrganizations(env),
-    goLiveChecklist(env, brand),
+    goLiveChecklist(env, brand, connection),
+    sql`
+      SELECT a.id, a.created_at, a.before_state, a.after_state, u.display_name
+      FROM activity_logs a
+      LEFT JOIN users u ON u.id = a.actor_user_id
+      WHERE a.brand_id = ${brand.id}::uuid AND a.action = 'brand.publish_channel_changed'
+      ORDER BY a.created_at DESC
+      LIMIT 5
+    `.catch(() => []),
   ]);
   const row = (rows[0] ?? {}) as Record<string, unknown>;
   const review = await loadBrandReviewSettings(env, brand.id);
@@ -118,6 +122,14 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
     interviewCompletedAt: (row.interview_completed_at as string | null) ?? null,
     organizations,
     checklist,
+    connection,
+    channelHistory: (switchRows as Record<string, unknown>[]).map((h) => ({
+      id: String(h.id),
+      at: String(h.created_at),
+      by: (h.display_name as string | null) ?? null,
+      from: (h.before_state as { publishChannel?: string } | null)?.publishChannel ?? null,
+      to: (h.after_state as { publishChannel?: string } | null)?.publishChannel ?? null,
+    })),
     reviewAgent: executorAgent,
     executorAgent,
     mediaAgent: review.mediaAgent,

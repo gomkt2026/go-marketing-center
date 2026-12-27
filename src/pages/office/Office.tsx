@@ -708,7 +708,7 @@ export function Office({ view = false, room = 'go' }: { view?: boolean; room?: '
           {room === 'bbbox' ? '和居家居行銷辦公室' : 'Go 行銷辦公室'}
           <small>{view ? '展示畫面，只能看' : room === 'bbbox' ? '點一個人，問這一牌的草稿和賞屋' : data?.quiet ? '凌晨這一班只留方向，八點才發' : '點一個人，直接問，他用手上的資料回答'}</small>
           {!view && room === 'bbbox' && <Link className="office-film" to="/bbbox/intelligence">品牌智慧</Link>}
-          {!view && room === 'bbbox' && <Link className="office-film" to="/bbbox/contents">草稿工作台</Link>}
+          {!view && room === 'bbbox' && <Link className="office-film" to="/bbbox/contents">待審</Link>}
           {!view && room !== 'bbbox' && <a className="office-film" href="/watch/office" target="_blank" rel="noreferrer">手機展示連結</a>}
           {data?.standup && !view ? (
             <span className="office-film">{standupSummary(data.standup) || '這一班還沒有討論摘要'}</span>

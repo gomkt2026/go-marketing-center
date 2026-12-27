@@ -171,11 +171,11 @@ export function ThreadsReplies() {
   return (
     <div>
       <PageHeader
-        title={`${brand.name} Threads 回覆歷史`}
-        subtitle="看已回覆、已略過、失敗。日常核准請回工作台的海巡回覆待審。時段與關鍵字在品牌設定。"
+        title={`${brand.name} 留言紀錄`}
+        subtitle="看已回覆、已略過、失敗。要核准的回覆在待審。時段與關鍵字在海巡設定。"
         actions={
           <Link to={`/${slug}/contents?queue=patrol`}>
-            <Button variant="secondary">回工作台</Button>
+            <Button variant="secondary">去待審</Button>
           </Link>
         }
       />
@@ -635,7 +635,7 @@ export function ThreadsReplies() {
               <li>Muse 搜到公開貼文並寫好回覆後，會出現在待審核。你核准後，再由 Muse 發出。</li>
               <li>舊的 GO 關鍵字搜尋、AI 產回覆、連結直接回覆已關閉。</li>
               <li>海巡時段到了，排程也會再派一次任務給 Muse。若 Muse 沒有定時檢查，任務會一直停在排隊。</li>
-              <li>海巡時段與 Muse 設定文在品牌設定。改完後再複製設定文貼給 Muse。</li>
+              <li>海巡時段與 Muse 設定文在海巡設定。改完後再複製設定文貼給 Muse。</li>
             </>
           ) : (
             <>

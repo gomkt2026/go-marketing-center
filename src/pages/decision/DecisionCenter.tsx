@@ -6,6 +6,7 @@ import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/context/AuthContext';
 import { useBrand } from '@/context/BrandContext';
+import { BrandFilter } from '@/components/brand/BrandFilter';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { Proposal, ProposalStatus } from '@/types';
@@ -21,7 +22,8 @@ const riskLabel: Record<string, string> = { low: '低', medium: '中', high: '�
 
 export function DecisionCenter() {
   const { user } = useAuth();
-  const { brandById, currentBrand } = useBrand();
+  const { brandById, brands } = useBrand();
+  const [brandFilter, setBrandFilter] = useState('');
   const { data, loading, error, reload } = useAsyncData(() => api.proposals(), []);
   const collaborationsQuery = useAsyncData(() => api.collaborations(), []);
   const [flash, setFlash] = useState<{ id: string; kind: 'approve' | 'reject' } | null>(null);
@@ -29,9 +31,9 @@ export function DecisionCenter() {
   if (loading) return <LoadingState />;
   if (error || !data) return <ErrorState message={error ?? '載入失敗'} onRetry={reload} />;
 
-  // 跟隨上方品牌切換:單一品牌時只顯示該品牌與跨品牌合作的提案
-  const items = currentBrand
-    ? data.proposals.filter((p) => p.brandId === currentBrand.id || !p.brandId)
+  // 預設看全部，才不會漏掉別的品牌；跨品牌合作的提案一律顯示
+  const items = brandFilter
+    ? data.proposals.filter((p) => p.brandId === brandFilter || !p.brandId)
     : data.proposals;
   const decisions = data.decisions;
   const collaborations = collaborationsQuery.data?.collaborations ?? [];
@@ -63,8 +65,10 @@ export function DecisionCenter() {
       <PageHeader
         title="決策中心"
         subtitle="AI 討論後只能形成提案(方案 A/B/C);批准、修改、退回、否決永遠由管理者執行"
+        actions={<BrandFilter brands={brands} value={brandFilter} onChange={setBrandFilter} />}
       />
 
+      {pending.length === 0 && <Card><p style={{ fontSize: 14 }}>目前沒有等待決策的提案。</p></Card>}
       <div style={{ display: 'grid', gap: 16 }}>
         {pending.map((p) => (
           <ProposalCard key={p.id} proposal={p} scopeLabel={scopeLabel(p)} flash={flash?.id === p.id ? flash.kind : null} onAct={act} />

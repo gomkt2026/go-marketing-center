@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -9,17 +9,10 @@ import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
 import { useMeta } from '@/context/MetaContext';
 import { useAuth } from '@/context/AuthContext';
-import { ROLE_LABELS } from '@/lib/constants';
+import { ROLE_LABELS, USER_ROLE_LABELS } from '@/lib/constants';
 import { api, ApiError, brandSettingsApi, orgApi, type Organization } from '@/lib/api';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import type { User, UserRole } from '@/types';
-
-const USER_ROLE_LABELS: Record<UserRole, string> = {
-  super_admin: '集團管理者',
-  brand_manager: '品牌負責人',
-  brand_editor: '品牌編輯',
-  viewer: '唯讀',
-};
 
 const permissionMatrix: { action: string; ai: boolean; editor: boolean; manager: boolean; admin: boolean }[] = [
   { action: '建立提案 Proposal', ai: true, editor: false, manager: false, admin: false },
@@ -54,9 +47,8 @@ export function Settings() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'super_admin';
   const tabs = [
-    { id: 'agents', label: 'AI Agents' },
-    { id: 'line', label: 'Line 通知' },
-    { id: 'permissions', label: '權限管理' },
+    { id: 'agents', label: 'AI 成員' },
+    { id: 'permissions', label: '權限說明' },
     ...(isAdmin ? [{ id: 'brands', label: '品牌' }, { id: 'accounts', label: '品牌帳號' }, { id: 'orgs', label: '組織成員' }] : []),
   ];
   const requestedTab = new URLSearchParams(window.location.search).get('tab');
@@ -64,35 +56,12 @@ export function Settings() {
   const { brandById } = useBrand();
   const { agents, users } = useMeta();
 
+  // LINE 通知已搬到「通知」分頁，舊連結照樣能到
+  if (requestedTab === 'line') return <Navigate to="/settings/notifications" replace />;
+
   return (
     <div>
-      <PageHeader title="設定" subtitle="AI Agents、權限、新增品牌與品牌登入帳號" />
-      <Card style={{ marginBottom: 16, borderLeft: '4px solid var(--color-primary)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div>
-            <strong style={{ fontSize: 14 }}>Threads／Meta 申請手冊</strong>
-            <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 6, lineHeight: 1.7 }}>
-              App Review 送審畫面、可貼文案、資料處理與過審後接新品牌的步驟，都記在這一頁，避免之後重做。
-            </p>
-          </div>
-          <Link to="/settings/meta-threads">
-            <Button variant="secondary">打開手冊</Button>
-          </Link>
-        </div>
-      </Card>
-      <Card style={{ marginBottom: 16, borderLeft: '4px solid var(--color-primary)' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-          <div>
-            <strong style={{ fontSize: 14 }}>AI 連接器</strong>
-            <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 6, lineHeight: 1.7 }}>
-              產生金鑰後，Claude、Grok、ChatGPT、Gemini 可以查行程、成效，把圖片存進素材庫，也可以在你明確說發的時候排程。
-            </p>
-          </div>
-          <Link to="/settings/mcp">
-            <Button variant="secondary">打開連接器</Button>
-          </Link>
-        </div>
-      </Card>
+      <PageHeader title="組織設定" subtitle={isAdmin ? 'AI 成員、權限、品牌、帳號與組織成員' : 'AI 成員與權限說明'} />
       <Card style={{ padding: 0, marginBottom: 16 }}>
         <div style={{ padding: '4px 16px 0' }}>
           <Tabs tabs={tabs} active={tab} onChange={setTab} />
@@ -161,19 +130,24 @@ export function Settings() {
         </>
       )}
 
-      {tab === 'line' && (
-        <>
-          <LineNotifyPanel />
-          {(user?.role === 'super_admin' || user?.role === 'brand_manager') && (
-            <div style={{ marginTop: 16 }}>
-              <LineSpacesPanel />
-            </div>
-          )}
-        </>
-      )}
       {tab === 'brands' && isAdmin && <BrandsOnboardPanel />}
       {tab === 'accounts' && isAdmin && <BrandAccountsPanel />}
       {tab === 'orgs' && isAdmin && <OrgMembersPanel />}
+    </div>
+  );
+}
+
+export function NotificationSettings() {
+  const { user } = useAuth();
+  return (
+    <div>
+      <PageHeader title="通知" subtitle="用 LINE 收待審和發布失敗的通知。" />
+      <LineNotifyPanel />
+      {(user?.role === 'super_admin' || user?.role === 'brand_manager') && (
+        <div style={{ marginTop: 16 }}>
+          <LineSpacesPanel />
+        </div>
+      )}
     </div>
   );
 }
@@ -543,7 +517,7 @@ function BrandsOnboardPanel() {
         <h3 style={{ fontSize: 15, marginBottom: 6 }}>新增品牌</h3>
         <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 14, lineHeight: 1.7 }}>
           建完會自動帶發文時段、小編 Agent 與 SEO 主題庫。接著跟 AI 品牌問答補齊資料，
-          再到「品牌設定中心」接 Muse／Grokbot、開自動發文。
+          再到「設定」連社群帳號和 AI。
         </p>
         <form onSubmit={(e) => void handleSubmit(e)} style={{ display: 'grid', gap: 12, maxWidth: 640 }}>
           <div className="grid-2" style={{ gap: 12 }}>
@@ -626,7 +600,7 @@ function BrandsOnboardPanel() {
             <div style={{ fontSize: 13, lineHeight: 1.7, background: 'var(--color-bg-soft)', padding: '12px', borderRadius: 8, display: 'grid', gap: 10 }}>
               <div>
                 已建立 {createdSlug}，並產出 {seoTopicCount} 則 SEO 主題。新品牌預設「自動化關閉」、發文方式為 Buffer，
-                下一步跟 AI 聊 5 分鐘把品牌資料補齊，再到品牌設定中心接 Buffer。若要先用 Go 直接發文，可在品牌設定切回。
+                下一步跟 AI 聊 5 分鐘把品牌資料補齊，再到「社群發文設定」接 Buffer。若要先用 Go 直接發文，可在同一頁更換。
               </div>
               <div>
                 <Link to={`/${createdSlug}/intelligence`}>
@@ -673,7 +647,7 @@ function BrandsOnboardPanel() {
                   {finishing ? '整理中…' : '上傳並整理進品牌智慧'}
                 </Button>
                 <Link to={`/${createdSlug}/intelligence`}>品牌智慧</Link>
-                <Link to={`/${createdSlug}/brand-settings`}>品牌設定中心</Link>
+                <Link to={`/${createdSlug}/brand-settings`}>社群發文設定</Link>
                 <Link to={`/${createdSlug}/posting-times`}>發文時段</Link>
                 <Link to={`/${createdSlug}/seo`}>官網 SEO</Link>
                 <Link to={`/${createdSlug}/social`}>社群帳號</Link>
@@ -694,7 +668,7 @@ function BrandsOnboardPanel() {
                 <div style={{ fontSize: 13, fontWeight: 700 }}>{b.name}</div>
                 <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{b.slug} · {b.tagline || '尚無定位'}</div>
               </div>
-              <Link to={`/${b.slug}/workspace`} style={{ fontSize: 12 }}>工作台</Link>
+              <Link to={`/${b.slug}/workspace`} style={{ fontSize: 12 }}>總覽</Link>
               <Link to={`/${b.slug}/seo`} style={{ fontSize: 12 }}>SEO</Link>
             </div>
           ))}
@@ -940,7 +914,7 @@ function OrgMembersPanel() {
           </select>
         </label>
         <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 8 }}>
-          品牌歸屬可在各品牌設定中心指定組織。目前系統品牌：{brands.map((b) => b.name).join('、')}
+          品牌歸屬可在各品牌的「社群發文設定 › 其他社群設定」指定組織。目前系統品牌：{brands.map((b) => b.name).join('、')}
         </div>
       </Card>
       <Card>

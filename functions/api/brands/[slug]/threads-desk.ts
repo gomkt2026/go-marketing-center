@@ -363,7 +363,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       ok: true,
       status: body.autoPublish ? 'auto_publish_on' : 'auto_publish_off',
       detail: body.autoPublish
-        ? '已開啟到期安全網:工作台沒人批准時,到點仍會發出'
+        ? '已開啟到期安全網:沒人批准時,到點仍會發出'
         : '已關閉到期安全網:沒批准就不會發',
       autoPublish: body.autoPublish,
     });
@@ -551,7 +551,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     `;
     await sql`
       INSERT INTO publishing_logs (publishing_job_id, event, detail)
-      VALUES (${jobId}::uuid, 'retried', '工作台重新排入發布')
+      VALUES (${jobId}::uuid, 'retried', '重新排入發布')
     `;
     await sql`UPDATE contents SET status = 'scheduled', updated_at = now() WHERE id = ${content.id}::uuid`;
     return ok({ ok: true, status: 'scheduled' });

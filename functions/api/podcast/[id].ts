@@ -49,7 +49,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const readyChunks = (segRows as { audio_url: string | null }[]).filter((s) => s.audio_url).length;
 
   // 訪談集:來賓也放進 agents 陣列(id 用 guest: 前綴,前端用 brandSlug='guest' 識別)
-  const agents = rowsToCamel(agentRows as Record<string, unknown>[]);
+  // 只回傳這集有開口的人物，不把其他組織的人物一起帶出去
+  const speakerIds = new Set(script.map((line) => line.agentId));
+  const agents = rowsToCamel((agentRows as Record<string, unknown>[]).filter((a) => speakerIds.has(String(a.id))));
   if (episode.guestId) {
     const guestRows = await sql`
       SELECT id, name, title, status FROM podcast_guests WHERE id = ${episode.guestId as string}::uuid LIMIT 1

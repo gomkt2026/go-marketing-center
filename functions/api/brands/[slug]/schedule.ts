@@ -209,7 +209,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     `;
     await sql`
       INSERT INTO publishing_logs (publishing_job_id, event, detail)
-      VALUES (${job.id}::uuid, 'cancelled', '行程表拉回工作台待審')
+      VALUES (${job.id}::uuid, 'cancelled', '行程表拉回待審')
     `;
     await logActivity(context.env, {
       brandId: brand.id, actorType: 'user', actorUserId: auth.id,

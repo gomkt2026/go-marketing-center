@@ -1,6 +1,6 @@
 .office-page {
   margin: -24px -28px;
-  height: calc(100dvh - 64px);
+  height: 100dvh;
   min-height: 560px;
   display: flex;
   flex-direction: column;
@@ -1608,12 +1608,12 @@
   50% { transform: translateY(-7px); }
 }
 
+.app-main:has(.office-page) > .step-tabs { display: none; }
+
 @media (max-width: 960px) {
   .app-main:has(.office-page) {
     display: flex;
     flex-direction: column;
-    height: calc(100dvh - 56px);
-    max-height: calc(100dvh - 56px);
     padding: 0;
     overflow: hidden;
   }

@@ -13,10 +13,10 @@ interface ButtonProps {
 }
 
 const variants: Record<Variant, { bg: string; color: string; border: string }> = {
-  primary: { bg: 'var(--color-primary)', color: '#2E3B26', border: 'transparent' },
+  primary: { bg: 'var(--color-primary)', color: 'var(--color-on-primary, #2E3B26)', border: 'transparent' },
   accent: { bg: 'var(--color-accent)', color: '#fff', border: 'transparent' },
-  secondary: { bg: 'var(--color-secondary-soft)', color: 'var(--color-secondary)', border: 'transparent' },
-  danger: { bg: 'var(--color-danger-soft)', color: '#B85454', border: 'transparent' },
+  secondary: { bg: 'var(--btn-secondary-bg, var(--color-secondary-soft))', color: 'var(--color-secondary)', border: 'var(--btn-secondary-border, transparent)' },
+  danger: { bg: 'var(--color-danger-soft)', color: 'var(--color-danger-text, #B85454)', border: 'transparent' },
   ghost: { bg: 'transparent', color: 'var(--color-text-muted)', border: '1px solid var(--color-border)' },
 };
 
@@ -24,8 +24,7 @@ export function Button({ variant = 'primary', style, children, ...rest }: Button
   const v = variants[variant];
   return (
     <motion.button
-      whileHover={{ scale: 1.02 }}
-      whileTap={{ scale: 0.98 }}
+      whileTap={rest.disabled ? undefined : { scale: 0.98 }}
       transition={{ duration: 0.15 }}
       {...rest}
       style={{
@@ -36,7 +35,8 @@ export function Button({ variant = 'primary', style, children, ...rest }: Button
         padding: '8px 16px',
         fontSize: 13,
         fontWeight: 600,
-        cursor: 'pointer',
+        cursor: rest.disabled ? 'not-allowed' : 'pointer',
+        opacity: rest.disabled ? 0.55 : 1,
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',

@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
-import { HubShortcuts } from '@/components/layout/HubShortcuts';
 import { Card } from '@/components/ui/Card';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { useBrand } from '@/context/BrandContext';
@@ -61,7 +60,7 @@ const genSourceLabel: Record<string, string> = {
 const PLATFORM_COLUMNS: { id: 'facebook' | 'instagram' | 'threads' | 'website'; label: string; note: string }[] = [
   { id: 'facebook', label: 'Facebook', note: '每天台灣 19:00 一則業者主題;帳號需 API 已連線並開啟自動發布' },
   { id: 'instagram', label: 'Instagram', note: '與 FB 同一主題、每天 19:00 一則;必須有配圖才會自動發' },
-  { id: 'threads', label: 'Threads', note: '主題在品牌設定的發文時段自訂；日常請到工作台的 Threads 今日發文批准後才發' },
+  { id: 'threads', label: 'Threads', note: '主題在「發文時段」調整；到「待審」核准後才會發' },
   { id: 'website', label: '官網長文', note: '批准後一鍵發到 /blog。Washgo / Homigo / TaskGo 依品牌 ingest。沒有金鑰會發布失敗。' },
 ];
 
@@ -94,14 +93,8 @@ export function Publishing() {
   return (
     <div>
       <PageHeader
-        title={`${brand.name} 發布管理`}
+        title={`${brand.name} 發布紀錄`}
         subtitle="FB / IG / Threads / 官網長文；發布保留時間、平台、版本、發布人"
-      />
-      <HubShortcuts
-        items={[
-          { to: `/${brand.slug}/schedule`, label: '行程表' },
-          { to: `/${brand.slug}/brand-settings`, label: '品牌設定' },
-        ]}
       />
       <div className="grid-auto" style={{ gap: 14, alignItems: 'start' }}>
         {PLATFORM_COLUMNS.map((col) => {

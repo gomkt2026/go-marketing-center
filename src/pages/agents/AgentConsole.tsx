@@ -203,7 +203,7 @@ function Instruct({ brands, connectors, onCreated }: {
           <option value="grokbot">Grokbot</option>
           <option value="muse">Muse</option>
         </select>
-        {available.length === 0 && <span style={{ color: 'var(--color-text-muted)' }}>還沒有品牌接 {AGENT_LABEL[agent]}，到各品牌「品牌設定中心」接上。</span>}
+        {available.length === 0 && <span style={{ color: 'var(--color-text-muted)' }}>還沒有品牌接 {AGENT_LABEL[agent]}，到各品牌的「連接我的 AI」接上。</span>}
         {available.map((b) => (
           <label key={b.id}>
             <input
@@ -336,7 +336,7 @@ export function AgentConsole() {
                   {brands.filter((b) => !brandFilter || b.slug === brandFilter).map((b) => (
                     <tr key={b.id} style={{ borderTop: '1px solid var(--color-border)', verticalAlign: 'top' }}>
                       <td style={{ padding: 8 }}>
-                        <Link to={`/${b.slug}/brand-settings`} style={{ fontWeight: 700 }}>{b.name}</Link>
+                        <Link to={`/${b.slug}/ai-connect`} style={{ fontWeight: 700 }}>{b.name}</Link>
                         {!b.interviewDone && <div style={{ fontSize: 12, color: 'var(--color-accent)' }}>品牌資料待補</div>}
                       </td>
                       <td style={{ padding: 8 }}>{MODE_LABEL[b.automationMode] ?? b.automationMode}</td>

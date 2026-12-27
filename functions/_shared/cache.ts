@@ -4,7 +4,7 @@ const mem = new Map<string, { exp: number; value: unknown }>();
 
 export const cacheKeys = {
   brand: (slug: string) => `brand:${slug}`,
-  brandsAll: 'brands:all',
+  brandsAll: 'brands:all:v2',
   slots: (brandId: string) => `slots:${brandId}`,
   desk: (slug: string) => `desk:${slug}`,
   workspace: (slug: string) => `workspace:${slug}`,

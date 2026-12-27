@@ -19,6 +19,8 @@ export interface DbBrand {
   hasIngestKey?: boolean;
   currentVersionId: string | null;
   versionNumber?: number | null;
+  organizationName?: string | null;
+  organizationSlug?: string | null;
 }
 
 const FALLBACK_LOGOS: Record<string, string> = {
@@ -51,9 +53,11 @@ async function selectActiveBrands(env: Env) {
     SELECT b.id, b.slug, b.name, b.tagline, b.primary_color, b.logo_url,
            b.website_url, b.website_note, b.current_version_id, v.version_number,
            b.blog_base_url, b.ingest_base_url,
-           (b.ingest_key_enc IS NOT NULL AND b.ingest_key_enc <> '') AS has_ingest_key
+           (b.ingest_key_enc IS NOT NULL AND b.ingest_key_enc <> '') AS has_ingest_key,
+           o.name AS organization_name, o.slug AS organization_slug
     FROM brands b
     LEFT JOIN brand_versions v ON v.id = b.current_version_id
+    LEFT JOIN organizations o ON o.id = b.organization_id
     WHERE b.is_active = true
     ORDER BY b.name
   `;

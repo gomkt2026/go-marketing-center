@@ -132,7 +132,7 @@ export function MetaThreadsPlaybook() {
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <Link to={`/${slug}/social`}><Button variant="secondary">去社群帳號</Button></Link>
-            <Link to={`/${slug}/contents?queue=patrol`}><Button variant="ghost">去工作台海巡</Button></Link>
+            <Link to={`/${slug}/contents?queue=patrol`}><Button variant="ghost">去待審看海巡回覆</Button></Link>
           </div>
         }
       />
@@ -191,7 +191,7 @@ function OverviewTab() {
         <strong style={{ fontSize: 14 }}>記住這幾件事，之後才不會重做</strong>
         <ol style={list}>
           <li>回自己貼文底下的留言，多半算 <code>threads_content_publish</code>，<strong>不會</strong>點亮 <code>threads_manage_replies</code>。要打 <code>POST {'{REPLY_ID}'}/manage_reply</code>，參數 <code>hide=false</code>。</li>
-          <li><code>threads_keyword_search</code> 未過審只能搜到自己的文。系統會略過自己，所以工作台回覆區會是空的。這是 Meta 規定，不是連線壞掉。</li>
+          <li><code>threads_keyword_search</code> 未過審只能搜到自己的文。系統會略過自己，所以待審的回覆區會是空的。這是 Meta 規定，不是連線壞掉。</li>
           <li>資料控管者只能填商家驗證上的<strong>法定公司全名</strong>，不要填 Washgo、匠管、GO 行銷中心。</li>
           <li>過審後不要另開 App。新品牌只要把 Threads 帳號加進測試人員（或正式上線後直接授權），在「社群帳號」重走授權、換長效 token。</li>
           <li>不要用非官方爬蟲或 RPA 掃別人的 Threads。</li>
@@ -250,7 +250,7 @@ function ReviewTab() {
         <strong style={{ fontSize: 14 }}>三、資料處理之後</strong>
         <p style={{ ...body, marginTop: 8 }}>
           填完資料處理會進「審核人員指示」。把測試小編帳密、已連線的 Threads 帳號寫上去，並給審核員登入 {PRODUCT_URL} 的步驟。
-          送出後等審核。核准後到社群帳號重新授權，工作台「立即掃文」才能看到別人的公開文。
+          送出後等審核。核准後到社群帳號重新授權，待審的「立即掃文」才能看到別人的公開文。
         </p>
       </Card>
     </div>
@@ -366,7 +366,7 @@ function BrandTab({ slug }: { slug: string }) {
           <li>在該品牌「<Link to={`/${slug}/social`}>社群帳號</Link>」重新走 Threads 授權視窗。</li>
           <li>權限一定要勾 <code>threads_basic</code>、<code>threads_content_publish</code>、<code>threads_keyword_search</code>、<code>threads_manage_replies</code>。成效再加 <code>threads_manage_insights</code>。</li>
           <li>換成 60 天長效 token，貼回本系統，按「測試連線」。</li>
-          <li>到「<Link to={`/${slug}/contents?queue=patrol`}>工作台海巡回覆</Link>」按「請 Muse 海巡」。能看到別人的公開文，回覆佇列才會開始有東西。</li>
+          <li>到「<Link to={`/${slug}/contents?queue=patrol`}>待審的海巡回覆</Link>」按「請 Muse 海巡」。能看到別人的公開文，回覆佇列才會開始有東西。</li>
         </ol>
       </Card>
 
@@ -379,7 +379,7 @@ function BrandTab({ slug }: { slug: string }) {
           <li>在本系統設定裡為新品牌建立登入帳號，並指定可管理的品牌。</li>
           <li>開發模式期間：把該品牌 Threads 帳號加進 App 測試人員，對方要在手機 Threads「設定 → 帳號 → 網站權限」接受邀請。</li>
           <li>走同一套授權視窗，勾齊上面五個權限，換長效 token。</li>
-          <li>到該品牌「社群帳號」貼 token、測連線。自動回覆預設關，先走工作台人工按「發」。</li>
+          <li>到該品牌「社群帳號」貼 token、測連線。自動回覆預設關，先在待審人工按「發」。</li>
           <li>到期安全網、每小時／每日回覆上限依品牌再調。建議先 3–5／10–15。</li>
         </ol>
       </Card>

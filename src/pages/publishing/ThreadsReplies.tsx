@@ -18,9 +18,11 @@ const TABS: { id: string; label: string }[] = [
 
 const statusTone: Record<ThreadsReplyStatus, BadgeTone> = {
   pending: 'accent', approved: 'accent', sending: 'accent', replied: 'primary', skipped: 'default', failed: 'danger',
+  pending_confirm: 'accent', expired: 'default',
 };
 const statusLabel: Record<ThreadsReplyStatus, string> = {
   pending: '待審核', approved: '已核准，等待發送', sending: '已核准，發送中', replied: '已發送', skipped: '已略過', failed: '發送失敗',
+  pending_confirm: '待確認是否已發送', expired: '已過期（逾 48h）',
 };
 
 function checkTone(ok: boolean | null): BadgeTone {

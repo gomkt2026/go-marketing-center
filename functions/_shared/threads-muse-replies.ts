@@ -97,12 +97,14 @@ export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: 
     patrol_times: string[] | null; patrol_daily_count: number | null; patrol_keywords: string[] | null;
   } | undefined;
   const quota = await getReplyQuotaState(env, brandId);
-  const dailyCap = clampReplyDailyCap(acc?.reply_daily_cap);
+  const { getBrandReplyDailyLimit, getReplyQuotaToday } = await import('./reply-limits');
+  const dailyCap = await getBrandReplyDailyLimit(env, brandId);
+  const today = await getReplyQuotaToday(env, brandId);
   const hourlyCap = clampReplyHourlyCap(acc?.reply_hourly_cap);
   const patrolDailyCount = Math.max(1, Math.min(6, Number(acc?.patrol_daily_count ?? 2) || 2));
   const keywords = normalizePatrolKeywords(acc?.patrol_keywords, brandSlug, brandName);
   const guide = getThreadsReplyGuide(brandSlug);
-  const slotsRemaining24h = Math.max(0, dailyCap - quota.replied24h);
+  const slotsRemaining24h = dailyCap === 0 ? 0 : Math.max(0, dailyCap - today.repliedToday);
   return {
     brandSlug,
     brandName,
@@ -122,7 +124,7 @@ export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: 
       '不要回覆 @' + (acc?.account_name ?? '自家帳號') + ' 自己的文、不要回超過 7 天的舊文。',
       '覺得值得互動就 decision=reply 並寫 reply_text（30–90 字、品牌口吻）；不值得就 decision=skip。',
       'submit 之後一律進 GO 待審核，不要自己 publish。',
-      `近 24 小時還可發 ${slotsRemaining24h} 則（上限 ${dailyCap}）。若已達上限，GO 會警示，已核准的稿先留著。`,
+      `今天（台北時間）還可發 ${slotsRemaining24h} 則海巡回覆（上限 ${dailyCap}，0 表示停止）。若已達上限，GO 會保留內容等你改時間或略過。`,
       '回覆不可有連結、優惠、私訊我、系統測試句。',
       'GO 核准後會通知海巡專員。用這個品牌的 Threads 帳號回覆，再 report_threads_reply 回報連結或失敗原因。',
     ],
@@ -299,6 +301,7 @@ export async function approveReplyForMuse(env: Env, params: {
     SET status = 'approved',
         reply_text = COALESCE(${text}, reply_text),
         reviewed_by_user_id = ${params.userId ?? null}::uuid,
+        approved_at = now(),
         updated_at = now()
     WHERE id = ${params.targetId}::uuid AND brand_id = ${params.brandId}::uuid
       AND status = 'pending'
@@ -313,7 +316,7 @@ export async function listApprovedMuseReplies(env: Env, brandId: string) {
   const rows = await sql`
     SELECT id, target_post_id, target_permalink, target_username, target_text, reply_text, source_keyword, updated_at
     FROM threads_reply_targets
-    WHERE brand_id = ${brandId}::uuid AND status = 'approved'
+    WHERE brand_id = ${brandId}::uuid AND status IN ('approved', 'sending')
     ORDER BY updated_at ASC
     LIMIT 20
   `;

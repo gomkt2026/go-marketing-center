@@ -9,7 +9,7 @@ import type { PendingItem } from './pending-flow';
 // 產稿通知叫醒做內容的外部 AI；審核通知叫醒審核 bot。兩邊分開設定。
 // 同一篇的同一個版本只通知一次。失敗會記下來，排程再送。
 
-export type NoticeKind = 'produce' | 'review';
+export type NoticeKind = 'produce' | 'review' | 'patrol';
 
 let schemaReady = false;
 
@@ -30,10 +30,28 @@ export async function ensureBotNoticeSchema(env: Env): Promise<void> {
   `;
   await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS review_bot_id UUID REFERENCES review_bots(id) ON DELETE SET NULL`;
   await sql`
+    CREATE TABLE IF NOT EXISTS patrol_bots (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, webhook_url TEXT, webhook_auth TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS video_produce_bots (
+      id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+      organization_id UUID NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, webhook_url TEXT, webhook_auth TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )
+  `;
+  await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS patrol_bot_id UUID REFERENCES patrol_bots(id) ON DELETE SET NULL`;
+  await sql`ALTER TABLE brands ADD COLUMN IF NOT EXISTS video_produce_bot_id UUID REFERENCES video_produce_bots(id) ON DELETE SET NULL`;
+  await sql`
     CREATE TABLE IF NOT EXISTS bot_notices (
       id             UUID PRIMARY KEY DEFAULT gen_random_uuid(),
       brand_id       UUID NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
-      kind           TEXT NOT NULL CHECK (kind IN ('produce', 'review')),
+      kind           TEXT NOT NULL CHECK (kind IN ('produce', 'review', 'patrol')),
       entity_id      UUID NOT NULL,
       version_key    TEXT NOT NULL,
       payload        JSONB NOT NULL DEFAULT '{}',
@@ -76,6 +94,26 @@ async function destination(env: Env, brandId: string, kind: NoticeKind): Promise
     if (!row?.webhook_url || !row.webhook_auth) return null;
     return { url: row.webhook_url, auth: row.webhook_auth };
   }
+  if (kind === 'patrol') {
+    const rows = await sql`
+      SELECT p.webhook_url, p.webhook_auth, p.organization_id, b.organization_id AS brand_org
+      FROM brands b
+      JOIN patrol_bots p ON p.id = b.patrol_bot_id
+      WHERE b.id = ${brandId}::uuid
+    `;
+    const row = rows[0] as { webhook_url?: string | null; webhook_auth?: string | null; organization_id: string; brand_org: string | null } | undefined;
+    if (!row?.webhook_url || !row.webhook_auth || !row.brand_org || row.organization_id !== row.brand_org) {
+      const fallback = await sql`
+        SELECT c.webhook_url, c.webhook_auth FROM brand_agent_connectors c
+        WHERE c.brand_id = ${brandId}::uuid AND c.enabled AND c.can_patrol AND c.webhook_url IS NOT NULL AND c.webhook_auth IS NOT NULL
+        LIMIT 1
+      `;
+      const f = fallback[0] as { webhook_url?: string; webhook_auth?: string } | undefined;
+      if (f?.webhook_url && f?.webhook_auth) return { url: f.webhook_url, auth: f.webhook_auth };
+      return null;
+    }
+    return { url: row.webhook_url, auth: row.webhook_auth };
+  }
   const rows = await sql`
     SELECT r.webhook_url, r.webhook_auth, r.organization_id, b.organization_id AS brand_org
     FROM brands b
@@ -116,7 +154,8 @@ async function deliver(env: Env, noticeId: string): Promise<void> {
   const notice = rows[0] as { id: string; brand_id: string; kind: NoticeKind; payload: Record<string, unknown>; attempts: number } | undefined;
   if (!notice) return;
   const dest = await destination(env, notice.brand_id, notice.kind);
-  const error = dest ? await postWebhook(dest.url, dest.auth, notice.payload) : (notice.kind === 'produce' ? '還沒設定產稿通知' : '還沒設定審核 bot');
+  const miss = notice.kind === 'produce' ? '還沒設定產稿通知' : notice.kind === 'patrol' ? '還沒設定海巡專員通知' : '還沒設定審核 bot';
+  const error = dest ? await postWebhook(dest.url, dest.auth, notice.payload) : miss;
   if (!error) {
     await sql`UPDATE bot_notices SET status = 'sent', sent_at = now(), last_error = NULL, updated_at = now() WHERE id = ${notice.id}::uuid`;
     return;
@@ -212,7 +251,74 @@ export async function notifyReviewDraft(env: Env, item: PendingItem): Promise<vo
 }
 
 export async function notifyReplyReview(env: Env, brandId: string, reply: {
-  id: string; username: string | null; text: string | null; replyText: string; permalink: string | null;
+  id: string; username: string | null; text: string | null; replyText: string; permalink: string | null; revision?: number;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const { threadsUsernameForBrand } = await import('./reply-limits');
+  const threadsUsername = await threadsUsernameForBrand(env, brandId);
+  const revision = reply.revision ?? 1;
+  const title = headline(brand.name, '留言審核');
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: reply.id,
+    versionKey: String(revision),
+    payload: {
+      event: 'reply_review',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      threadsUsername,
+      replyId: reply.id,
+      revision,
+      username: reply.username,
+      text: reply.text,
+      replyText: reply.replyText,
+      permalink: reply.permalink,
+      instruction: `${title}。請把原文和回覆拿給使用者看。使用者同意後呼叫 approve_threads_reply。Go 會通知海巡專員用這個品牌的 Threads 帳號回覆，再回報連結或失敗原因。同一則只發一次。回覆使用者也要標示品牌。`,
+    },
+  });
+}
+
+export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
+  id: string; replyText: string; permalink: string | null; revision: number;
+}): Promise<boolean> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return false;
+  const { threadsUsernameForBrand } = await import('./reply-limits');
+  const threadsUsername = await threadsUsernameForBrand(env, brandId);
+  const title = headline(brand.name, '留言審核');
+  await ensureBotNoticeSchema(env);
+  const rows = await getSql(env)`
+    INSERT INTO bot_notices (brand_id, kind, entity_id, version_key, payload)
+    VALUES (${brandId}::uuid, 'patrol', ${reply.id}::uuid, ${`send:${reply.revision}`},
+      ${JSON.stringify({
+        event: 'reply_send',
+        headline: title,
+        brand: brand.slug,
+        brandName: brand.name,
+        organization: brand.org_slug,
+        threadsUsername,
+        replyId: reply.id,
+        revision: reply.revision,
+        permalink: reply.permalink,
+        replyText: reply.replyText,
+        instruction: `${title}。請用這個品牌的 Threads 帳號回覆原文，不要改內容。完成後 report_threads_reply，帶 reply_id、連結與時間；失敗寫原因。同一則只發一次。`,
+      })}::jsonb)
+    ON CONFLICT (kind, entity_id, version_key) DO NOTHING
+    RETURNING id
+  `;
+  if (!rows[0]) return true;
+  await deliver(env, (rows[0] as { id: string }).id);
+  const check = await getSql(env)`SELECT status, last_error FROM bot_notices WHERE id = ${(rows[0] as { id: string }).id}::uuid`;
+  const st = check[0] as { status?: string; last_error?: string | null } | undefined;
+  return st?.status === 'sent';
+}
+
+export async function notifyReplyExpired(env: Env, brandId: string, reply: {
+  id: string; replyText: string | null; permalink: string | null;
 }): Promise<void> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
@@ -221,21 +327,122 @@ export async function notifyReplyReview(env: Env, brandId: string, reply: {
     brandId,
     kind: 'review',
     entityId: reply.id,
-    versionKey: '1',
+    versionKey: 'expired',
     payload: {
-      event: 'reply_review',
+      event: 'reply_expired',
       headline: title,
       brand: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
       replyId: reply.id,
-      username: reply.username,
-      text: reply.text,
       replyText: reply.replyText,
       permalink: reply.permalink,
-      instruction: `${title}。請把原文和回覆拿給使用者看。使用者同意後呼叫 approve_threads_reply。Go 會通知海巡專員用這個品牌的 Threads 帳號回覆，再回報連結或失敗原因。同一則只發一次。回覆使用者也要標示品牌。`,
+      instruction: `${title}。這則回覆已過期，不會再自動通知海巡。若要發送請在 Go 重新核准。`,
     },
   });
+}
+
+export async function notifyContentRevise(env: Env, brandId: string, item: {
+  id: string; title: string | null; revision: number; reason: string; kind: string;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const label = item.kind === 'video' ? '影片審核' : '文章審核';
+  const title = headline(brand.name, label);
+  await queueNotice(env, {
+    brandId,
+    kind: 'produce',
+    entityId: item.id,
+    versionKey: `revise:${item.revision}`,
+    payload: {
+      event: 'content_revise',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      contentId: item.id,
+      revision: item.revision,
+      reason: item.reason,
+      instruction: `${title}。請依修改原因改好後，用同一篇重新送審，不要另開新稿。`,
+    },
+  });
+}
+
+export async function notifyPublishResult(env: Env, brandId: string, item: {
+  id: string; ok: boolean; kind: string; permalink?: string | null; error?: string | null;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const label = item.kind === 'video' ? '影片審核' : item.kind === 'reply' ? '留言審核' : '文章審核';
+  const title = headline(brand.name, label);
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: item.id,
+    versionKey: item.ok ? 'published' : `fail:${(item.error ?? '').slice(0, 40)}`,
+    payload: {
+      event: 'publish_result',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      ok: item.ok,
+      permalink: item.permalink ?? null,
+      error: item.error ?? null,
+      instruction: item.ok
+        ? `${title}。已發布成功。${item.permalink ? `連結：${item.permalink}` : ''}`
+        : `${title}。發布失敗：${item.error ?? '未知錯誤'}`,
+    },
+  });
+}
+
+/** 測試通知：不寫 bot_notices、不觸發製作或發送。 */
+export async function testWebhook(
+  env: Env,
+  brandId: string,
+  kind: NoticeKind,
+  event: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return { ok: false, error: '找不到品牌' };
+  const dest = await destination(env, brandId, kind);
+  if (!dest) return { ok: false, error: kind === 'produce' ? '還沒設定產稿通知' : kind === 'patrol' ? '還沒設定海巡專員通知' : '還沒設定審核 bot' };
+  const title = headline(brand.name, '測試');
+  const err = await postWebhook(dest.url, dest.auth, {
+    event,
+    headline: title,
+    brand: brand.slug,
+    brandName: brand.name,
+    organization: brand.org_slug,
+    test: true,
+    instruction: '這是測試通知，請忽略，不要執行任何工具。',
+  });
+  return err ? { ok: false, error: err } : { ok: true };
+}
+
+export async function listFailedProduceNotices(env: Env, brandId: string, limit = 20) {
+  await ensureBotNoticeSchema(env);
+  const rows = await getSql(env)`
+    SELECT id, entity_id, version_key, last_error, attempts, updated_at
+    FROM bot_notices
+    WHERE brand_id = ${brandId}::uuid AND kind = 'produce' AND status <> 'sent'
+    ORDER BY updated_at DESC
+    LIMIT ${limit}
+  `;
+  return rows as Array<{ id: string; entity_id: string; version_key: string; last_error: string | null; attempts: number; updated_at: string }>;
+}
+
+export async function resendBotNotice(env: Env, noticeId: string, brandId: string): Promise<boolean> {
+  await ensureBotNoticeSchema(env);
+  const sql = getSql(env);
+  const rows = await sql`
+    UPDATE bot_notices SET status = 'pending', next_retry_at = now(), updated_at = now()
+    WHERE id = ${noticeId}::uuid AND brand_id = ${brandId}::uuid AND status <> 'sent'
+    RETURNING id
+  `;
+  if (!rows.length) return false;
+  await deliver(env, noticeId);
+  return true;
 }
 
 export async function notifyPatrolHandoff(env: Env, brandId: string, reply: {
@@ -390,5 +597,67 @@ export async function saveReviewBot(
   }
   if (input.botId === null && !input.name?.trim()) botId = null;
   await sql`UPDATE brands SET review_bot_id = ${botId}::uuid, updated_at = now() WHERE id = ${brand.id}::uuid`;
+  return { ok: true };
+}
+
+export async function listPatrolBots(env: Env, organizationId: string) {
+  await ensureBotNoticeSchema(env);
+  const rows = await getSql(env)`
+    SELECT id, name, webhook_url IS NOT NULL AS has_url, webhook_auth IS NOT NULL AS has_auth
+    FROM patrol_bots WHERE organization_id = ${organizationId}::uuid ORDER BY name
+  `;
+  return (rows as Array<{ id: string; name: string; has_url: boolean; has_auth: boolean }>).map((row) => ({
+    id: row.id, name: row.name, hasUrl: row.has_url, hasAuth: row.has_auth,
+  }));
+}
+
+export async function brandPatrolBot(env: Env, brandId: string) {
+  await ensureBotNoticeSchema(env);
+  const rows = await getSql(env)`
+    SELECT b.patrol_bot_id, p.name, p.webhook_url IS NOT NULL AS has_url, p.webhook_auth IS NOT NULL AS has_auth
+    FROM brands b LEFT JOIN patrol_bots p ON p.id = b.patrol_bot_id WHERE b.id = ${brandId}::uuid
+  `;
+  const row = rows[0] as { patrol_bot_id: string | null; name: string | null; has_url: boolean | null; has_auth: boolean | null } | undefined;
+  return {
+    id: row?.patrol_bot_id ?? null,
+    name: row?.name ?? null,
+    hasUrl: Boolean(row?.has_url),
+    hasAuth: Boolean(row?.has_auth),
+  };
+}
+
+export async function savePatrolBot(
+  env: Env,
+  brand: { id: string; organizationId: string | null },
+  input: { botId?: string | null; name?: string; webhookUrl?: string; webhookAuth?: string },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  await ensureBotNoticeSchema(env);
+  if (!brand.organizationId) return { ok: false, error: '這個品牌還沒有組織，不能設定海巡專員通知' };
+  const sql = getSql(env);
+  let botId = input.botId ?? null;
+  if (botId) {
+    const rows = await sql`SELECT id, organization_id FROM patrol_bots WHERE id = ${botId}::uuid`;
+    const bot = rows[0] as { id: string; organization_id: string } | undefined;
+    if (!bot) return { ok: false, error: '找不到這個海巡 bot' };
+    if (bot.organization_id !== brand.organizationId) return { ok: false, error: '這個海巡 bot 屬於另一個組織，不能混用' };
+  } else if (input.name?.trim()) {
+    const created = await sql`
+      INSERT INTO patrol_bots (organization_id, name, webhook_url, webhook_auth)
+      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${input.webhookAuth?.trim() || null})
+      RETURNING id
+    `;
+    botId = (created[0] as { id: string }).id;
+  }
+  if (botId && (input.webhookUrl !== undefined || input.webhookAuth !== undefined) && input.botId) {
+    await sql`
+      UPDATE patrol_bots
+      SET webhook_url = coalesce(${input.webhookUrl?.trim() || null}, webhook_url),
+          webhook_auth = coalesce(${input.webhookAuth?.trim() || null}, webhook_auth),
+          name = coalesce(${input.name?.trim() || null}, name), updated_at = now()
+      WHERE id = ${botId}::uuid
+    `;
+  }
+  if (input.botId === null && !input.name?.trim()) botId = null;
+  await sql`UPDATE brands SET patrol_bot_id = ${botId}::uuid, updated_at = now() WHERE id = ${brand.id}::uuid`;
   return { ok: true };
 }

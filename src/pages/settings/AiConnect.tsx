@@ -17,6 +17,7 @@ import {
 } from '@/lib/api';
 import { ReviewAgentSettingsCard } from '@/pages/brand/ReviewAgentSettingsCard';
 import { ReviewBotCard } from '@/pages/settings/ReviewBotCard';
+import { PatrolBotCard } from '@/pages/settings/PatrolBotCard';
 import { McpConnect } from '@/pages/settings/McpConnect';
 import { ShortsSkillCard } from '@/pages/shorts/ShortsSkillCard';
 
@@ -505,6 +506,7 @@ export function AiConnect() {
       {error && <ErrorState message={error} onRetry={() => void load()} />}
       {!settings && !error && <LoadingState />}
       {settings && <ReviewBotCard key={`review-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
+      {settings && <PatrolBotCard key={`patrol-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
 
       {settings && (
         <details className="fold" key={slug}>

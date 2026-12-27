@@ -11,7 +11,7 @@ import {
   buildMuseReviewPrompt,
 } from './review-flow';
 import { getConnections, type PublishConnection } from './connection-state';
-import { brandReviewBot, listReviewBots, saveReviewBot } from './bot-notify';
+import { brandPatrolBot, brandReviewBot, listPatrolBots, listReviewBots, savePatrolBot, saveReviewBot } from './bot-notify';
 
 export interface ChecklistItem {
   id: string;
@@ -140,6 +140,8 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
     grokbotWebhook: webhook,
     reviewBot: await brandReviewBot(env, brand.id),
     reviewBots: row.organization_id ? await listReviewBots(env, String(row.organization_id)) : [],
+    patrolBot: await brandPatrolBot(env, brand.id),
+    patrolBots: row.organization_id ? await listPatrolBots(env, String(row.organization_id)) : [],
   };
 }
 
@@ -160,6 +162,10 @@ export async function updateBrandSettings(
     reviewBotName?: string;
     reviewBotWebhookUrl?: string;
     reviewBotWebhookAuth?: string;
+    patrolBotId?: string | null;
+    patrolBotName?: string;
+    patrolBotWebhookUrl?: string;
+    patrolBotWebhookAuth?: string;
   },
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   const sql = getSql(env);
@@ -212,6 +218,16 @@ export async function updateBrandSettings(
       name: patch.reviewBotName,
       webhookUrl: patch.reviewBotWebhookUrl,
       webhookAuth: patch.reviewBotWebhookAuth,
+    });
+    if (!saved.ok) return saved;
+  }
+  if (patch.patrolBotId !== undefined || patch.patrolBotName !== undefined || patch.patrolBotWebhookUrl !== undefined || patch.patrolBotWebhookAuth !== undefined) {
+    const org = await sql`SELECT organization_id FROM brands WHERE id = ${brand.id}::uuid`;
+    const saved = await savePatrolBot(env, { id: brand.id, organizationId: (org[0] as { organization_id: string | null } | undefined)?.organization_id ?? null }, {
+      botId: patch.patrolBotId,
+      name: patch.patrolBotName,
+      webhookUrl: patch.patrolBotWebhookUrl,
+      webhookAuth: patch.patrolBotWebhookAuth,
     });
     if (!saved.ok) return saved;
   }

@@ -1078,28 +1078,50 @@ export async function callMcpTool(
       for (const brand of brands) {
         if (!brand || !canAccessBrandSlug(user, brand.slug)) continue;
         const rows = await sql`
-          SELECT id, target_username, target_text, reply_text, target_permalink, status
+          SELECT id, target_username, target_text, reply_text, target_permalink, status, coalesce(revision, 1) AS revision
           FROM threads_reply_targets
-          WHERE brand_id = ${brand.id}::uuid AND status IN ('pending', 'approved', 'failed')
+          WHERE brand_id = ${brand.id}::uuid AND status = 'pending'
           ORDER BY created_at DESC LIMIT 30
         `;
         for (const row of rows as Array<Record<string, string | null>>) {
-          items.push({ reply_id: row.id, brand_slug: brand.slug, brand_name: brand.name, headline: `${brand.name}｜留言審核`, status: row.status, username: row.target_username, text: row.target_text, reply_text: row.reply_text, permalink: row.target_permalink });
+          items.push({
+            reply_id: row.id,
+            brand_slug: brand.slug,
+            brand_name: brand.name,
+            headline: `${brand.name}｜留言審核`,
+            status: row.status,
+            revision: Number(row.revision ?? 1),
+            username: row.target_username,
+            text: row.target_text,
+            reply_text: row.reply_text,
+            permalink: row.target_permalink,
+          });
         }
       }
       return { ok: true, brandSlug: brandSlug ?? null, payload: { items } };
     }
     if (name === 'list_pending_videos') {
+      const { toPublicMediaUrl } = await import('./media');
       const items = [];
       for (const brand of brands) {
         if (!brand || !canAccessBrandSlug(user, brand.slug)) continue;
         const rows = await sql`
-          SELECT id, title, edit_pack->>'caption' AS caption, edit_pack->>'revision' AS revision
+          SELECT id, title, edit_pack->>'caption' AS caption, edit_pack->>'revision' AS revision, edit_pack->>'videoKey' AS video_key
           FROM video_jobs WHERE brand_id = ${brand.id}::uuid AND status = 'preview_review'
           ORDER BY created_at DESC LIMIT 20
         `;
         for (const row of rows as Array<Record<string, string | null>>) {
-          items.push({ video_id: row.id, brand_slug: brand.slug, brand_name: brand.name, headline: `${brand.name}｜影片審核`, title: row.title, caption: row.caption, revision: Number(row.revision ?? 1) });
+          const videoUrl = row.video_key ? toPublicMediaUrl(env, row.video_key) : null;
+          items.push({
+            video_id: row.id,
+            brand_slug: brand.slug,
+            brand_name: brand.name,
+            headline: `${brand.name}｜影片審核`,
+            title: row.title,
+            caption: row.caption,
+            revision: Number(row.revision ?? 1),
+            video_url: videoUrl,
+          });
         }
       }
       return { ok: true, brandSlug: brandSlug ?? null, payload: { items } };
@@ -1135,10 +1157,17 @@ export async function callMcpTool(
       return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：這則還沒核准` } };
     }
     const { getThreadsAccount } = await import('./threads');
-    const { getReplyQuotaState, replyQuotaIssue, publishReplyTarget } = await import('./threads-replies');
+    const { getReplyQuotaState, replyQuotaIssue } = await import('./threads-replies');
+    const { getBrandReplyDailyLimit, getReplyQuotaToday } = await import('./reply-limits');
     const account = await getThreadsAccount(env, reply.brand_id);
     const quota = await getReplyQuotaState(env, reply.brand_id);
-    const capIssue = replyQuotaIssue({ replied1h: quota.replied1h, replied24h: quota.replied24h, hourlyCap: account?.replyHourlyCap ?? 5, dailyCap: account?.replyDailyCap ?? 12 });
+    const dailyCap = await getBrandReplyDailyLimit(env, reply.brand_id);
+    const today = await getReplyQuotaToday(env, reply.brand_id);
+    const capIssue = dailyCap === 0
+      ? '已設為 0（停止海巡回覆）'
+      : today.repliedToday >= dailyCap
+        ? `今天已發 ${today.repliedToday} 則，上限 ${dailyCap}`
+        : replyQuotaIssue({ replied1h: quota.replied1h, replied24h: quota.replied24h, hourlyCap: account?.replyHourlyCap ?? 5, dailyCap });
     if (capIssue) {
       if (name === 'approve_threads_reply' && reply.status === 'pending') {
         const { approveReplyForMuse } = await import('./threads-muse-replies');

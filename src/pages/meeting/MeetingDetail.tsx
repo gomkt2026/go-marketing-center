@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Avatar } from '@/components/ui/Avatar';
@@ -11,6 +10,7 @@ import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import { ROLE_LABELS } from '@/lib/constants';
 import { LiveMeetingRoom } from './LiveMeetingRoom';
+import { MeetingTranscript } from './MeetingTranscript';
 
 interface SuggestedRule {
   brandSlug: string;
@@ -30,8 +30,9 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const { data, loading, error, reload } = useAsyncData(() => api.meeting(meetingId), [meetingId]);
   const proposalsQuery = useAsyncData(() => api.proposals(), []);
+  const agentsQuery = useAsyncData(() => api.agents(), []);
 
-  if (loading) return <LoadingState />;
+  if (loading && !data) return <LoadingState />;
   if (error || !data) return <ErrorState message={error ?? '載入失敗'} onRetry={reload} />;
 
   // 小編快閃會議走直播式介面
@@ -40,7 +41,6 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
   }
 
   const meeting = data.meeting;
-  const messages = data.messages;
   const summary = data.summary;
   const relatedProposal = proposalsQuery.data?.proposals.find((p) => p.meetingId === meetingId);
 
@@ -99,7 +99,7 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <strong style={{ fontSize: 17 }}>{meeting.title}</strong>
-            <p style={{ fontSize: 13, marginTop: 4 }}>{meeting.topic}</p>
+            {meeting.topic !== meeting.title && <p style={{ fontSize: 13, marginTop: 4 }}>{meeting.topic}</p>}
           </div>
           <Badge tone={meeting.status === 'concluded' ? 'primary' : 'accent'}>
             {meeting.status === 'concluded' ? '已結束' : meeting.status === 'in_progress' ? '進行中' : '已排程'}
@@ -127,56 +127,33 @@ export function MeetingDetail({ meetingId }: { meetingId: string }) {
         </div>
       </Card>
 
+      <MeetingTranscript
+        meetingId={meetingId}
+        messages={data.messages}
+        agents={agentsQuery.data?.agents ?? []}
+        busy={sending || concluding}
+        onChange={reload}
+      />
+
       <Card style={{ marginBottom: 14 }}>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, maxHeight: 420, overflowY: 'auto', paddingRight: 4 }}>
-          {messages.map((msg, i) => {
-            const agent = msg.senderAgentId ? agentById(msg.senderAgentId) : undefined;
-            const isUser = msg.senderType === 'user';
-            return (
-              <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, x: isUser ? 12 : -12 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ duration: 0.2, delay: i * 0.03 }}
-                style={{ display: 'flex', gap: 10, flexDirection: isUser ? 'row-reverse' : 'row' }}
-              >
-                <Avatar label={agent?.displayName ?? userName(msg.senderUserId)} color={agent?.avatarColor ?? 'var(--color-secondary)'} size={30} />
-                <div style={{ maxWidth: '75%' }}>
-                  <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 3, textAlign: isUser ? 'right' : 'left' }}>
-                    {agent ? agent.displayName : userName(msg.senderUserId)}
-                    {agent && <span style={{ marginLeft: 6 }}>· {ROLE_LABELS[agent.roleCode]}</span>}
-                  </div>
-                  <div
-                    style={{
-                      background: isUser ? 'var(--color-primary-soft)' : 'var(--color-bg-soft)',
-                      borderRadius: 12, padding: '10px 14px', fontSize: 13.5, lineHeight: 1.6,
-                    }}
-                  >
-                    {msg.content}
-                  </div>
-                </div>
-              </motion.div>
-            );
-          })}
-        </div>
         {sending && (
-          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 10 }}>⏳ AI 代理人正在回覆討論中,可能需要 30 秒左右...</p>
+          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 10 }}>他們正在想怎麼回你，大約 30 秒…</p>
         )}
         {actionMsg && (
           <p style={{ fontSize: 12.5, color: '#B85454', marginTop: 10 }}>{actionMsg}</p>
         )}
-        <div style={{ display: 'flex', gap: 8, marginTop: 14, borderTop: '1px solid var(--color-border)', paddingTop: 14 }}>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
           <input
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="管理者插話…"
-            style={{ flex: 1, border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 12px', fontSize: 13 }}
+            placeholder="插一句話…"
+            style={{ flex: '1 1 180px', minWidth: 0, border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 12px', fontSize: 13 }}
             onKeyDown={(e) => { if (e.key === 'Enter') void sendMessage(); }}
           />
           <Button variant="secondary" disabled={sending} onClick={() => void sendMessage()}>{sending ? '回覆中...' : '送出'}</Button>
           {meeting.status !== 'concluded' && (
             <Button variant="primary" disabled={concluding} onClick={() => void conclude()}>
-              {concluding ? '整理中...' : '🧾 產生結論'}
+              {concluding ? '整理中...' : '產生結論'}
             </Button>
           )}
         </div>

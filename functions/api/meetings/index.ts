@@ -5,128 +5,102 @@ import { getSql } from '../../_shared/db';
 import { rowsToCamel } from '../../_shared/case';
 import { json, error } from '../../_shared/response';
 import { logActivity } from '../../_shared/activity';
+import { canSeeMeeting, orgCount, personaEnabled } from '../../_shared/meeting-access';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MAX_SPEAKERS = 6;
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
 
   const sql = getSql(context.env);
-  const allMeetings = await sql`SELECT * FROM meetings ORDER BY created_at DESC`;
-  const meetingRows = isSuperAdmin(auth)
-    ? allMeetings
-    : (allMeetings as { brand_id: string }[]).filter((r) => auth.brandIds.includes(r.brand_id));
-
-  const meetings = [];
-  for (const row of meetingRows as Record<string, unknown>[]) {
-    const m = rowsToCamel([row])[0] as Record<string, unknown>;
-    const participants = await sql`
-      SELECT participant_type, user_id, agent_id FROM meeting_participants WHERE meeting_id = ${m.id}::uuid
-    `;
-    const agentIds: string[] = [];
-    const userIds: string[] = [];
-    for (const p of participants as { participant_type: string; user_id: string | null; agent_id: string | null }[]) {
-      if (p.participant_type === 'ai_agent' && p.agent_id) agentIds.push(p.agent_id);
-      if (p.participant_type === 'user' && p.user_id) userIds.push(p.user_id);
-    }
-    meetings.push({ ...m, participantAgentIds: agentIds, participantUserIds: userIds });
-  }
-
-  return json({ meetings });
+  const rows = await sql`
+    SELECT m.*,
+           coalesce(array_agg(DISTINCT mp.agent_id::text) FILTER (WHERE mp.agent_id IS NOT NULL), '{}') AS participant_agent_ids,
+           coalesce(array_agg(DISTINCT mp.user_id::text) FILTER (WHERE mp.user_id IS NOT NULL), '{}') AS participant_user_ids,
+           coalesce(array_agg(DISTINCT a.brand_id::text) FILTER (WHERE a.brand_id IS NOT NULL), '{}') AS brand_ids
+    FROM meetings m
+    LEFT JOIN meeting_participants mp ON mp.meeting_id = m.id
+    LEFT JOIN ai_agents a ON a.id = mp.agent_id
+    GROUP BY m.id
+    ORDER BY m.created_at DESC
+    LIMIT 200
+  `;
+  const visible = (rows as Record<string, unknown>[])
+    .filter((r) => canSeeMeeting(auth, r.brand_id as string | null, (r.brand_ids as string[]) ?? []));
+  return json({ meetings: rowsToCamel(visible) });
 };
 
-// 建立會議:單品牌會議或三品牌發文規則討論
-// crossBrand = true 時,邀請所有品牌的 brand_ai Agent 與跨品牌分析師一起討論
+/** 開一場會議。參加的人物要逐一指定；跨組織只有總管理員能開，而且要明確同意。 */
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
 
-  const body = await context.request.json() as {
+  const body = await context.request.json().catch(() => ({})) as {
     title?: string;
     topic?: string;
-    brandSlug?: string;
-    crossBrand?: boolean;
+    agentIds?: unknown;
+    allowCrossOrg?: boolean;
     kickoff?: boolean;
     mode?: 'standard' | 'live_editors';
   };
-  if (!body.title?.trim()) return error('title is required', 400);
-  const mode = body.mode === 'live_editors' ? 'live_editors' : 'standard';
+  const topic = body.topic?.trim() ?? '';
+  const title = (body.title?.trim() || topic).slice(0, 80);
+  if (!title) return error('請寫下要討論什麼', 400);
+  const agentIds = [...new Set(Array.isArray(body.agentIds) ? body.agentIds.map(String) : [])].filter((id) => UUID_RE.test(id));
+  if (agentIds.length < 2) return error('請至少選兩位 AI 人物', 400);
+  if (agentIds.length > MAX_SPEAKERS) return error(`一場最多 ${MAX_SPEAKERS} 位 AI 人物`, 400);
+  const mode = body.mode === 'standard' ? 'standard' : 'live_editors';
 
   const sql = getSql(context.env);
-  const brandRows = await sql`SELECT id, slug FROM brands WHERE is_active = true ORDER BY name`;
-  const brands = brandRows as { id: string; slug: string }[];
-  if (!brands.length) return error('沒有可用品牌', 400);
+  const agentRows = await sql`
+    SELECT a.id, a.persona, b.id AS brand_id, b.slug, b.organization_id
+    FROM ai_agents a
+    JOIN agent_roles r ON r.id = a.role_id
+    JOIN brands b ON b.id = a.brand_id
+    WHERE a.id = ANY(${agentIds}::uuid[]) AND a.is_active = true AND b.is_active = true AND r.code = 'brand_ai'
+  `;
+  const agents = (agentRows as { id: string; persona: Record<string, unknown> | null; brand_id: string; slug: string; organization_id: string | null }[]);
+  if (agents.some((a) => !canAccessBrand(auth, a.brand_id))) return forbidden();
+  if (agents.length !== agentIds.length || agents.some((a) => !personaEnabled(a.persona))) {
+    return error('有人物不存在或已停用，請重新選擇', 400);
+  }
+  const crossOrg = orgCount(agents.map((a) => ({ orgId: a.organization_id, brandId: a.brand_id }))) > 1;
+  if (crossOrg && !isSuperAdmin(auth)) return forbidden('只能邀請自己組織的 AI 人物');
+  if (crossOrg && body.allowCrossOrg !== true) return error('這場會包含其他組織的品牌，請先勾選同意', 400);
 
-  // 會議必須綁一個品牌(schema 限制);跨品牌討論以第一個品牌掛名,參與者涵蓋全部品牌 Agent
-  const hostBrand = body.brandSlug ? brands.find((b) => b.slug === body.brandSlug) : brands[0];
-  if (!hostBrand) return error('找不到品牌', 404);
-  if (!canAccessBrand(auth, hostBrand.id)) return forbidden();
-
+  // 會議必須掛一個品牌（資料表限制），用第一位選的人物
+  const host = agents.find((a) => a.id === agentIds[0]) ?? agents[0];
   const meetingRows = await sql`
-    INSERT INTO meetings (brand_id, title, topic, status, initiated_by_type, initiated_by_user_id, mode)
-    VALUES (${hostBrand.id}::uuid, ${body.title.trim()}, ${body.topic ?? null}, 'in_progress', 'user', ${auth.id}::uuid, ${mode})
+    INSERT INTO meetings (brand_id, title, topic, status, initiated_by_type, initiated_by_user_id, mode, metadata)
+    VALUES (${host.brand_id}::uuid, ${title}, ${topic || null}, 'in_progress', 'user', ${auth.id}::uuid, ${mode},
+            ${JSON.stringify({ crossOrg, brandSlugs: [...new Set(agents.map((a) => a.slug))] })}::jsonb)
     RETURNING *
   `;
   const meetingId = (meetingRows[0] as { id: string }).id;
-
-  // 參與者:發起人 + Agent
   await sql`
     INSERT INTO meeting_participants (meeting_id, participant_type, user_id)
     VALUES (${meetingId}::uuid, 'user', ${auth.id}::uuid)
   `;
-
-  // 非管理者只能邀自己有權限的品牌小編，不能把其他品牌的人設拉進會議。
-  const agentRows = !isSuperAdmin(auth)
-    ? (body.crossBrand || mode === 'live_editors')
-      ? await sql`
-          SELECT a.id FROM ai_agents a
-          JOIN agent_roles r ON r.id = a.role_id
-          WHERE a.is_active = true
-            AND a.brand_id = ANY(${auth.brandIds}::uuid[])
-            AND r.code = 'brand_ai'
-        `
-      : await sql`
-          SELECT a.id FROM ai_agents a
-          WHERE a.is_active = true AND a.brand_id = ${hostBrand.id}::uuid
-        `
-    : mode === 'live_editors'
-    ? await sql`
-        SELECT a.id FROM ai_agents a
-        JOIN agent_roles r ON r.id = a.role_id
-        WHERE a.is_active = true AND a.brand_id IS NOT NULL AND r.code = 'brand_ai'
-      `
-    : body.crossBrand
-    ? await sql`
-        SELECT a.id FROM ai_agents a
-        JOIN agent_roles r ON r.id = a.role_id
-        WHERE a.is_active = true AND (
-          (a.brand_id IS NOT NULL AND r.code = 'brand_ai') OR
-          (a.brand_id IS NULL AND r.code = 'market_analyst')
-        )
-      `
-    : await sql`
-        SELECT a.id FROM ai_agents a
-        WHERE a.is_active = true AND a.brand_id = ${hostBrand.id}::uuid
-      `;
-  for (const agent of agentRows as { id: string }[]) {
-    await sql`
-      INSERT INTO meeting_participants (meeting_id, participant_type, agent_id)
-      VALUES (${meetingId}::uuid, 'ai_agent', ${agent.id}::uuid)
-    `;
-  }
+  await sql`
+    INSERT INTO meeting_participants (meeting_id, participant_type, agent_id)
+    SELECT ${meetingId}::uuid, 'ai_agent', x FROM unnest(${agentIds}::uuid[]) AS x
+  `;
 
   await logActivity(context.env, {
-    brandId: hostBrand.id,
+    brandId: host.brand_id,
     actorType: 'user',
     actorUserId: auth.id,
     action: 'meeting.created',
     entityType: 'meeting',
     entityId: meetingId,
-    afterState: { title: body.title, crossBrand: !!body.crossBrand },
+    afterState: { title, crossOrg, brands: agents.map((a) => a.slug) },
   });
 
-  // kickoff:讓每個 Agent 先各自表態一輪(live 模式不 kickoff,由前端 advance 逐則生成)
+  // 一般會議先讓每位各自表態一輪；輪流聊由前端逐則推進
   let aiError: string | null = null;
-  if (mode !== 'live_editors' && body.kickoff !== false && context.env.OPENAI_API_KEY) {
+  if (mode === 'standard' && body.kickoff !== false && context.env.OPENAI_API_KEY) {
     try {
       const { runAgentRound } = await import('../../_shared/meeting-ai');
       await runAgentRound(context.env, meetingId);

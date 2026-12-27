@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -7,6 +7,7 @@ import { useMeta } from '@/context/MetaContext';
 import { useBrand } from '@/context/BrandContext';
 import { api, ApiError } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
+import { MeetingTranscript } from './MeetingTranscript';
 import type { Meeting, MeetingMessage, AgentWithPersona, MeetingPostPlanItem } from '@/types';
 
 const MEETING_SECONDS = 3 * 60;
@@ -66,7 +67,6 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
   const [remaining, setRemaining] = useState(MEETING_SECONDS);
   const [typing, setTyping] = useState(false);
   const [typedChars, setTypedChars] = useState(0);
-  const [showLog, setShowLog] = useState(false);
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const [concluding, setConcluding] = useState(false);
@@ -83,7 +83,7 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
 
   const scene = pickScene(meeting.id);
   const agentMap = new Map<string, AgentWithPersona>((agentsQuery.data?.agents ?? []).map((a) => [a.id, a]));
-  const editors = (agentsQuery.data?.agents ?? []).filter((a) => a.roleCode === 'brand_ai' && a.brandId);
+  const editors = (agentsQuery.data?.agents ?? []).filter((a) => meeting.participantAgentIds.includes(a.id));
   const isConcluded = meeting.status === 'concluded' || conclusion !== null || concludedRef.current;
   const planFromMeta = meeting.metadata?.postPlan ?? [];
   const planExecutedInMeta = !!meeting.metadata?.planExecuted;
@@ -262,37 +262,36 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
       <Card style={{ marginBottom: 12, padding: '12px 16px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <strong style={{ fontSize: 16 }}>⚡ {meeting.title}</strong>
+            <strong style={{ fontSize: 16 }}>{meeting.title}</strong>
             <Badge tone={isConcluded ? 'primary' : running ? 'accent' : 'default'}>
               {isConcluded ? '已結束' : running ? '直播中' : '待開始'}
             </Badge>
-            <Badge tone="secondary">📍 {scene.label}</Badge>
           </div>
           <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <span style={{ fontSize: 24, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: remaining <= 60 && running ? '#B85454' : 'var(--color-text)' }}>
-              ⏱ {mm}:{ss}
-            </span>
+            {!isConcluded && <span style={{ fontSize: 24, fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: remaining <= 60 && running ? '#B85454' : 'var(--color-text)' }}>
+              {mm}:{ss}
+            </span>}
             {!isConcluded && !running && (
-              <Button variant="primary" onClick={start}>▶ 開始 3 分鐘小編會議</Button>
+              <Button variant="primary" onClick={start}>開始討論</Button>
             )}
             {!isConcluded && messages.length > 0 && (
               <Button variant="secondary" disabled={concluding} onClick={() => void conclude()}>
-                {concluding ? '整理中...' : '⏹ 結束並總結'}
+                {concluding ? '整理中...' : '結束並總結'}
               </Button>
             )}
           </div>
         </div>
-        {meeting.topic && <p style={{ fontSize: 12.5, marginTop: 6, color: 'var(--color-text-muted)' }}>{meeting.topic}</p>}
+        {meeting.topic && meeting.topic !== meeting.title && <p style={{ fontSize: 12.5, marginTop: 6, color: 'var(--color-text-muted)' }}>{meeting.topic}</p>}
       </Card>
 
-      {/* RPG 舞台:場景背景 + 角色站位 + 對話框 */}
-      <div style={{ borderRadius: 16, overflow: 'hidden', border: '1px solid var(--color-border)', marginBottom: 14, background: '#1a1626' }}>
+      {/* RPG 舞台:場景背景 + 角色站位 + 對話框。結束後只留逐字稿 */}
+      {!isConcluded && <div style={{ borderRadius: 16, overflow: 'hidden', border: '1px solid var(--color-border)', marginBottom: 14, background: '#1a1626' }}>
         <div style={{
           position: 'relative', height: 300,
           backgroundImage: `url(${scene.img})`, backgroundSize: 'cover', backgroundPosition: 'center 70%',
         }}>
           {/* 角色站位 */}
-          <div style={{ position: 'absolute', bottom: 10, left: 0, right: 0, display: 'flex', justifyContent: 'center', gap: 48, alignItems: 'flex-end' }}>
+          <div style={{ position: 'absolute', bottom: 10, left: 0, right: 0, display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: 'clamp(10px, 4vw, 48px)', alignItems: 'flex-end' }}>
             {editors.map((a) => {
               const p = a.persona;
               const isSpeaking = !currentIsUser && currentAgent?.id === a.id && (running || !typingDone);
@@ -313,7 +312,7 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
                   <div style={{ position: 'relative' }}>
                     {p.avatarUrl ? (
                       <img src={p.avatarUrl} alt={p.nickname} style={{
-                        width: isSpeaking ? 132 : 72, height: isSpeaking ? 132 : 72,
+                        width: isSpeaking ? 'clamp(76px, 24vw, 132px)' : 'clamp(44px, 14vw, 72px)', height: isSpeaking ? 'clamp(76px, 24vw, 132px)' : 'clamp(44px, 14vw, 72px)',
                         borderRadius: '50%', objectFit: 'cover',
                         border: isSpeaking ? '4px solid #FFD86B' : '3px solid rgba(255,255,255,0.85)',
                         boxShadow: isSpeaking ? '0 0 24px rgba(255,216,107,0.75), 0 6px 18px rgba(0,0,0,0.4)' : '0 4px 14px rgba(0,0,0,0.35)',
@@ -321,7 +320,7 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
                       }} />
                     ) : (
                       <div style={{
-                        width: isSpeaking ? 132 : 72, height: isSpeaking ? 132 : 72, borderRadius: '50%',
+                        width: isSpeaking ? 'clamp(76px, 24vw, 132px)' : 'clamp(44px, 14vw, 72px)', height: isSpeaking ? 'clamp(76px, 24vw, 132px)' : 'clamp(44px, 14vw, 72px)', borderRadius: '50%',
                         display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: isSpeaking ? 56 : 34,
                         background: 'rgba(255,255,255,0.9)',
                         border: isSpeaking ? '4px solid #FFD86B' : '3px solid rgba(255,255,255,0.85)',
@@ -385,7 +384,7 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
             </>
           ) : (
             <p style={{ color: 'rgba(243,239,228,0.65)', fontSize: 14, lineHeight: 1.8, margin: 0, paddingTop: 14, textAlign: 'center' }}>
-              {isConcluded ? '會議已結束。' : '按「▶ 開始 3 分鐘小編會議」,三位小編就會在這裡開聊;你隨時可以插話。'}
+              {isConcluded ? '會議已結束。' : '按「開始討論」，他們就會在這裡開聊，你隨時可以插話。'}
             </p>
           )}
           {typing && (
@@ -411,10 +410,10 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
             onKeyDown={(e) => { if (e.key === 'Enter') void interject(); }}
           />
           <Button variant="secondary" disabled={sending || isConcluded} onClick={() => void interject()}>
-            {sending ? '送出中...' : '💬 插話'}
+            {sending ? '送出中...' : '插話'}
           </Button>
         </div>
-      </div>
+      </div>}
 
       {actionMsg && (
         <Card style={{ marginBottom: 12, borderLeft: '4px solid #B85454' }}>
@@ -427,49 +426,13 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
         </Card>
       )}
 
-      {/* 對話紀錄(可折疊) */}
-      {messages.length > 1 && (
-        <Card style={{ marginBottom: 14 }}>
-          <button
-            onClick={() => setShowLog((s) => !s)}
-            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 13, fontWeight: 600, color: 'var(--color-text)', padding: 0 }}
-          >
-            {showLog ? '▾' : '▸'} 完整對話紀錄({messages.length} 則,全部已存入資料庫供小編學習)
-          </button>
-          {showLog && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxHeight: 320, overflowY: 'auto', marginTop: 12, paddingRight: 4 }}>
-              <AnimatePresence initial={false}>
-                {messages.map((msg) => {
-                  const agent = msg.senderAgentId ? agentMap.get(msg.senderAgentId) : undefined;
-                  const isUser = msg.senderType === 'user';
-                  const p = agent?.persona;
-                  return (
-                    <div key={msg.id} style={{ display: 'flex', gap: 8, flexDirection: isUser ? 'row-reverse' : 'row' }}>
-                      {isUser ? (
-                        <div style={{ width: 26, height: 26, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--color-primary-soft)', fontSize: 13, flexShrink: 0 }}>👤</div>
-                      ) : p?.avatarUrl ? (
-                        <img src={p.avatarUrl} alt="" style={{ width: 26, height: 26, borderRadius: '50%', objectFit: 'cover', flexShrink: 0 }} />
-                      ) : (
-                        <div style={{ width: 26, height: 26, borderRadius: '50%', background: 'var(--color-bg-soft)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 13, flexShrink: 0 }}>🤖</div>
-                      )}
-                      <div style={{ maxWidth: '80%' }}>
-                        <span style={{ fontSize: 11, color: 'var(--color-text-muted)' }}>
-                          {isUser ? userName(msg.senderUserId) : (p?.nickname ?? agent?.displayName ?? '小編')}
-                          {msg.metadata?.interrupted && <span style={{ color: '#B85454', marginLeft: 4 }}>⚡插話</span>}
-                          {msg.metadata?.emotion && !isUser && <span style={{ marginLeft: 4 }}>{EMOTION_EMOJI[msg.metadata.emotion] ?? ''}</span>}
-                        </span>
-                        <div style={{ background: isUser ? 'var(--color-primary-soft)' : 'var(--color-bg-soft)', borderRadius: 10, padding: '6px 10px', fontSize: 12.5, lineHeight: 1.6, marginTop: 2 }}>
-                          {msg.content}
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </AnimatePresence>
-            </div>
-          )}
-        </Card>
-      )}
+      <MeetingTranscript
+        meetingId={meeting.id}
+        messages={messages}
+        agents={agentsQuery.data?.agents ?? []}
+        busy={running || concluding}
+        onChange={setMessages}
+      />
 
       {/* 結論:發文計畫 */}
       {showPlan.length > 0 && (
@@ -501,7 +464,7 @@ export function LiveMeetingRoom({ meeting, initialMessages, onReload }: {
           </div>
           {executed && executed.length > 0 && (
             <p style={{ fontSize: 12.5, marginTop: 10, color: 'var(--color-primary)' }}>
-              ✓ 已生成 {executed.length} 篇貼文草稿,請到各品牌「內容中心」審核後發布。
+              ✓ 已生成 {executed.length} 篇貼文草稿,請到各品牌的「待審」審核後發布。
             </p>
           )}
         </Card>

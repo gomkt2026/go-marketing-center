@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { Badge, type BadgeTone } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
+import { useAuth } from '@/context/AuthContext';
 import { api, ApiError } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { MarketSignal, MarketSignalStatus, MarketSignalType } from '@/types';
@@ -42,6 +43,7 @@ export function MarketIntelligence() {
   const { brandBySlug, brandsLoading } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
   const navigate = useNavigate();
+  const { user } = useAuth();
   const [generatingId, setGeneratingId] = useState<string | null>(null);
   const [genMessage, setGenMessage] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -174,6 +176,9 @@ export function MarketIntelligence() {
                 >
                   {postButtonLabel(platformsForSignal(slug, s), generatingId === s.id)}
                 </Button>
+                {user?.role === 'super_admin' && (
+                  <Button variant="secondary" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => navigate(`/meetings?topic=${encodeURIComponent(s.title)}`)}>帶去 AI 會議室討論</Button>
+                )}
                 {s.status === 'new' && (
                   <>
                     <Button variant="secondary" style={{ fontSize: 12, padding: '4px 10px' }} onClick={() => void updateStatus(s.id, 'discussed')}>標記討論中</Button>

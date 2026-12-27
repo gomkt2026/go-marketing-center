@@ -143,6 +143,16 @@ export async function pickTopicsForEpisode(env: Env, days = 3, limit = 3): Promi
   return picked;
 }
 
+/** 其他組織的來賓只帶公開資料，不帶內部人設、品牌智慧和立場。 */
+function publicGuestBlock(guest: PodcastHost): string {
+  return [
+    `【${guest.nickname}】(${guest.characterTitle || '品牌小編'},代表品牌 ${guest.brandName})`,
+    guest.catchphrase ? `- 口頭禪:「${guest.catchphrase}」(偶爾自然地用)` : '',
+    SERVICE_PITCHES[guest.brandSlug] ? `- 公開的服務介紹:${SERVICE_PITCHES[guest.brandSlug]}` : '',
+    '- 只能講上面這些公開資料,不要編造或提到內部數字、客戶、成效和計畫',
+  ].filter(Boolean).join('\n');
+}
+
 function hostIntroBlock(host: PodcastHost): string {
   const voice = getBrandVoice(host.brandSlug);
   return [
@@ -447,7 +457,7 @@ async function generateBbboxPodcastScript(
     '',
     hostIntroBlock(host),
     '',
-    hostIntroBlock(guest),
+    publicGuestBlock(guest),
     '',
     '鐵則:',
     '- 小盒主持。先問土地、進場、用途，再講 BB BOX。不報價，不保證合法，不寫回本，不寫 7 到 12 週，不寫 200 棟，不寫百分之百。',
@@ -522,6 +532,62 @@ export async function createBbboxPodcastEpisode(env: Env, guestSlug: string): Pr
   const episodeId = (inserted[0] as { id: string }).id;
   const totalChars = lines.reduce((sum, line) => sum + line.text.length, 0);
   return { episodeId, title, topicCount: topics.length, lineCount: lines.length, totalChars };
+}
+
+/** 會議逐字稿 → Podcast 草稿。只收 AI 人物的發言，不收使用者插話，也不合成聲音。 */
+export async function createEpisodeFromMeeting(env: Env, meetingId: string): Promise<CreatedEpisode & { existed: boolean }> {
+  const sql = getSql(env);
+  const tag = JSON.stringify([`meeting:${meetingId}`]);
+  const [meetingRows, existing, messageRows] = await Promise.all([
+    sql`SELECT title, topic FROM meetings WHERE id = ${meetingId}::uuid LIMIT 1`,
+    sql`
+      SELECT id, title, jsonb_array_length(script) AS n FROM podcast_episodes
+      WHERE show_slug = 'meeting' AND source_signal_ids @> ${tag}::jsonb AND status NOT IN ('rejected', 'archived')
+      ORDER BY created_at DESC LIMIT 1
+    `,
+    sql`
+      SELECT mm.content, mm.metadata, a.id AS agent_id, a.display_name, a.persona
+      FROM meeting_messages mm
+      JOIN ai_agents a ON a.id = mm.sender_agent_id
+      WHERE mm.meeting_id = ${meetingId}::uuid
+      ORDER BY mm.created_at, mm.id
+    `,
+  ]);
+  const meeting = meetingRows[0] as { title: string; topic: string | null } | undefined;
+  if (!meeting) throw new Error('找不到這場會議');
+  const found = existing[0] as { id: string; title: string; n: number } | undefined;
+  if (found) return { episodeId: found.id, title: found.title, topicCount: 1, lineCount: Number(found.n), totalChars: 0, existed: true };
+
+  const lines: ScriptLine[] = (messageRows as { content: string; metadata: { emotion?: string } | null; agent_id: string; display_name: string; persona: Record<string, unknown> | null }[])
+    .map((m, order) => ({
+      order,
+      segmentLabel: '討論',
+      agentId: m.agent_id,
+      nickname: (m.persona?.nickname as string) || m.display_name,
+      text: m.content,
+      emotion: ((MEETING_EMOTIONS as readonly string[]).includes(m.metadata?.emotion ?? '') ? m.metadata?.emotion : 'neutral') as MeetingEmotion,
+    }));
+  if (lines.length < 4) throw new Error('這場討論太短，至少要有 4 句才能做成 Podcast');
+  const mute = new Set((messageRows as { display_name: string; persona: Record<string, unknown> | null }[])
+    .filter((m) => !m.persona?.voiceId).map((m) => (m.persona?.nickname as string) || m.display_name));
+  if (mute.size) throw new Error(`${[...mute].join('、')} 還沒有聲音，請先到「品牌 › AI 人物」選一個`);
+
+  const weekOf = taipeiWeekMonday();
+  const seqRows = await sql`SELECT count(*)::int AS n FROM podcast_episodes WHERE week_of = ${weekOf}::date AND show_slug = 'meeting'`;
+  const inserted = await sql`
+    INSERT INTO podcast_episodes (week_of, episode_seq, title, topic_summary, source_signal_ids, script, status, show_slug)
+    VALUES (${weekOf}::date, ${((seqRows[0] as { n: number }).n ?? 0) + 1}, ${meeting.title}, ${meeting.topic ?? ''},
+            ${tag}, ${JSON.stringify(lines)}, 'script_draft', 'meeting')
+    RETURNING id
+  `;
+  return {
+    episodeId: (inserted[0] as { id: string }).id,
+    title: meeting.title,
+    topicCount: 1,
+    lineCount: lines.length,
+    totalChars: lines.reduce((sum, line) => sum + line.text.length, 0),
+    existed: false,
+  };
 }
 
 // ============================================================================
@@ -819,16 +885,13 @@ export async function synthesizeNextSegment(env: Env, episodeId: string): Promis
   const lines = episode.script ?? [];
   if (!lines.length) throw new Error('這集還沒有腳本');
 
-  const hosts = await getPodcastHosts(env);
-  const voiceByAgentId = new Map(hosts.map((h) => [h.agentId, h.voiceId]));
+  // 只查這集有開口的人物
+  const voiceByAgentId = new Map<string, string>();
+  const speakerIds = [...new Set(lines.map((l) => l.agentId))].filter((id) => !id.startsWith('guest:'));
   const brandVoices = await sql`
-    SELECT a.id::text AS id, a.persona->>'voiceId' AS voice_id
-    FROM ai_agents a
-    JOIN brands b ON b.id = a.brand_id
-    JOIN agent_roles r ON r.id = a.role_id
-    WHERE r.code = 'brand_ai'
-      AND b.slug IN ('taskgo', 'homigo', 'washgo', 'bbbox')
-      AND a.is_active = true
+    SELECT id::text AS id, persona->>'voiceId' AS voice_id
+    FROM ai_agents
+    WHERE id = ANY(${speakerIds}::uuid[])
   `;
   for (const row of brandVoices as { id: string; voice_id: string | null }[]) {
     if (row.voice_id) voiceByAgentId.set(row.id, row.voice_id);
@@ -867,7 +930,7 @@ export async function synthesizeNextSegment(env: Env, episodeId: string): Promis
   try {
     const inputs = next.lines.map((l) => {
       const voiceId = voiceByAgentId.get(l.agentId);
-      if (!voiceId) throw new Error(`台詞的小編(agent ${l.agentId})沒有 voiceId`);
+      if (!voiceId) throw new Error(`${l.nickname} 還沒有聲音,請到「品牌 › AI 人物」選一個`);
       return { text: applyEmotionTag(l.text, l.emotion), voiceId };
     });
     const bytes = await synthesizeDialogue(env, { inputs });

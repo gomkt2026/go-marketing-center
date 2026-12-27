@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { api } from '@/lib/api';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -77,9 +77,24 @@ export function BrandPodcast() {
   return <Podcast show="bbbox" />;
 }
 
-export function Podcast({ show = 'trio' }: { show?: 'trio' | 'bbbox' }) {
+/** 會議室底下的 Podcast：三小編熱聊，和由討論做成的節目。 */
+export function PodcastHub() {
+  const [params] = useSearchParams();
+  const show = params.get('show') === 'meeting' ? 'meeting' : 'trio';
+  return (
+    <>
+      <div className="chip-row" style={{ marginBottom: 14 }}>
+        <Link className="chip" aria-pressed={show === 'trio'} role="button" to="/podcast">三小編熱聊</Link>
+        <Link className="chip" aria-pressed={show === 'meeting'} role="button" to="/podcast?show=meeting">會議做成的節目</Link>
+      </div>
+      <Podcast key={show} show={show} initialId={params.get('episode')} />
+    </>
+  );
+}
+
+export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | 'bbbox' | 'meeting'; initialId?: string | null }) {
   const [episodes, setEpisodes] = useState<PodcastEpisode[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialId);
   const [detail, setDetail] = useState<{
     episode: PodcastEpisode; segments: PodcastSegment[];
     agents: PodcastAgentInfo[]; progress: { total: number; completed: number };
@@ -331,10 +346,12 @@ export function Podcast({ show = 'trio' }: { show?: 'trio' | 'bbbox' }) {
   return (
     <div>
       <PageHeader
-        title={show === 'bbbox' ? '和居對談' : 'Podcast 節目'}
+        title={show === 'bbbox' ? '和居對談' : show === 'meeting' ? '會議做成的節目' : '三小編熱聊'}
         subtitle={show === 'bbbox'
           ? '小盒主持。再請 TaskGo、Homigo、Washgo 其中一位來對談。稿先留著，看過再合成聲音，不會自動發出。'
-          : '三位小編聊近三天熱門話題,每週二、五自動出逐字稿;人工確認後合成語音、試聽審核'}
+          : show === 'meeting'
+            ? '從 AI 會議室的逐字稿做成。按「生成語音」才會合成聲音，試聽核准後留在這裡，不會自動發出。'
+            : '三位小編聊近三天熱門話題,每週二、五自動出逐字稿;人工確認後合成語音、試聽審核'}
         actions={
           <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
             {show === 'bbbox' && GUEST_HOSTS.map((host) => (
@@ -351,9 +368,9 @@ export function Podcast({ show = 'trio' }: { show?: 'trio' | 'bbbox' }) {
                 {guestsOpen ? '收合來賓管理' : '🎙 訪談來賓'}
               </Button>
             )}
-            <Button onClick={handleCreate} disabled={creating}>
+            {show !== 'meeting' && <Button onClick={handleCreate} disabled={creating}>
               {creating ? '生成中(約 1 分鐘)…' : show === 'bbbox' ? `和小盒、${guestHostName(guestHost)}生成一集` : '+ 立刻生成一集'}
-            </Button>
+            </Button>}
           </div>
         }
       />
@@ -462,6 +479,7 @@ export function Podcast({ show = 'trio' }: { show?: 'trio' | 'bbbox' }) {
             <Card style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
               {show === 'bbbox'
                 ? '還沒有和居對談。選一位小編，再按生成。這一頁不會列出三小編熱聊。'
+                : show === 'meeting' ? '還沒有節目。到會議室打開一場討論，按「做成 Podcast」。'
                 : '還沒有任何一集。點右上角「立刻生成一集」,或等每週二、五早上 7 點自動生成。'}
             </Card>
           )}

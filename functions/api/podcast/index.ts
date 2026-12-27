@@ -13,7 +13,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const sql = getSql(context.env);
   const url = new URL(context.request.url);
   const status = url.searchParams.get('status');
-  const show = url.searchParams.get('show') === 'bbbox' ? 'bbbox' : 'trio';
+  const asked = url.searchParams.get('show');
+  const show = asked === 'bbbox' || asked === 'meeting' ? asked : 'trio';
   if (!isSuperAdmin(auth) && !(show === 'bbbox' && canAccessBrandSlug(auth, 'bbbox'))) {
     return json({ episodes: [] });
   }

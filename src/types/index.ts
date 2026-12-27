@@ -382,6 +382,7 @@ export interface AgentPersona {
   catchphrase?: string;
   focus?: string;
   voiceId?: string | null;
+  voiceGender?: 'male' | 'female';
 }
 
 /** /api/agents 回傳的 Agent(含人設與品牌) */
@@ -392,6 +393,10 @@ export interface AgentWithPersona {
   brandId: string | null;
   brandSlug: string | null;
   brandName: string | null;
+  organizationName?: string | null;
+  organizationSlug?: string | null;
+  /** 對外的 AI 人物有沒有開啟；關著也能正常寫稿 */
+  enabled: boolean;
   persona: AgentPersona;
 }
 

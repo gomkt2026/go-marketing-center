@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import {
   ApiError,
+  api,
   interviewApi,
   type BrandInterview,
   type BrandProfile,
@@ -147,6 +149,7 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState('');
   const [message, setMessage] = useState<string | null>(null);
+  const [askPersona, setAskPersona] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -227,6 +230,8 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
       res.imagePromptsUpdated ? '產圖風格已依色系與 Logo 自動產生。' : '',
       res.faqDocumentId ? '已產生一份客服常見問題草稿，請到「品牌客服資料庫」確認後發布。' : '',
     ].filter(Boolean).join(''));
+    const mine = await api.agents().then(({ agents }) => agents.find((a) => a.brandSlug === slug && a.roleCode === 'brand_ai')).catch(() => undefined);
+    setAskPersona(!mine?.enabled);
     await load();
     onCommitted?.();
   });
@@ -250,6 +255,17 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
       <div className="grid-split" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: 16, alignItems: 'start' }}>
         <ChatFrame>
           {message && <Bubble role="assistant">{message}</Bubble>}
+          {askPersona && (
+            <div className="notice-warn">
+              <strong>要不要幫這個品牌建立 AI 人物？</strong>
+              <p>他會有自己的名字、個性和聲音，可以參加 AI 會議室和 Podcast。不建立也能照常寫稿、審稿、發文，之後隨時可以再加。</p>
+              <div className="chip-row" style={{ marginTop: 10, alignItems: 'center' }}>
+                <Link className="chip" to={`/${slug}/personas`}>要，去建立</Link>
+                <Button variant="ghost" onClick={() => setAskPersona(false)}>先不要</Button>
+                <Link to={`/${slug}/brand-settings`} style={{ fontSize: 14 }}>下一步：設定社群發文</Link>
+              </div>
+            </div>
+          )}
           <Bubble role="assistant">
             {hasData ? (
               <>

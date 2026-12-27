@@ -2,6 +2,7 @@ import type { Env } from './env';
 import { getSql } from './db';
 import { chatComplete, chatCompleteJson } from './openai';
 import { getBrandVoice, ANTI_AI_RULES } from './prompts';
+import { meetingBrands, orgCount } from './meeting-access';
 
 export interface AgentPersona {
   nickname?: string;
@@ -21,6 +22,8 @@ export interface MeetingAgent {
   brandId: string | null;
   brandSlug: string | null;
   brandName: string | null;
+  /** 品牌的公開一句話介紹 */
+  brandTagline: string | null;
   persona: AgentPersona;
 }
 
@@ -36,7 +39,7 @@ const ROLE_PERSONA: Record<string, string> = {
 export async function getMeetingAgents(env: Env, meetingId: string): Promise<MeetingAgent[]> {
   const sql = getSql(env);
   const rows = await sql`
-    SELECT a.id, a.display_name, a.brand_id, a.persona, r.code AS role_code, b.slug AS brand_slug, b.name AS brand_name
+    SELECT a.id, a.display_name, a.brand_id, a.persona, r.code AS role_code, b.slug AS brand_slug, b.name AS brand_name, b.tagline AS brand_tagline
     FROM meeting_participants mp
     JOIN ai_agents a ON a.id = mp.agent_id
     JOIN agent_roles r ON r.id = a.role_id
@@ -51,23 +54,27 @@ export async function getMeetingAgents(env: Env, meetingId: string): Promise<Mee
     brandId: (r.brand_id as string | null),
     brandSlug: (r.brand_slug as string | null),
     brandName: (r.brand_name as string | null),
+    brandTagline: (r.brand_tagline as string | null),
     persona: ((r.persona ?? {}) as AgentPersona),
   }));
 }
 
-function agentSystemPrompt(agent: MeetingAgent, meetingTitle: string, meetingTopic: string | null, liveMode = false): string {
+/** publicOnly：有其他組織的品牌在場時，只給名字、稱號、口頭禪和公開的一句話介紹。 */
+function agentSystemPrompt(agent: MeetingAgent, meetingTitle: string, meetingTopic: string | null, liveMode = false, publicOnly = false): string {
   const rolePersona = ROLE_PERSONA[agent.roleCode] ?? ROLE_PERSONA.brand_ai;
-  const voice = agent.brandSlug ? getBrandVoice(agent.brandSlug) : null;
+  const voice = agent.brandSlug && !publicOnly ? getBrandVoice(agent.brandSlug) : null;
   const p = agent.persona;
   const displayName = p.nickname ?? agent.displayName;
   return [
-    `你是「${displayName}」${p.characterTitle ? `(${p.characterTitle})` : ''},正在參加${liveMode ? '一場三品牌小編的直播式快閃會議' : `內部行銷會議`}「${meetingTitle}」。`,
+    `你是「${displayName}」${p.characterTitle ? `(${p.characterTitle})` : ''},正在參加${liveMode ? '一場品牌小編的快閃討論' : `內部行銷會議`}「${meetingTitle}」。`,
     meetingTopic ? `會議主題:${meetingTopic}` : '',
     rolePersona,
     agent.brandName ? `你代表品牌:${agent.brandName}。` : '',
-    p.temperament ? `你的性格:${p.temperament}` : '',
+    publicOnly && agent.brandTagline ? `品牌的公開介紹:${agent.brandTagline}` : '',
+    publicOnly ? '這場有其他公司的品牌在場。只能講已經公開的事,不要提到內部數字、客戶、成效、計畫或還沒公開的做法。' : '',
+    p.temperament && !publicOnly ? `你的性格:${p.temperament}` : '',
     p.catchphrase ? `你的口頭禪是「${p.catchphrase}」(偶爾自然地用,不要每句都講)。` : '',
-    p.focus ? `你在意的立場:${p.focus}` : '',
+    p.focus && !publicOnly ? `你在意的立場:${p.focus}` : '',
     voice ? voice.frontlinePersona : '',
     voice?.dailyConcerns ? `你的行業日常話題:${voice.dailyConcerns}` : '',
     '',
@@ -88,6 +95,10 @@ function agentSystemPrompt(agent: MeetingAgent, meetingTitle: string, meetingTop
   ].filter(Boolean).join('\n');
 }
 
+async function isCrossOrgMeeting(env: Env, meetingId: string): Promise<boolean> {
+  return orgCount(await meetingBrands(env, meetingId)) > 1;
+}
+
 /** 讓會議中每個 AI Agent 依序回覆一輪,回傳新增訊息的 id 清單 */
 export async function runAgentRound(
   env: Env,
@@ -99,7 +110,8 @@ export async function runAgentRound(
   if (!meetingRows.length) return [];
   const meeting = meetingRows[0] as { title: string; topic: string | null };
 
-  const agents = (await getMeetingAgents(env, meetingId)).slice(0, options?.maxAgents ?? 4);
+  const agents = (await getMeetingAgents(env, meetingId)).slice(0, options?.maxAgents ?? 6);
+  const publicOnly = await isCrossOrgMeeting(env, meetingId);
   if (!agents.length) return [];
 
   const insertedIds: string[] = [];
@@ -123,7 +135,7 @@ export async function runAgentRound(
         temperature: 0.9,
         maxTokens: 400,
         messages: [
-          { role: 'system', content: agentSystemPrompt(agent, meeting.title, meeting.topic) },
+          { role: 'system', content: agentSystemPrompt(agent, meeting.title, meeting.topic, false, publicOnly) },
           {
             role: 'user',
             content: `目前會議對話紀錄:\n${transcript || '(還沒有人發言)'}\n\n輪到你發言了,請直接輸出你要講的話(不要加名字前綴)。`,
@@ -162,7 +174,7 @@ export interface AdvanceResult {
 }
 
 /** 過往會議記憶:近期結論摘要 + 該品牌的學習洞察,讓小編延續共識、越聊越懂品牌 */
-async function buildMeetingMemory(env: Env, meetingId: string, brandId: string | null): Promise<string> {
+async function buildMeetingMemory(env: Env, meetingId: string, agentId: string, brandId: string | null): Promise<string> {
   const sql = getSql(env);
   const [summaryRows, learningRows] = await Promise.all([
     sql`
@@ -170,6 +182,13 @@ async function buildMeetingMemory(env: Env, meetingId: string, brandId: string |
       FROM meeting_summaries ms
       JOIN meetings m ON m.id = ms.meeting_id
       WHERE ms.meeting_id != ${meetingId}::uuid
+        AND EXISTS (SELECT 1 FROM meeting_participants p WHERE p.meeting_id = m.id AND p.agent_id = ${agentId}::uuid)
+        -- 有其他組織在場的會議，結論不帶進之後的討論
+        AND (
+          SELECT count(DISTINCT coalesce(b.organization_id, b.id))
+          FROM meeting_participants p2 JOIN ai_agents a2 ON a2.id = p2.agent_id JOIN brands b ON b.id = a2.brand_id
+          WHERE p2.meeting_id = m.id
+        ) <= 1
       ORDER BY ms.created_at DESC LIMIT 3
     `,
     brandId ? sql`
@@ -245,7 +264,8 @@ export async function advanceMeetingOnce(env: Env, meetingId: string): Promise<A
     .map((m) => `${m.agent_nickname ?? m.agent_name ?? m.user_name ?? '管理者'}:${m.content}`)
     .join('\n');
 
-  const memory = await buildMeetingMemory(env, meetingId, speaker.brandId);
+  const publicOnly = await isCrossOrgMeeting(env, meetingId);
+  const memory = publicOnly ? '' : await buildMeetingMemory(env, meetingId, speaker.id, speaker.brandId);
 
   const reply = await chatCompleteJson<{ message: string; emotion: string }>(env, {
     temperature: 0.95,
@@ -253,7 +273,7 @@ export async function advanceMeetingOnce(env: Env, meetingId: string): Promise<A
     messages: [
       {
         role: 'system',
-        content: [agentSystemPrompt(speaker, meeting.title, meeting.topic, true), memory].filter(Boolean).join('\n\n'),
+        content: [agentSystemPrompt(speaker, meeting.title, meeting.topic, true, publicOnly), memory].filter(Boolean).join('\n\n'),
       },
       {
         role: 'user',
@@ -333,8 +353,10 @@ export async function concludeMeeting(env: Env, meetingId: string): Promise<Meet
     .join('\n');
   if (!transcript) return null;
 
-  const brandRows = await sql`SELECT id, slug, name FROM brands WHERE is_active = true`;
-  const brandList = (brandRows as { slug: string; name: string }[]).map((b) => `${b.slug}(${b.name})`).join('、');
+  // 結論只能寫進有參加的品牌
+  const joined = [...new Map((await meetingBrands(env, meetingId)).map((b) => [b.brandSlug, b])).values()];
+  const joinedSlugs = new Set(joined.map((b) => b.brandSlug));
+  const brandList = joined.map((b) => `${b.brandSlug}(${b.brandName})`).join('、');
 
   const conclusion = await chatCompleteJson<MeetingConclusion>(env, {
     temperature: 0.3,
@@ -362,7 +384,7 @@ export async function concludeMeeting(env: Env, meetingId: string): Promise<Meet
   // 容錯:AI 偶爾會把 platform 寫成 "facebook|instagram" 複合值,拆成多項
   const VALID_PLATFORMS = ['facebook', 'instagram', 'threads'] as const;
   const postPlan: PostPlanItem[] = [];
-  for (const item of conclusion.postPlan ?? []) {
+  for (const item of (conclusion.postPlan ?? []).filter((p) => joinedSlugs.has(p.brandSlug))) {
     const platforms = String(item.platform).split(/[|、,/\s]+/)
       .filter((p): p is PostPlanItem['platform'] => (VALID_PLATFORMS as readonly string[]).includes(p));
     for (const platform of platforms) {
@@ -385,8 +407,9 @@ export async function concludeMeeting(env: Env, meetingId: string): Promise<Meet
   `;
 
   // 品牌學習寫入 learning_records:小編未來的會議與貼文生成都會引用這些洞察,越聊越懂品牌
-  const learnings = (conclusion.learnings ?? []).slice(0, 6);
-  const brandIdBySlug = new Map((brandRows as { id: string; slug: string }[]).map((b) => [b.slug, b.id]));
+  const learnings = (conclusion.learnings ?? []).filter((l) => joinedSlugs.has(l.brandSlug)).slice(0, 6);
+  const suggestedRules = (conclusion.suggestedRules ?? []).filter((r) => joinedSlugs.has(r.brandSlug));
+  const brandIdBySlug = new Map(joined.map((b) => [b.brandSlug, b.brandId]));
   for (const l of learnings) {
     const brandId = brandIdBySlug.get(l.brandSlug);
     if (!brandId || !l.insight?.trim()) continue;
@@ -401,5 +424,5 @@ export async function concludeMeeting(env: Env, meetingId: string): Promise<Meet
     }
   }
 
-  return { ...conclusion, postPlan, learnings };
+  return { ...conclusion, suggestedRules, postPlan, learnings };
 }

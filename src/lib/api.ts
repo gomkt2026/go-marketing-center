@@ -1923,6 +1923,8 @@ export interface PublishConnection {
   channel: 'go' | 'buffer';
   state: ConnectionState;
   ready: boolean;
+  /** 最近一次檢查留下的錯誤 */
+  lastError: string | null;
   summary: string;
   lastCheckedAt: string | null;
   accounts: Array<{
@@ -1941,6 +1943,8 @@ export interface BrandSettings {
   organizations: Organization[];
   checklist: ChecklistItem[];
   connection: PublishConnection;
+  /** Buffer 的連線狀態。品牌目前用 Buffer 時，和 connection 是同一份。 */
+  bufferConnection: PublishConnection;
   channelHistory: Array<{ id: string; at: string; by: string | null; from: string | null; to: string | null }>;
   reviewAgent?: 'muse' | 'grokbot';
   executorAgent?: 'muse' | 'grokbot';
@@ -2293,9 +2297,17 @@ export interface PendingConfirmation {
   media: Array<{ url: string; kind?: string }>;
   scheduledAt: string | null;
   createdAt?: string;
+  expiresAt?: string;
+  submittedByAgent?: string | null;
   platforms?: string[];
   hashtags?: string[];
-  payload?: { dryRun?: boolean };
+  payload?: {
+    dryRun?: boolean;
+    /** 各平台不同的文案 */
+    variants?: Array<{ platform: string; body: string }>;
+    /** 上一次退回時寫的意見 */
+    lastComment?: string | null;
+  };
 }
 
 export const pendingApi = {

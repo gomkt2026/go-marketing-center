@@ -27,7 +27,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '在 ChatGPT 啟用開發者模式後新增 MCP 連接器，網址貼下方 MCP 網址。也可以先把貼上用語送進對話。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，或把圖片存進素材庫。要排程或發出時，直接說出來即可。',
+      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
     ],
   },
   {
@@ -38,7 +38,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '打開 Claude 的連接器，新增自訂連接器，網址貼下方 MCP 網址。若它要一段說明，貼上下方的話。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，或把圖片存進素材庫。要排程或發出時，直接說出來即可。',
+      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
     ],
   },
   {
@@ -49,7 +49,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '打開 Grok Bot 對話，貼上下方這段話送出。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，或把圖片存進素材庫。要排程或發出時，直接說出來即可。',
+      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
     ],
   },
   {
@@ -60,7 +60,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '在 Gemini 的擴充設定加入 MCP 伺服器，網址貼下方 MCP 網址。或把貼上用語送進對話。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，或把圖片存進素材庫。要排程或發出時，直接說出來即可。',
+      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
     ],
   },
 ];
@@ -78,7 +78,9 @@ function singleBrandPrompt(brand: { name: string; slug: string } | null) {
     '請用標頭 x-api-key 帶我的 Go Marketing API Key。連線後用繁體中文，只根據 Go Marketing 資料回答，不要編造數字。',
     focus,
     '可查接下來要發的行程、發文成效、市場情報，也可以討論想法。我要把照片或影片掛進某一篇貼文時，呼叫 attach_post_media，不要另開新稿，也不要說系統不能配圖。影片先呼叫 create_video_upload，上傳成功後用回傳的 asset id 再呼叫 attach_post_media。',
-    '只有我明確說要發或排程時，才可以呼叫 schedule_post 且 mode 設為 publish。沒說發之前，最多產待審草稿。',
+    `我說「送審」時，呼叫 submit_pending_post${brand ? `，brand 填 ${brand.slug}` : ''}。platforms 可以一次選 facebook、instagram、threads；多張圖片和影片照順序放進 media。送出後把 pendingId 和 notes 告訴我。被退回時用同一個 client_key 重送。`,
+    '圖片用公開網址，或先呼叫 save_image_asset 拿 asset id；影片先呼叫 create_video_upload。',
+    '只有我明確說要直接發或排程時，才可以呼叫 schedule_post 且 mode 設為 publish。沒說之前，一律送審。',
   ].join('\n');
 }
 
@@ -87,7 +89,7 @@ function portfolioPrompt() {
     `加入這個 MCP 伺服器：${mcpUrl()}`,
     '請用標頭 x-api-key 帶我的 Go Marketing API Key。連線後用繁體中文，只根據 Go Marketing 資料回答，不要編造數字。',
     '你是 TaskGo、Homigo、Washgo 的總和助理。用 get_portfolio 看三個品牌的行程、待審、近 7 日成效與下一檔。和居家居不在這份總覽裡。',
-    '寫入、產稿、存素材時必須指名 brand，只能是 taskgo、homigo 或 washgo。把照片或影片掛到已有貼文用 attach_post_media，不要另開新稿。',
+    '寫入、產稿、存素材時必須指名 brand，只能是 taskgo、homigo 或 washgo。把照片或影片掛到已有貼文用 attach_post_media，不要另開新稿。我說「送審」時用 submit_pending_post，也要指名 brand。',
     '只有我明確說要發或排程，而且指名品牌時，才可以呼叫 schedule_post 且 mode 設為 publish。',
   ].join('\n');
 }

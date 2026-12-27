@@ -10,6 +10,7 @@ import {
   withProductHelp,
 } from './product-help';
 import { lintCaption } from './caption-lint';
+import { SUBMIT_POST_TOOL } from './post-submit-tool';
 import { loadExistingProfile } from './brand-interview';
 import {
   buildMuseReplyBrief,
@@ -436,30 +437,7 @@ export const AGENT_MCP_TOOLS = [
       additionalProperties: false,
     },
   },
-  {
-    name: 'submit_pending_post',
-    description: '把寫好的圖文或影片送到 GO 待確認。預設三平台一起發。尚未核准，不會進入正式內容庫。同一 client_key 重送不會重複建立。影片必須帶 video_kind。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        client_key: { type: 'string' },
-        platform: { type: 'string', enum: ['threads', 'facebook', 'instagram', 'all'] },
-        title: { type: 'string' },
-        body: { type: 'string' },
-        hashtags: { type: 'array', items: { type: 'string' } },
-        image_url: { type: 'string' },
-        video_url: { type: 'string' },
-        video_kind: { type: 'string', enum: ['short_drama', 'pain_point_video', 'repair_weekly', 'tutorial'] },
-        scheduled_at: { type: 'string' },
-        source_urls: { type: 'array', items: { type: 'string' } },
-        threads_body: { type: 'string' },
-        facebook_body: { type: 'string' },
-        instagram_body: { type: 'string' },
-      },
-      required: ['client_key', 'body'],
-      additionalProperties: false,
-    },
-  },
+  SUBMIT_POST_TOOL,
   {
     name: 'decide_pending',
     description: '把使用者對一篇待確認稿的決定寫回 GO。decision 只能是 approve、reject 或 revise。核准後 GO 才排程。',
@@ -1028,7 +1006,7 @@ export async function callAgentTool(
   }
 
   if (['submit_pending_post', 'decide_pending', 'list_pending', 'cancel_scheduled_post', 'get_seo_article', 'revise_seo_article', 'approve_seo_article', 'submit_draft', 'submit_review_decision'].includes(name)) {
-    const { assertCurrentExecutor, brandUsesApprovedFlow, submitPending, decidePending, listPending, cancelScheduledPost } = await import('./pending-flow');
+    const { assertCurrentExecutor, brandUsesApprovedFlow, decidePending, listPending, cancelScheduledPost } = await import('./pending-flow');
     const blocked = await assertCurrentExecutor(env, brandId, agent);
     if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
     const approvedFlow = await brandUsesApprovedFlow(env, brandId);
@@ -1040,48 +1018,9 @@ export async function callAgentTool(
       return { ok: true, brandSlug, payload: { items } };
     }
     if (name === 'submit_pending_post') {
-      const body = str(args.body, 6000);
-      if (!body) return { ok: false, brandSlug, payload: { error: '內文是空的' } };
-      const platform = str(args.platform, 20) || 'all';
-      const videoKind = str(args.video_kind, 40) || null;
-      const hashtags = Array.isArray(args.hashtags) ? args.hashtags.map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean).slice(0, 15) : [];
-      const issues = lintCaption(body, { platform: platform === 'all' ? 'threads' : platform, hashtags });
-      if (issues.some((issue) => issue.level === 'error')) {
-        return { ok: false, brandSlug, payload: { error: issues.filter((issue) => issue.level === 'error').map((issue) => issue.message).join('；'), issues } };
-      }
-      const media = [
-        str(args.image_url, 1000) ? { url: str(args.image_url, 1000), kind: 'image' } : null,
-        str(args.video_url, 1000) ? { url: str(args.video_url, 1000), kind: 'video' } : null,
-      ].filter(Boolean) as Array<{ url: string; kind: string }>;
-      if (videoKind === 'tutorial') {
-        return { ok: false, brandSlug, payload: { error: '教學片只歸檔，請存進素材庫，不要送社群待審' } };
-      }
-      const variants = [
-        str(args.facebook_body, 5000) ? { platform: 'facebook', body: str(args.facebook_body, 5000), hashtags } : null,
-        str(args.instagram_body, 2200) ? { platform: 'instagram', body: str(args.instagram_body, 2200), hashtags } : null,
-        str(args.threads_body, 500) ? { platform: 'threads', body: str(args.threads_body, 500), hashtags } : null,
-      ].filter(Boolean);
-      try {
-        const item = await submitPending(env, {
-          brandId,
-          kind: 'post',
-          clientKey: str(args.client_key, 180),
-          platform,
-          title: str(args.title, 120) || body.split('\n')[0].slice(0, 40),
-          body,
-          hashtags,
-          media,
-          scheduledAt: str(args.scheduled_at, 40) || null,
-          sourceUrls: Array.isArray(args.source_urls) ? args.source_urls.map(String).slice(0, 8) : [],
-          submittedByAgent: agent,
-          videoKind,
-          platforms: platform === 'all' ? ['facebook', 'instagram', 'threads'] : [platform],
-          payload: variants.length ? { variants } : {},
-        });
-        return { ok: true, brandSlug, payload: { summary: '已送到 GO 待確認，核准前不會發布', pendingId: item.id, item, issues } };
-      } catch (e) {
-        return { ok: false, brandSlug, payload: { error: e instanceof Error ? e.message : '送審失敗' } };
-      }
+      const { submitPostForReview } = await import('./post-submit');
+      const result = await submitPostForReview(env, { brand: { id: brandId, slug: brandSlug ?? '' }, args, agent });
+      return { ...result, brandSlug };
     }
     if (name === 'decide_pending' || name === 'approve_seo_article') {
       const decision = name === 'approve_seo_article' ? 'approve' : (['approve', 'reject', 'revise'].includes(String(args.decision)) ? String(args.decision) as 'approve' | 'reject' | 'revise' : null);

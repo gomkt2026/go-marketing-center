@@ -39,7 +39,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       ? sql`
           SELECT * FROM content_assets
           WHERE content_version_id = ${versionId}::uuid
-          ORDER BY created_at
+          ORDER BY (metadata->>'position')::int NULLS LAST, created_at
         `
       : Promise.resolve([]),
   ]);

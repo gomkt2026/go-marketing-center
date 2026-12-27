@@ -6,18 +6,20 @@ import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/context/AuthContext';
 import { useBrand } from '@/context/BrandContext';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
-import { api, pendingApi, type PublishOptions } from '@/lib/api';
+import { api, pendingApi, videoOutputsApi, type PublishOptions } from '@/lib/api';
 import { ThreadsDesk } from '@/pages/publishing/ThreadsDesk';
+import { OutputReview } from '@/pages/content/OutputReview';
 import { ReviewDetail } from '@/pages/content/ReviewDetail';
-import { fromContent, fromPending, PLATFORM_LABEL, type ReviewItem } from '@/pages/content/review-items';
+import { fromContent, fromOutput, fromPending, kindLabel, PLATFORM_LABEL, type ReviewItem } from '@/pages/content/review-items';
 
-type Filter = 'all' | 'posts' | 'website' | 'patrol';
+type Filter = 'all' | 'posts' | 'website' | 'video' | 'patrol';
 type View = 'review' | 'approved' | 'archived';
 
 const FILTERS: { id: Filter; label: string }[] = [
   { id: 'all', label: '全部' },
   { id: 'posts', label: '貼文' },
   { id: 'website', label: '官網文章' },
+  { id: 'video', label: '影片成品' },
   { id: 'patrol', label: '留言回覆' },
 ];
 const VIEWS: { id: View; label: string }[] = [
@@ -31,16 +33,37 @@ const EMPTY: Record<View, string> = {
   archived: '沒有封存的稿。',
 };
 
-interface Loaded { items: ReviewItem[]; publish: PublishOptions | null }
+interface Loaded { items: ReviewItem[]; publish: PublishOptions | null; missing: string[] }
 
-/** 執行端送來的稿和 Go 產的稿存在不同地方，這裡整理成同一種格式。 */
+function kindOf(item: ReviewItem): Filter {
+  return item.output ? 'video' : item.website ? 'website' : 'posts';
+}
+
+/** 待審有三個來源：Go 的稿、AI 送審的稿、剪好的影片。所有品牌都一樣，整理成同一種格式。 */
 async function loadItems(slug: string, view: View): Promise<Loaded> {
-  if (slug === 'homigo' && view === 'review') {
-    const res = await pendingApi.list(slug);
-    return { items: res.items.map(fromPending), publish: res.publish ?? null };
+  if (view !== 'review') {
+    const res = await api.contents(slug, { status: view });
+    return { items: res.contents.map(fromContent), publish: res.publish ?? null, missing: [] };
   }
-  const res = await api.contents(slug, { status: view });
-  return { items: res.contents.map(fromContent), publish: res.publish ?? null };
+  const [contents, pending, outputs] = await Promise.allSettled([
+    api.contents(slug, { status: view }), pendingApi.list(slug), videoOutputsApi.list(slug),
+  ]);
+  if (contents.status === 'rejected' && pending.status === 'rejected') throw contents.reason;
+  const items = [
+    ...(contents.status === 'fulfilled' ? contents.value.contents.map(fromContent) : []),
+    ...(pending.status === 'fulfilled' ? pending.value.items.map(fromPending) : []),
+    ...(outputs.status === 'fulfilled' ? outputs.value.outputs.filter((o) => o.status === 'pending').map(fromOutput) : []),
+  ];
+  return {
+    items: items.sort((a, b) => b.at - a.at),
+    publish: (contents.status === 'fulfilled' ? contents.value.publish : null)
+      ?? (pending.status === 'fulfilled' ? pending.value.publish : null) ?? null,
+    missing: [
+      ...(contents.status === 'rejected' ? ['Go 產的稿'] : []),
+      ...(pending.status === 'rejected' ? ['AI 送審的稿'] : []),
+      ...(outputs.status === 'rejected' ? ['影片成品'] : []),
+    ],
+  };
 }
 
 export function ReviewCenter() {
@@ -56,7 +79,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
   const canReview = user?.role === 'super_admin' || user?.role === 'brand_manager';
   const [params, setParams] = useSearchParams();
   const queue = params.get('queue');
-  const filter: Filter = queue === 'posts' || queue === 'website' || queue === 'patrol' ? queue : 'all';
+  const filter: Filter = queue === 'posts' || queue === 'website' || queue === 'video' || queue === 'patrol' ? queue : 'all';
   const wantedId = params.get('id');
 
   const [view, setView] = useState<View>('review');
@@ -73,14 +96,13 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
   const { data, error, loading, reload } = useAsyncData(() => loadItems(slug, view), [slug, view]);
 
   const items = useMemo(() => (data?.items ?? []).filter((item) => (
-    (filter !== 'posts' || !item.website)
-    && (filter !== 'website' || item.website)
-    && (filter === 'website' || platform === 'all' || item.platforms.includes(platform))
+    (filter === 'all' || kindOf(item) === filter)
+    && (filter === 'website' || filter === 'video' || platform === 'all' || item.platforms.includes(platform))
     && (!query.trim() || item.title.includes(query.trim()))
   )), [data, filter, platform, query]);
   const selected = items.find((item) => item.id === selectedId) ?? items[0] ?? null;
 
-  const count = (id: Filter) => (data?.items ?? []).filter((item) => id === 'all' || (id === 'website') === item.website).length;
+  const count = (id: Filter) => (data?.items ?? []).filter((item) => id === 'all' || kindOf(item) === id).length;
 
   useEffect(() => { setChecked([]); setTidying(false); }, [view, filter]);
 
@@ -136,7 +158,10 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
     return `已寫好「${res.title}」，請審核`;
   });
 
-  const isAgentQueue = slug === 'homigo' && view === 'review';
+  // Homigo 的新稿由 AI 執行端送來，不在這裡請 Go 寫
+  const agentWrites = slug === 'homigo' && view === 'review';
+  /** 封存只適用 Go 產的稿；AI 送審和影片要按「不採用」。 */
+  const canTidy = (item: ReviewItem) => !item.pending && !item.output;
 
   return (
     <div>
@@ -163,14 +188,14 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
             <select aria-label="狀態" value={view} onChange={(e) => { setView(e.target.value as View); setSelectedId(null); setOpened(false); }}>
               {VIEWS.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
             </select>
-            {filter !== 'website' && (
+            {filter !== 'website' && filter !== 'video' && (
               <select aria-label="平台" value={platform} onChange={(e) => setPlatform(e.target.value)}>
                 <option value="all">全部平台</option>
                 {['facebook', 'instagram', 'threads'].map((p) => <option key={p} value={p}>{PLATFORM_LABEL[p]}</option>)}
               </select>
             )}
             <input aria-label="搜尋標題" placeholder="搜尋標題" value={query} onChange={(e) => setQuery(e.target.value)} />
-            {canReview && !isAgentQueue && view !== 'approved' && (
+            {canReview && view !== 'approved' && items.some(canTidy) && (
               <Button variant="ghost" onClick={() => { setTidying((v) => !v); setChecked([]); }}>{tidying ? '結束整理' : '整理'}</Button>
             )}
           </div>
@@ -178,6 +203,12 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
       </div>
 
       {notice && <p role="status" className="review-notice">{notice}</p>}
+      {filter !== 'patrol' && data && data.missing.length > 0 && (
+        <div className="notice-warn" role="alert" style={{ marginBottom: 14 }}>
+          <strong>{data.missing.join('、')}沒有載入</strong>
+          <p>下面的清單不完整。<button type="button" className="link-button" onClick={reload}>重新載入</button></p>
+        </div>
+      )}
 
       {filter === 'patrol' ? <ThreadsDesk section="patrol" embedded /> : (
         <>
@@ -195,7 +226,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
               <div className="review-list">
                 {items.map((item) => (
                   <div key={item.id} className="review-row" data-active={item.id === selected?.id ? 'true' : undefined}>
-                    {tidying && (
+                    {tidying && canTidy(item) && (
                       <input
                         type="checkbox"
                         aria-label={`選取 ${item.title}`}
@@ -206,7 +237,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
                     <button type="button" aria-current={item.id === selected?.id} onClick={() => pick(item.id)}>
                       <strong>{item.title}</strong>
                       <span>
-                        {item.website ? '官網文章' : item.platforms.map((p) => PLATFORM_LABEL[p] ?? p).join('、')}
+                        {kindLabel(item.website ? [] : item.platforms, item.output ? 'video' : item.pending ? 'submitted' : 'content')}
                         {item.status === 'needs_revision' ? ' · 等修改' : item.status === 'published' ? ' · 已發布' : ''}
                       </span>
                       <span>{item.createdLabel}</span>
@@ -220,7 +251,17 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
                 )}
               </div>
               <div className="review-detail" ref={detailRef}>
-                {selected ? (
+                {selected?.output ? (
+                  <OutputReview
+                    key={selected.id}
+                    slug={slug}
+                    output={selected.output}
+                    canReview={canReview}
+                    refreshing={loading}
+                    onBack={() => setOpened(false)}
+                    onDone={done}
+                  />
+                ) : selected ? (
                   <ReviewDetail
                     key={selected.id}
                     slug={slug}
@@ -236,8 +277,8 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
               </div>
             </div>
           )}
-          {canReview && filter === 'website' && !isAgentQueue && <NewArticle slug={slug} busy={busy} onCreate={(topic) => void newArticle(topic)} />}
-          {canReview && isAgentQueue && (
+          {canReview && filter === 'website' && !agentWrites && <NewArticle slug={slug} busy={busy} onCreate={(topic) => void newArticle(topic)} />}
+          {canReview && agentWrites && (
             <details className="fold" style={{ marginTop: 16 }}>
               <summary>測試審核流程<span>建立一篇不會對外發文的測試稿</span></summary>
               <div className="fold-body">

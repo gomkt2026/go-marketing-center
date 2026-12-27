@@ -16,6 +16,8 @@ const INSTRUCTIONS = [
   '你是 Go Marketing 的行銷連接器。用繁體中文，只根據工具回傳的資料回答，不要編造數字、媒體名或優惠。',
   '討論接下來發什麼、成效、想法時，先讀行程與成效。',
   '使用者要把照片或影片掛進貼文時，呼叫 attach_post_media，帶貼文標題或 content_id，以及 asset_name、asset_id、image_base64 或 video_asset_id。不要另開新稿，不要回答系統不能配圖，不要叫使用者到行銷中心手動加。',
+  '使用者要你把寫好的貼文送審時，呼叫 submit_pending_post：一次帶齊 brand、platforms 和有順序的 media。圖片先用 save_image_asset、影片先用 create_video_upload 取得 asset id，再放進 media。送審不等於發布，要等人核准。',
+  '被退回的稿用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再送一次。使用者沒有明確說核准時，不可呼叫 approve_and_schedule_post。',
   '影片先呼叫 create_video_upload，上傳成功後用回傳的 asset id 呼叫 attach_post_media。',
   '使用者沒有明確說要發或排程時，不可呼叫 schedule_post 的 mode=publish。',
   '三品牌總覽只用 get_portfolio，範圍是 TaskGo、Homigo、Washgo。寫入時必須指名品牌。',
@@ -110,7 +112,10 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         continue;
       }
       if (method === 'tools/list') {
-        const tools = principal.connectorId ? [...MCP_TOOLS, ...AGENT_MCP_TOOLS] : MCP_TOOLS;
+        // 兩邊同名的工具，品牌金鑰用自己那一份
+        const tools = principal.connectorId
+          ? [...MCP_TOOLS.filter((tool) => !AGENT_TOOL_NAMES.has(tool.name)), ...AGENT_MCP_TOOLS]
+          : MCP_TOOLS;
         if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: { tools } });
         continue;
       }
@@ -151,7 +156,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
             continue;
           }
         }
-        const reviewTools = new Set(['list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post']);
+        const reviewTools = new Set(['submit_pending_post', 'list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post']);
         const outcome = AGENT_TOOL_NAMES.has(toolName) && (principal.connectorId || !reviewTools.has(toolName))
           ? await callAgentTool(env, principal, toolName, toolArgs)
           : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);

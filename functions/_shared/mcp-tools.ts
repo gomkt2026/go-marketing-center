@@ -15,6 +15,9 @@ import {
   type EditorToolResult,
 } from './editor-agent';
 import { stampBrandLogo } from './generate';
+import { requireReviewRole } from './auth';
+import { SUBMIT_POST_TOOL_WITH_BRAND } from './post-submit-tool';
+import { listPublishEntries } from './publish-log';
 
 const PORTFOLIO = ['taskgo', 'homigo', 'washgo'] as const;
 const PLATFORMS = ['threads', 'facebook', 'instagram'] as const;
@@ -42,7 +45,8 @@ const VIDEO_MIME: Record<string, string> = {
   'video/quicktime': 'mov',
 };
 
-const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'approve_and_schedule_post', 'reject_or_revise_post']);
+const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post']);
+const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_post']);
 
 export const MCP_TOOLS = [
   {
@@ -52,7 +56,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_brand_context',
-    description: '讀單一品牌的語氣、小編人設、待審稿、未來行程與近期素材。行程列有 contentId、內文與 imageUrl。討論「接下來發什麼」時先呼叫這支。',
+    description: '讀單一品牌的語氣、小編人設、待審稿、未來行程與近期素材。行程包含 Go 直接發文和 Buffer 的排程，publishBy 是發文方式。行程列有內文與 imageUrl，contentId 是空的代表這篇不能用 attach_post_media 換圖。討論「接下來發什麼」時先呼叫這支。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -186,12 +190,13 @@ export const MCP_TOOLS = [
       additionalProperties: false,
     },
   },
+  SUBMIT_POST_TOOL_WITH_BRAND,
   {
     name: 'list_pending_posts',
-    description: '列出待審貼文。可指定 brand_slug；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
+    description: '列出送審的貼文。預設只列待審；status=revise 列被退回的稿和審核意見。可指定 brand_slug；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
     inputSchema: {
       type: 'object',
-      properties: { brand_slug: { type: 'string' } },
+      properties: { brand_slug: { type: 'string' }, status: { type: 'string', enum: ['pending', 'revise', 'rejected', 'approved'] } },
       additionalProperties: false,
     },
   },
@@ -292,7 +297,13 @@ function clip(value: string | null | undefined, max: number): string | null {
 async function requireBrand(env: Env, user: AuthUser, raw: unknown) {
   const slug = slugOf(raw);
   if (!slug) return { error: '要指定品牌 slug' as const };
-  if (!canAccessBrandSlug(user, slug)) return { error: '沒有這個品牌的權限' as const };
+  if (!canAccessBrandSlug(user, slug)) {
+    return {
+      error: user.brandSlugs.length
+        ? `這把金鑰只能用在 ${user.brandSlugs.join('、')}，不能用在 ${slug}。請到 GO 的「連接我的 AI」產生自己的金鑰`
+        : `沒有 ${slug} 的權限`,
+    };
+  }
   const brand = await getBrandBySlug(env, slug);
   if (!brand) return { error: '找不到這個品牌' as const };
   return { brand };
@@ -307,14 +318,15 @@ function absoluteMediaUrl(origin: string, url: string | null | undefined): strin
 
 function compactContext(context: EditorDeskContext, origin: string) {
   return {
-    schedule: context.schedule.slice(0, 12).map((item) => ({
+    schedule: context.schedule.slice(0, 24).map((item) => ({
       id: item.id,
       contentId: item.contentId,
       title: item.title,
       platform: item.platform,
       status: item.status,
+      publishBy: item.method,
       scheduledAt: item.scheduledAt,
-      body: clip(item.body, 500),
+      body: clip(item.body, 300),
       imageUrl: absoluteMediaUrl(origin, item.imageUrl),
     })),
     queue: context.queue.slice(0, 12).map((item) => ({
@@ -864,6 +876,10 @@ export async function callMcpTool(
     };
   }
 
+  if (DECIDE_TOOLS.has(name) && requireReviewRole(user) !== true) {
+    return { ok: false, brandSlug: slugOf(args.brand_slug) || null, payload: { error: '只有品牌負責人可以核准或退件' } };
+  }
+
   if (name === 'list_brands') {
     const brands = await getBrandsForUser(env, user);
     return {
@@ -883,7 +899,7 @@ export async function callMcpTool(
       return { ok: false, brandSlug: null, payload: { error: '這把金鑰看不到 TaskGo、Homigo、Washgo。' } };
     }
     const sql = getSql(env);
-    const [statRows, pendingRows, nextRows] = await Promise.all([
+    const [statRows, pendingRows, submittedRows, nextRows] = await Promise.all([
       sql`
         SELECT b.slug,
           count(pj.id) FILTER (WHERE pj.published_at >= now() - interval '1 day')::int AS posts_1,
@@ -921,47 +937,43 @@ export async function callMcpTool(
         LIMIT 40
       `,
       sql`
-        SELECT b.slug, c.id AS content_id, coalesce(c.title, '未命名') AS title,
-               pj.platform::text AS platform, pj.scheduled_at,
-               left(coalesce(cv.body, ''), 220) AS body,
-               a.file_url AS image_url
-        FROM publishing_jobs pj
-        JOIN contents c ON c.id = pj.content_id
-        JOIN brands b ON b.id = c.brand_id
-        LEFT JOIN content_versions cv ON cv.id = pj.content_version_id
-        LEFT JOIN LATERAL (
-          SELECT file_url FROM content_assets
-          WHERE content_version_id = cv.id AND asset_type = 'image'
-          ORDER BY created_at DESC
-          LIMIT 1
-        ) a ON true
-        WHERE pj.status IN ('queued', 'scheduled', 'publishing')
-          AND b.slug IN ('taskgo', 'homigo', 'washgo')
-        ORDER BY pj.scheduled_at ASC NULLS LAST
-        LIMIT 30
-      `,
+        SELECT b.slug, p.id AS content_id, p.title,
+               CASE WHEN p.kind = 'seo_article' THEN 'website' ELSE coalesce(nullif(p.platform, 'all'), 'facebook、instagram、threads') END AS platform,
+               left(p.body, 220) AS body
+        FROM pending_confirmations p
+        JOIN brands b ON b.id = p.brand_id
+        WHERE b.slug IN ('taskgo', 'homigo', 'washgo') AND p.status = 'pending' AND p.expires_at > now()
+        ORDER BY p.created_at DESC
+        LIMIT 40
+      `.catch(() => []),
+      Promise.all(slugs.map(async (slug) => {
+        const brand = await getBrandBySlug(env, slug);
+        if (!brand) return null;
+        // Go 直接發文和 Buffer 的排程一起看，取最近的一檔
+        const { items } = await listPublishEntries(env, {
+          brandIds: [brand.id], from: new Date().toISOString(), status: 'scheduled', order: 'asc', limit: 1,
+        });
+        return items[0] ? { slug, item: items[0] as Record<string, string | null> } : null;
+      })),
     ]);
     const allowed = new Set(slugs);
     const stats = (statRows as Record<string, unknown>[]).filter((row) => allowed.has(String(row.slug) as typeof slugs[number]));
     const pendingBySlug = new Map<string, { contentId: string; title: string | null; platform: string | null; body: string | null }[]>();
-    for (const row of pendingRows as { slug: string; content_id: string; title: string | null; platform: string | null; body: string | null }[]) {
+    for (const row of [...submittedRows, ...pendingRows] as { slug: string; content_id: string; title: string | null; platform: string | null; body: string | null }[]) {
       if (!allowed.has(row.slug as typeof slugs[number])) continue;
       const list = pendingBySlug.get(row.slug) ?? [];
       if (list.length < 5) list.push({ contentId: row.content_id, title: row.title, platform: row.platform, body: row.body || null });
       pendingBySlug.set(row.slug, list);
     }
-    const nextBySlug = new Map<string, { contentId: string; title: string; platform: string; scheduledAt: string | null; body: string | null; imageUrl: string | null }>();
-    for (const row of nextRows as { slug: string; content_id: string; title: string; platform: string; scheduled_at: string | null; body: string | null; image_url: string | null }[]) {
-      if (!allowed.has(row.slug as typeof slugs[number]) || nextBySlug.has(row.slug)) continue;
-      nextBySlug.set(row.slug, {
-        contentId: row.content_id,
-        title: row.title,
-        platform: row.platform,
-        scheduledAt: row.scheduled_at,
-        body: row.body || null,
-        imageUrl: safeUrl(row.image_url),
-      });
-    }
+    const nextBySlug = new Map(nextRows.flatMap((row) => (row ? [[row.slug, {
+      contentId: row.item.contentId,
+      title: row.item.title ?? '未命名',
+      platform: row.item.platform,
+      publishBy: row.item.method,
+      scheduledAt: row.item.scheduledAt,
+      body: clip(row.item.body, 220),
+      imageUrl: row.item.mediaKind === 'image' ? safeUrl(row.item.mediaUrl) : null,
+    }] as const] : [])));
     return {
       ok: true,
       brandSlug: null,
@@ -981,7 +993,9 @@ export async function callMcpTool(
     const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost } = await import('./review-publish-tools');
     const brandSlug = text(args.brand_slug, 40) || text(args.brand, 40) || undefined;
     if (name === 'list_pending_posts') {
-      const listed = await listPendingPosts(env, user, brandSlug);
+      const wanted = text(args.status, 20);
+      const status = wanted === 'revise' || wanted === 'rejected' || wanted === 'approved' ? wanted : 'pending';
+      const listed = await listPendingPosts(env, user, brandSlug, status);
       if ('error' in listed) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: listed.error, status: listed.status } };
       return { ok: true, brandSlug: brandSlug ?? null, payload: listed };
     }
@@ -994,7 +1008,7 @@ export async function callMcpTool(
         decidedBy: `mcp:${keyId}`,
       });
       if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
-      return { ok: true, brandSlug: result.brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 由 GO 送 Buffer`, scheduledAt: result.scheduledAt } };
+      return { ok: true, brandSlug: result.brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 發布`, scheduledAt: result.scheduledAt } };
     }
     const decision = args.decision === 'reject' ? 'reject' as const : 'revise' as const;
     const result = await rejectOrRevisePost(env, user, {
@@ -1012,6 +1026,19 @@ export async function callMcpTool(
   const resolved = await requireBrand(env, user, args.brand);
   if ('error' in resolved) return { ok: false, brandSlug: slugOf(args.brand) || null, payload: { error: resolved.error } };
   const { brand } = resolved;
+
+  if (name === 'submit_pending_post') {
+    const { submitPostForReview } = await import('./post-submit');
+    const result = await submitPostForReview(env, { brand, args, agent: `mcp:${keyId}` });
+    return { ...result, brandSlug: brand.slug };
+  }
+
+  if (name === 'draft_post' || name === 'schedule_post') {
+    const { brandUsesApprovedFlow } = await import('./pending-flow');
+    if (await brandUsesApprovedFlow(env, brand.id)) {
+      return { ok: false, brandSlug: brand.slug, payload: { error: '這個品牌已改走待審流程，請改用 submit_pending_post' } };
+    }
+  }
 
   if (name === 'get_brand_context') {
     const sql = getSql(env);

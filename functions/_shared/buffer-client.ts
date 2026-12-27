@@ -243,17 +243,18 @@ export interface CreateBufferPostInput {
 }
 
 export async function createBufferPost(apiKey: string, input: CreateBufferPostInput): Promise<{ id: string; dueAt: string | null }> {
-  const hasVideo = input.assets.some((asset) => asset.kind === 'video');
+  // 只有一支影片才是 Reel；多張一起送要用一般貼文，不然 Buffer 會退回。
+  const isReel = input.assets.length === 1 && input.assets[0].kind === 'video';
   const metadata: Record<string, unknown> = {};
   if (input.platform === 'instagram') {
     metadata.instagram = {
-      type: hasVideo ? 'reel' : 'post',
+      type: isReel ? 'reel' : 'post',
       shouldShareToFeed: true,
       isAiGenerated: input.videoKind === 'short_drama',
     };
   }
   if (input.platform === 'facebook') {
-    metadata.facebook = { type: hasVideo ? 'reel' : 'post' };
+    metadata.facebook = { type: isReel ? 'reel' : 'post' };
   }
   const assets = input.assets.map((asset) => (
     asset.kind === 'video' ? { video: { id: asset.id } } : { image: { id: asset.id } }

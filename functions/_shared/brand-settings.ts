@@ -10,7 +10,7 @@ import {
   saveGrokbotWebhook,
   buildMuseReviewPrompt,
 } from './review-flow';
-import { getPublishConnection, type PublishConnection } from './connection-state';
+import { getConnections, type PublishConnection } from './connection-state';
 
 export interface ChecklistItem {
   id: string;
@@ -97,7 +97,7 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
   const { ensurePendingSchema } = await import('./pending-flow');
   await ensurePendingSchema(env);
   const sql = getSql(env);
-  const connection = await getPublishConnection(env, brand.id);
+  const { connection, bufferConnection } = await getConnections(env, brand.id);
   const [rows, organizations, checklist, switchRows] = await Promise.all([
     sql`SELECT automation_mode, organization_id, interview_completed_at FROM brands WHERE id = ${brand.id}::uuid`,
     listOrganizations(env),
@@ -123,6 +123,7 @@ export async function getBrandSettings(env: Env, brand: { id: string; slug: stri
     organizations,
     checklist,
     connection,
+    bufferConnection,
     channelHistory: (switchRows as Record<string, unknown>[]).map((h) => ({
       id: String(h.id),
       at: String(h.created_at),

@@ -1,3 +1,4 @@
+import { listPublishEntries } from './publish-log';
 import type { Env } from './env';
 import { getSql } from './db';
 import { ensurePostingOpsTables } from './posting-slots';
@@ -1012,27 +1013,20 @@ async function pendingMessages(env: Env, brands: BrandRow[]): Promise<unknown[]>
 }
 
 async function scheduleMessages(env: Env, brands: BrandRow[]): Promise<unknown[]> {
-  const sql = getSql(env);
-  const ids = brands.map((b) => b.id);
-  const rows = ids.length ? await sql`
-    SELECT c.brand_id, c.title, pj.platform, pj.status, pj.scheduled_at
-    FROM publishing_jobs pj
-    JOIN contents c ON c.id = pj.content_id
-    WHERE c.brand_id = ANY(${ids}::uuid[])
-      AND pj.status IN ('scheduled', 'queued', 'publishing')
-      AND pj.scheduled_at IS NOT NULL
-      AND pj.scheduled_at < now() + interval '7 days'
-      AND pj.scheduled_at >= now() - interval '2 hours'
-    ORDER BY pj.scheduled_at ASC
-  `.catch(() => []) as Array<{
-    brand_id: string; title: string | null; platform: string; status: string; scheduled_at: string | null;
-  }> : [];
+  // Go 直接發文和 Buffer 的排程一起列
+  const from = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+  const to = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const lists = await Promise.all(brands.map(async (brand) => {
+    const res = await listPublishEntries(env, { brandIds: [brand.id], from, to, order: 'asc', limit: 40 }).catch(() => ({ items: [] }));
+    return (res.items as Array<{ title: string | null; platform: string; status: string; scheduledAt: string | null }>)
+      .filter((r) => r.status === 'scheduled' || r.status === 'publishing');
+  }));
 
-  const bubbles = brands.map((brand) => {
-    const items = rows.filter((r) => r.brand_id === brand.id).slice(0, 6);
+  const bubbles = brands.map((brand, i) => {
+    const items = lists[i].slice(0, 6);
     const lines = items.map((r) => {
-      const when = fmtTime(r.scheduled_at);
-      const state = r.status === 'publishing' ? '發送中' : r.status === 'queued' ? '排隊' : '已排';
+      const when = fmtTime(r.scheduledAt);
+      const state = r.status === 'publishing' ? '發送中' : '已排';
       return `・${when} ${platformLabel(r.platform)} ${state} ${clip(r.title || '(無標題)', 18)}`;
     });
     return listBubble(brand, '未來 7 天排程', lines, '未來 7 天沒有已排貼文。', `${brand.name}今日`);

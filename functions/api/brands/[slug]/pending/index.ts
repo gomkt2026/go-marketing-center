@@ -3,6 +3,7 @@ import type { Env } from '../../../../_shared/env';
 import { requireAuth, requireBrandAccess, requireReviewRole } from '../../../../_shared/auth';
 import { getBrandBySlug } from '../../../../_shared/queries';
 import { json, error } from '../../../../_shared/response';
+import { cacheDelete, cacheKeys } from '../../../../_shared/cache';
 import { cancelScheduledPost, decidePending, listPending, submitPending } from '../../../../_shared/pending-flow';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -51,11 +52,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       submittedByAgent: 'go',
       payload: { dryRun: true, source: 'go_test' },
     });
+    await cacheDelete(context.env, cacheKeys.workspace(brand.slug));
     return json({ item });
   }
   if (body.jobId) {
     const cancelled = await cancelScheduledPost(context.env, brand.id, body.jobId);
     if (!cancelled.ok) return error(cancelled.error ?? '取消失敗', 400);
+    await cacheDelete(context.env, cacheKeys.workspace(brand.slug));
     return json(cancelled);
   }
   if (!body.pendingId || !body.decision) return error('缺少 pendingId 或 decision', 400);
@@ -67,6 +70,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     comment: body.comment,
     scheduledAt: body.scheduledAt,
   });
+  await cacheDelete(context.env, cacheKeys.workspace(brand.slug));
   if (!result.ok) return error(result.error ?? '確認失敗', 400);
   return json(result);
 };

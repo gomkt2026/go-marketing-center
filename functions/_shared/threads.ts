@@ -1,3 +1,4 @@
+import type { PostMedia } from './post-media';
 import type { Env } from './env';
 import { getSql } from './db';
 import { decryptToken } from './crypto';
@@ -222,13 +223,38 @@ async function publishContainer(ctx: ThreadsCallContext | null, accessToken: str
   return await publishRes.json() as { id: string };
 }
 
+interface ThreadsContainerParams {
+  text: string;
+  imageUrl?: string | null;
+  videoUrl?: string | null;
+  replyToId?: string;
+  topicTag?: string | null;
+  /** 輪播裡的一張，不帶內文 */
+  carouselItem?: boolean;
+  /** 輪播：已經建好的每一張，照順序 */
+  children?: string[];
+}
+
+/** 多張圖片和影片照順序發成一篇輪播。 */
+async function createCarouselChildren(ctx: ThreadsCallContext | null, accessToken: string, media: PostMedia[]): Promise<string[]> {
+  const ids: string[] = [];
+  for (const item of media) {
+    const child = await createThreadsContainer(ctx, accessToken, {
+      text: '', carouselItem: true, ...(item.kind === 'video' ? { videoUrl: item.url } : { imageUrl: item.url }),
+    });
+    ids.push(child.id);
+  }
+  for (const [i, id] of ids.entries()) await waitForContainerReady(ctx, accessToken, id, media[i].kind === 'video' ? 120000 : 30000);
+  return ids;
+}
+
 async function createAndPublish(
   ctx: ThreadsCallContext | null,
   accessToken: string,
-  params: { text: string; imageUrl?: string | null; videoUrl?: string | null; replyToId?: string; topicTag?: string | null },
+  params: ThreadsContainerParams,
 ): Promise<{ id: string }> {
   const container = await createThreadsContainer(ctx, accessToken, params);
-  const waitMs = params.videoUrl ? 40000 : params.imageUrl ? 30000 : 20000;
+  const waitMs = params.videoUrl || params.children ? 40000 : params.imageUrl ? 30000 : 20000;
   await waitForContainerReady(ctx, accessToken, container.id, waitMs);
   try {
     return await publishContainer(ctx, accessToken, container.id);
@@ -244,17 +270,20 @@ async function createAndPublish(
 async function createThreadsContainer(
   ctx: ThreadsCallContext | null,
   accessToken: string,
-  params: { text: string; imageUrl?: string | null; videoUrl?: string | null; replyToId?: string; topicTag?: string | null },
+  params: ThreadsContainerParams,
 ): Promise<{ id: string }> {
   const topicTag = (params.topicTag ?? '').replace(/[#＃\s]/g, '').slice(0, 50);
   const build = (withTopic: boolean) => {
     const containerParams = new URLSearchParams({
       access_token: accessToken,
-      text: normalizeMultilineText(params.text).slice(0, 500),
+      ...(params.carouselItem ? { is_carousel_item: 'true' } : { text: normalizeMultilineText(params.text).slice(0, 500) }),
     });
     if (params.replyToId) containerParams.set('reply_to_id', params.replyToId);
     if (withTopic && topicTag && !params.replyToId) containerParams.set('topic_tag', topicTag);
-    if (params.videoUrl) {
+    if (params.children) {
+      containerParams.set('media_type', 'CAROUSEL');
+      containerParams.set('children', params.children.join(','));
+    } else if (params.videoUrl) {
       containerParams.set('media_type', 'VIDEO');
       containerParams.set('video_url', params.videoUrl);
     } else if (params.imageUrl) {
@@ -574,7 +603,11 @@ export async function replyToThreadsPost(
 /** 發布一則 Threads 貼文(純文字、單張圖或單支影片);被安全閘門擋下會丟 ThreadsSafetyBlockedError */
 export async function publishThreadsPost(
   account: ThreadsAccount,
-  params: { text: string; imageUrl?: string | null; videoUrl?: string | null; replyText?: string | null; topicTag?: string | null },
+  params: {
+    text: string; imageUrl?: string | null; videoUrl?: string | null; replyText?: string | null; topicTag?: string | null;
+    /** 兩個以上的圖片或影片（公開網址，照順序） */
+    media?: PostMedia[];
+  },
 ): Promise<ThreadsPublishResult> {
   const textHash = await assertThreadsSafety(account.env, {
     accountId: account.accountId, brandId: account.brandId, action: 'publish', text: params.text,
@@ -585,6 +618,7 @@ export async function publishThreadsPost(
   try {
     published = await createAndPublish(ctx, account.accessToken, {
       text: params.text, imageUrl: params.imageUrl, videoUrl: params.videoUrl, topicTag: params.topicTag,
+      children: params.media ? await createCarouselChildren(ctx, account.accessToken, params.media) : undefined,
     });
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);

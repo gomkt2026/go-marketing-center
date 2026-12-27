@@ -122,7 +122,7 @@ export async function listPublishEntries(env: Env, q: PublishLogQuery) {
     LEFT JOIN LATERAL (
       SELECT file_url, asset_type FROM content_assets
       WHERE content_version_id = x.content_version_id AND asset_type::text IN ('image', 'video') AND file_url IS NOT NULL
-      ORDER BY (asset_type::text = 'video') DESC, created_at LIMIT 1
+      ORDER BY (metadata->>'position')::int NULLS LAST, (asset_type::text = 'video') DESC, created_at LIMIT 1
     ) a ON true
     LEFT JOIN LATERAL (
       SELECT detail FROM publishing_logs

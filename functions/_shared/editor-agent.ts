@@ -1,4 +1,5 @@
 import type { Env } from './env';
+import { listPublishEntries } from './publish-log';
 import type { AuthUser } from './auth';
 import { getSql } from './db';
 import { rowToCamel } from './case';
@@ -62,7 +63,12 @@ export interface EditorDeskContext {
   documents: Array<{ id: string; title: string; sourceType: string }>;
   assets: Array<{ id: string; name: string | null; caption: string | null; fileUrl: string | null }>;
   schedule: Array<{
-    id: string; contentId: string; title: string | null; platform: string; status: string;
+    id: string;
+    /** Buffer 直接收下的送審稿沒有內容紀錄，是 null */
+    contentId: string | null;
+    title: string | null; platform: string; status: string;
+    /** go、buffer、agent、manual、website */
+    method: string;
     scheduledAt: string | null; body: string | null; imageUrl: string | null;
   }>;
   queue: Array<{
@@ -243,6 +249,28 @@ async function buildEditorBrandContext(
   return { brandId, slug, name: brandName, systemPrompt, cta: brandCta.cta };
 }
 
+/** 前 3 天已發的留最近 4 筆，未來 7 天的排程全部放進來；Go 直接發文和 Buffer 一起算。 */
+async function loadSchedule(env: Env, brandId: string): Promise<EditorDeskContext['schedule']> {
+  const day = 24 * 60 * 60 * 1000;
+  const at = (offset: number) => new Date(Date.now() + offset * day).toISOString();
+  const now = at(0);
+  const [past, next] = await Promise.all([
+    listPublishEntries(env, { brandIds: [brandId], from: at(-3), to: now, order: 'desc', limit: 4 }),
+    listPublishEntries(env, { brandIds: [brandId], from: now, to: at(7), order: 'asc', limit: 20 }),
+  ]);
+  return ([...past.items.reverse(), ...next.items] as Array<Record<string, string | null>>).map((r) => ({
+    id: String(r.id),
+    contentId: r.contentId,
+    title: r.title,
+    platform: String(r.platform),
+    status: String(r.status),
+    method: String(r.method),
+    scheduledAt: r.scheduledAt ?? r.publishedAt,
+    body: r.body,
+    imageUrl: r.mediaKind === 'image' ? r.mediaUrl : null,
+  }));
+}
+
 export async function loadEditorContext(env: Env, brandId: string): Promise<EditorDeskContext> {
   const sql = getSql(env);
   const [coverages, releases, documents] = await Promise.all([
@@ -265,28 +293,13 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
       ORDER BY created_at DESC LIMIT 8
     `.catch(() => []),
   ]);
-  const [assets, schedule, queue] = await Promise.all([
+  const [assets, schedule, queue, submitted] = await Promise.all([
     sql`
       SELECT id, name, caption, file_url FROM brand_assets
       WHERE brand_id = ${brandId}::uuid AND asset_type = 'image'
       ORDER BY created_at DESC LIMIT 8
     `.catch(() => []),
-    sql`
-      SELECT pj.id, c.id AS content_id, c.title, pj.platform, pj.status, pj.scheduled_at, v.body, a.file_url AS image_url
-      FROM publishing_jobs pj
-      JOIN contents c ON c.id = pj.content_id
-      LEFT JOIN content_versions v ON v.id = pj.content_version_id
-      LEFT JOIN LATERAL (
-        SELECT file_url FROM content_assets
-        WHERE content_version_id = v.id AND asset_type = 'image'
-        ORDER BY created_at DESC LIMIT 1
-      ) a ON true
-      WHERE c.brand_id = ${brandId}::uuid
-        AND coalesce(pj.scheduled_at, pj.published_at, pj.created_at) >= now() - interval '3 days'
-        AND coalesce(pj.scheduled_at, pj.published_at, pj.created_at) < now() + interval '5 days'
-      ORDER BY coalesce(pj.scheduled_at, pj.published_at, pj.created_at) ASC
-      LIMIT 16
-    `.catch(() => []),
+    loadSchedule(env, brandId).catch(() => []),
     sql`
       SELECT c.id, c.title, c.status, c.target_platform, v.body, a.file_url AS image_url
       FROM contents c
@@ -302,6 +315,16 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
       WHERE c.brand_id = ${brandId}::uuid
         AND c.status IN ('draft', 'pending_review', 'approved', 'needs_revision', 'scheduled')
       ORDER BY c.updated_at DESC
+      LIMIT 10
+    `.catch(() => []),
+    sql`
+      SELECT id, coalesce(title, split_part(body, E'\n', 1)) AS title, body, media->0->>'url' AS image_url,
+             CASE status WHEN 'pending' THEN 'pending_review' ELSE 'needs_revision' END AS status,
+             CASE WHEN kind = 'seo_article' THEN 'website' ELSE coalesce(nullif(platform, 'all'), 'facebook、instagram、threads') END AS target_platform
+      FROM pending_confirmations
+      WHERE brand_id = ${brandId}::uuid AND (status = 'revise' OR (status = 'pending' AND expires_at > now()))
+        AND created_at > now() - interval '30 days'
+      ORDER BY created_at DESC
       LIMIT 10
     `.catch(() => []),
   ]);
@@ -329,17 +352,8 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
       caption: (r.caption as string | null) ?? null,
       fileUrl: (r.file_url as string | null) ?? null,
     })),
-    schedule: (schedule as Record<string, unknown>[]).map((r) => ({
-      id: r.id as string,
-      contentId: r.content_id as string,
-      title: (r.title as string | null) ?? null,
-      platform: r.platform as string,
-      status: r.status as string,
-      scheduledAt: (r.scheduled_at as string | null) ?? null,
-      body: (r.body as string | null) ?? null,
-      imageUrl: (r.image_url as string | null) ?? null,
-    })),
-    queue: (queue as Record<string, unknown>[]).map((r) => ({
+    schedule,
+    queue: ([...submitted, ...queue] as Record<string, unknown>[]).map((r) => ({
       id: r.id as string,
       title: r.title as string,
       status: r.status as string,
@@ -362,7 +376,7 @@ export function contextDigest(ctx: EditorDeskContext): string {
   const pending = ctx.queue.slice(0, 5).map((q) => `- ${q.status} ${q.targetPlatform} ${q.title}`);
   return [
     press.length ? `最近媒體露出:\n${press.join('\n')}` : '最近沒有媒體露出。',
-    upcoming.length ? `已排行程:\n${upcoming.join('\n')}` : '未來五天沒有已排行程。',
+    upcoming.length ? `已排行程:\n${upcoming.join('\n')}` : '未來七天沒有已排行程。',
     pending.length ? `待審／草稿:\n${pending.join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 }

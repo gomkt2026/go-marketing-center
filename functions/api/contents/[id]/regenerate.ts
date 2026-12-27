@@ -120,10 +120,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       : `上一版內容如下,請寫一個角度或切入點明顯不同的新版本,不要只是改寫:\n---\n${latest.body}\n---`;
 
   const oldMedia = latest ? await sql`
-    SELECT 1 FROM content_assets
-    WHERE content_version_id = ${latest.id}::uuid AND asset_type IN ('image', 'video') AND file_url IS NOT NULL LIMIT 1
-  ` : [];
-  const keepMedia = instruction !== '' && oldMedia.length > 0 && !/圖|照片|影片|畫面/.test(instruction);
+    SELECT asset_type::text AS kind FROM content_assets
+    WHERE content_version_id = ${latest.id}::uuid AND asset_type IN ('image', 'video') AND file_url IS NOT NULL
+  ` as Array<{ kind: string }> : [];
+  // 影片和多張圖是人選好的，AI 只改文字，不能拿一張新圖蓋掉
+  const keepMedia = oldMedia.some((row) => row.kind === 'video') || oldMedia.length > 1
+    || (instruction !== '' && oldMedia.length > 0 && !/圖|照片|影片|畫面/.test(instruction));
 
   const result = await generatePlatformPost(context.env, {
     brandCtx, platform, topic, topicSummary, extraInstruction,
@@ -147,7 +149,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       VALUES (${versionId}::uuid, 'image', ${result.imageUrl},
               ${JSON.stringify({ imagePrompt: result.post.imagePrompt ?? '', generated: true })})
     `;
-  } else if (instruction && latest) {
+  } else if ((instruction || keepMedia) && latest) {
     // 沒有新圖就沿用上一版，不要改完字圖就不見
     await sql`
       INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)

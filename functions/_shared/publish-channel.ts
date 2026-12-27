@@ -1,3 +1,4 @@
+import { cleanMedia, mediaForPlatform, mediaProblems, pickVersionMedia, withPosition, type AssetRow } from './post-media';
 import type { Env } from './env';
 import { getSql } from './db';
 import { logActivity } from './activity';
@@ -105,14 +106,12 @@ export async function routeGoJobsToBuffer(env: Env, brandId?: string): Promise<n
     SELECT pj.id, pj.content_id, pj.platform::text AS platform, pj.scheduled_at, c.brand_id,
            cv.body, cv.hashtags, c.generation_prompt_meta->>'replyBody' AS reply_body,
            pj.scheduled_at < now() - interval '1 day' AS stale,
-           (SELECT coalesce(json_agg(json_build_object('url', a.file_url, 'kind', a.asset_type::text)), '[]'::json)
-              FROM (
-                SELECT file_url, asset_type FROM content_assets
-                WHERE content_version_id = pj.content_version_id
-                  AND asset_type::text IN ('image', 'video') AND file_url IS NOT NULL
-                ORDER BY (asset_type::text = 'video') DESC, created_at
-                LIMIT 1
-              ) a) AS media
+           (SELECT coalesce(json_agg(json_build_object(
+                     'url', a.file_url, 'kind', a.asset_type::text, 'position', a.metadata->>'position'
+                   ) ORDER BY a.created_at), '[]'::json)
+              FROM content_assets a
+              WHERE a.content_version_id = pj.content_version_id
+                AND a.asset_type::text IN ('image', 'video') AND a.file_url IS NOT NULL) AS media
     FROM publishing_jobs pj
     JOIN contents c ON c.id = pj.content_id
     JOIN brands b ON b.id = c.brand_id
@@ -127,7 +126,7 @@ export async function routeGoJobsToBuffer(env: Env, brandId?: string): Promise<n
   ` as Array<{
     id: string; content_id: string; platform: BufferPlatform; scheduled_at: string; brand_id: string;
     body: string | null; hashtags: unknown; reply_body: string | null; stale: boolean;
-    media: Array<{ url: string; kind: string }>;
+    media: AssetRow[];
   }>;
 
   const settingsByBrand = new Map<string, BufferSettingsPublic>();
@@ -138,12 +137,11 @@ export async function routeGoJobsToBuffer(env: Env, brandId?: string): Promise<n
       settings = await getBufferSettingsPublic(env, row.brand_id);
       settingsByBrand.set(row.brand_id, settings);
     }
-    const media = Array.isArray(row.media) ? row.media : [];
+    const media = mediaForPlatform(row.platform, pickVersionMedia(Array.isArray(row.media) ? row.media : []));
     const ready = bufferReadiness(settings, row.platform);
     const problem = row.stale ? '超過預定時間一天還沒送進 Buffer，沒有自動補發'
       : !row.body?.trim() ? '內容缺少貼文全文'
-        : row.platform === 'instagram' && !media.length ? 'Instagram 貼文需要圖片或影片'
-          : ready.reason;
+        : mediaProblems([row.platform], media, 'buffer')[0] ?? ready.reason;
     if (problem) {
       await sql`
         WITH hit AS (
@@ -221,9 +219,6 @@ export async function moveQueueItemToGo(env: Env, brandId: string, queueId: stri
   }
 
   // 執行端送來的稿沒有內容紀錄，補建一份，之後在行程表和發布紀錄才看得到。
-  const media = (Array.isArray(row.media) ? row.media : [])
-    .filter((item) => item?.url)
-    .map((item) => ({ url: item.url, kind: item.kind === 'video' ? 'video' : 'image' }));
   const made = await sql`
     WITH done AS (
       UPDATE buffer_publish_queue SET status = 'cancelled', updated_at = now() WHERE id = ${row.id}::uuid
@@ -241,8 +236,8 @@ export async function moveQueueItemToGo(env: Env, brandId: string, queueId: stri
       RETURNING id, content_id
     ), a AS (
       INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
-      SELECT v.id, (m->>'kind')::asset_type, m->>'url', '{"source":"approved_flow"}'::jsonb
-      FROM v, jsonb_array_elements(${JSON.stringify(media)}::jsonb) m
+      SELECT v.id, (m->>'kind')::asset_type, m->>'url', jsonb_build_object('source', 'approved_flow', 'position', m->'position')
+      FROM v, jsonb_array_elements(${withPosition(cleanMedia(row.media))}::jsonb) m
     )
     INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)
     SELECT v.content_id, v.id, ${row.platform}::publishing_platform, 'scheduled',

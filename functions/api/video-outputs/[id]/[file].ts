@@ -2,6 +2,7 @@ import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
 import { forbidden } from '../../../_shared/auth';
 import { json, error } from '../../../_shared/response';
+import { cacheDelete, cacheKeys } from '../../../_shared/cache';
 import { serveObject } from '../../../_shared/media-serve';
 import { canUpload, loadOutput, outputCaller, publicOutput, putOutputFile } from '../../../_shared/video-outputs';
 
@@ -35,6 +36,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   } catch (e) {
     return error(e instanceof Error ? e.message : '上傳失敗', 400);
   }
+  await cacheDelete(context.env, cacheKeys.workspace(row.brand_slug));
   const next = await loadOutput(context.env, id, caller.user);
   return next instanceof Response ? next : json({ output: publicOutput(next) });
 };

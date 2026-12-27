@@ -26,6 +26,7 @@ import { threadsFetch } from '../../../functions/_shared/threads-api-log';
 import { getMetaAccount, publishFacebookPost, publishFacebookVideo, publishInstagramPost, publishInstagramReel, composePostMessage, isMetaTokenInvalid, metaTokenInvalidNoteFromMessage, reelCoverSource } from '../../../functions/_shared/meta';
 import { getXAccount, publishTweet, publishTweetThread, refreshXToken } from '../../../functions/_shared/x';
 import { resolvePublishableMedia, toPublicMediaUrl } from '../../../functions/_shared/media';
+import { loadGallery, publishMetaGallery } from '../../../functions/_shared/post-gallery';
 import { processBrandReplyRound } from '../../../functions/_shared/threads-reply-round';
 import { dispatchDueMusePatrols, ensureMusePatrolSchema } from '../../../functions/_shared/threads-muse-replies';
 import { dispatchPendingReviews } from '../../../functions/_shared/review-flow';
@@ -1566,6 +1567,9 @@ async function publishDueJobs(env: Env): Promise<void> {
       await sql`UPDATE publishing_jobs SET status = 'publishing' WHERE id = ${row.job_id}::uuid`;
       if (!row.body) throw new Error('內容缺少貼文全文(content_versions.body 為空)');
 
+      const gallery = row.platform === 'x' ? null : await loadGallery(env, row.content_version_id, row.platform);
+      if (gallery?.problem) throw new Error(gallery.problem);
+
       let published: { postId: string; permalink: string | null };
       if (row.platform === 'threads' && row.brand_id) {
         const account = await getThreadsAccount(env, row.brand_id, row.social_account_id);
@@ -1573,11 +1577,17 @@ async function publishDueJobs(env: Env): Promise<void> {
         threadsAccountId = account.accountId;
         published = await publishThreadsPost(account, {
           text: row.body,
-          imageUrl: await imageForPublish(env, row.content_version_id, row.image_url, row.brand_slug),
-          videoUrl: toPublicMediaUrl(env, row.video_url),
+          ...(gallery ? { media: gallery.media } : {
+            imageUrl: await imageForPublish(env, row.content_version_id, row.image_url, row.brand_slug),
+            videoUrl: toPublicMediaUrl(env, row.video_url),
+          }),
           replyText: threadsReplyBody(row.generation_prompt_meta),
           topicTag: threadsTopicTag(row.generation_prompt_meta),
         });
+      } else if (gallery && row.platform !== 'x' && row.platform !== 'threads' && row.brand_id) {
+        const account = await getMetaAccount(env, row.brand_id, row.platform);
+        if (!account) throw new Error(`${row.platform === 'facebook' ? 'Facebook' : 'Instagram'} 帳號未連線或憑證失效`);
+        published = await publishMetaGallery(account, row.platform, composePostMessage(row.body, row.hashtags), gallery.media);
       } else if (row.platform === 'facebook' && row.brand_id) {
         const account = await getMetaAccount(env, row.brand_id, 'facebook');
         if (!account) throw new Error('Facebook 帳號未連線或憑證失效');

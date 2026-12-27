@@ -3,6 +3,7 @@ import type { Env } from '../../_shared/env';
 import { forbidden } from '../../_shared/auth';
 import { json, error } from '../../_shared/response';
 import { logActivity } from '../../_shared/activity';
+import { cacheDelete, cacheKeys } from '../../_shared/cache';
 import {
   approveOutput, canUpload, deleteOutput, editOutput, loadOutput, outputCaller, publicOutput,
   requireReviewer, returnOutput, sendToSocial, setCrewPage, setDownload, type OutputInput,
@@ -53,6 +54,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   } catch (e) {
     return error(e instanceof Error ? e.message : '沒有成功，請再試一次', 409);
   }
+  await cacheDelete(context.env, cacheKeys.workspace(row.brand_slug));
   await logActivity(context.env, {
     brandId: row.brand_id, actorType: 'user', actorUserId: auth.id,
     action: `video_output.${body.action}`, entityType: 'video_job', entityId: id, afterState: { title: row.title, reason: reason || undefined },
@@ -68,6 +70,7 @@ export const onRequestDelete: PagesFunction<Env> = async (context) => {
   if (row instanceof Response) return row;
   try {
     await deleteOutput(context.env, row);
+    await cacheDelete(context.env, cacheKeys.workspace(row.brand_slug));
     return json({ ok: true });
   } catch (e) {
     return error(e instanceof Error ? e.message : '刪除失敗', 409);

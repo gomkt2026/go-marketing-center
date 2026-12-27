@@ -26,7 +26,6 @@ const TABS = [
 ];
 
 const AGENT_LABEL: Record<string, string> = { muse: 'Muse', grokbot: 'Grokbot' };
-const MODE_LABEL: Record<string, string> = { off: '關閉', draft_only: '只產草稿', auto: '全自動' };
 const RISK_TONE: Record<string, BadgeTone> = { high: 'danger', medium: 'accent', low: 'success' };
 const RISK_LABEL: Record<string, string> = { high: '高風險', medium: '要確認', low: '一般' };
 const TASK_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
@@ -323,7 +322,6 @@ export function AgentConsole() {
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--color-text-muted)' }}>
                     <th style={{ padding: 8 }}>品牌</th>
-                    <th style={{ padding: 8 }}>模式</th>
                     <th style={{ padding: 8 }}>Muse</th>
                     <th style={{ padding: 8 }}>Grokbot</th>
                     <th style={{ padding: 8 }}>待回覆</th>
@@ -339,7 +337,6 @@ export function AgentConsole() {
                         <Link to={`/${b.slug}/ai-connect`} style={{ fontWeight: 700 }}>{b.name}</Link>
                         {!b.interviewDone && <div style={{ fontSize: 12, color: 'var(--color-accent)' }}>品牌資料待補</div>}
                       </td>
-                      <td style={{ padding: 8 }}>{MODE_LABEL[b.automationMode] ?? b.automationMode}</td>
                       <td style={{ padding: 8 }}><AgentCell connector={connectors.find((c) => c.brandId === b.id && c.agent === 'muse')} onToggle={(c) => void toggleConnector(c)} /></td>
                       <td style={{ padding: 8 }}><AgentCell connector={connectors.find((c) => c.brandId === b.id && c.agent === 'grokbot')} onToggle={(c) => void toggleConnector(c)} /></td>
                       <td style={{ padding: 8 }}>

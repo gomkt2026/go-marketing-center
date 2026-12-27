@@ -11,6 +11,7 @@ import {
 } from './product-help';
 import { lintCaption } from './caption-lint';
 import { SUBMIT_POST_TOOL } from './post-submit-tool';
+import { callPlanTool, PLAN_TOOL_NAMES, PLAN_TOOLS } from './plan-tools';
 import { loadExistingProfile } from './brand-interview';
 import {
   buildMuseReplyBrief,
@@ -220,6 +221,7 @@ function connectorAbilityLines(connector: AgentConnector): string[] {
     connector.canPost ? '代發 GO 排好的貼文（list_ready_posts → claim_post → report_publish_result）' : '',
     connector.canDraft ? '把寫好的稿送到 GO 待確認（submit_pending_post），使用者核准後再 decide_pending' : '',
     connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
+    connector.canDraft ? '看品牌行程並提建議（get_schedule → suggest_schedule_item）。使用者採用並交給你的，get_schedule 會標 canClaim：claim_schedule_item 領取，做好用 submit_pending_post 帶 schedule_item_id 交回同一篇，做不了就 release_schedule_item' : '',
     connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
     connector.canPatrol
       ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → 先拿給品牌主看 → submit_threads_reply_candidates 送 GO → 品牌主同意後 decide_threads_reply → 核准後 list_approved_threads_replies → publish_threads_reply'
@@ -438,6 +440,7 @@ export const AGENT_MCP_TOOLS = [
     },
   },
   SUBMIT_POST_TOOL,
+  ...PLAN_TOOLS,
   {
     name: 'decide_pending',
     description: '把使用者對一篇待確認稿的決定寫回 GO。decision 只能是 approve、reject 或 revise。核准後 GO 才排程。',
@@ -828,7 +831,7 @@ export async function buildMediaBrief(env: Env, brandId: string, kind: 'card' | 
     rules: [
       ...MEDIA_RULES[kind],
       post
-        ? `做好後用 attach_post_media 掛到 content_id ${post.id}（圖片給 image_base64；影片先 create_video_upload），再 report_asset 回報網址。`
+        ? `這是既有貼文，做好後用 attach_post_media 掛到 content_id ${post.id}（圖片給 image_base64；影片先 create_video_upload），再 report_asset 回報網址。`
         : '做好後 report_asset 回報網址；要存進素材庫就用 save_image_asset 或 create_video_upload。',
       '交件時 report_progress 用 status=needs_review，GO 確認後才算完成。',
     ],
@@ -1003,6 +1006,13 @@ export async function callAgentTool(
     });
     if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
     return { ok: true, brandSlug, payload: { summary: decision === 'reject' ? '已退件' : '已退回重寫' } };
+  }
+
+  if (PLAN_TOOL_NAMES.has(name)) {
+    const { assertCurrentExecutor } = await import('./pending-flow');
+    const blocked = name === 'get_schedule' ? null : await assertCurrentExecutor(env, brandId, agent);
+    if (blocked) return { ok: false, brandSlug, payload: { error: blocked } };
+    return { ...await callPlanTool(env, { id: brandId, slug: brandSlug }, agent, name, args), brandSlug };
   }
 
   if (['submit_pending_post', 'decide_pending', 'list_pending', 'cancel_scheduled_post', 'get_seo_article', 'revise_seo_article', 'approve_seo_article', 'submit_draft', 'submit_review_decision'].includes(name)) {

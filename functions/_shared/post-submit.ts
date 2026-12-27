@@ -5,6 +5,7 @@ import { submitPending } from './pending-flow';
 import { VIDEO_KINDS } from './post-submit-tool';
 import { cacheDelete, cacheKeys } from './cache';
 import { brandPublishChannel } from './buffer-schema';
+import { claimPlanItem, FORMAT_LABEL, loadTaken, taipeiLabel, timeClash, type PlanItem } from './plan-items';
 import {
   mediaNotes, mediaProblems, publicMediaProblem, SOCIAL_PLATFORMS, type PostMedia, type SocialPlatformId,
 } from './post-media';
@@ -67,29 +68,51 @@ async function readMedia(env: Env, brandId: string, args: Record<string, unknown
 /** 品牌金鑰和個人金鑰送審走同一套檢查。不合平台規定的當場退回，AI 才知道要改什麼。 */
 export async function submitPostForReview(
   env: Env,
-  params: { brand: { id: string; slug: string }; args: Record<string, unknown>; agent: string },
+  params: {
+    brand: { id: string; slug: string };
+    args: Record<string, unknown>;
+    agent: string;
+    /** Go 自己或使用者已經領好的行程；外部 AI 用 args.schedule_item_id，這裡會先幫它領 */
+    planItem?: PlanItem;
+  },
 ): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
   const { brand, args } = params;
   const fail = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false, payload: { error, ...extra } });
 
-  const clientKey = str(args.client_key, 180);
+  const planId = str(args.schedule_item_id, 40);
+  let plan = params.planItem ?? null;
+  if (!plan && planId) {
+    const claimed = await claimPlanItem(env, brand.id, planId, params.agent);
+    if (!claimed.ok) return fail(claimed.error);
+    plan = claimed.item;
+  }
+  const clientKey = plan?.clientKey ?? str(args.client_key, 180);
   if (!clientKey) return fail('請給 client_key，同一篇稿重送時才不會重複');
   const body = str(args.body, 6000);
   if (!body) return fail('內文是空的');
   const videoKind = str(args.video_kind, 40) || null;
   if (videoKind && !VIDEO_KINDS.includes(videoKind)) return fail(`video_kind 只能是 ${VIDEO_KINDS.join('、')}`);
   if (videoKind === 'tutorial') return fail('教學片只歸檔，請存進素材庫，不要送社群待審');
-  const platforms = readPlatforms(args);
+  const platforms = plan ? SOCIAL_PLATFORMS.filter((p) => plan.platforms.includes(p)) : readPlatforms(args);
   if (typeof platforms === 'string') return fail(platforms);
   const media = await readMedia(env, brand.id, args);
   if (typeof media === 'string') return fail(media);
+
+  // 行程說好是圖文或影片，就不能只交文字
+  if (plan && plan.plan.mode !== 'existing') {
+    const { format } = plan.plan;
+    const images = media.filter((item) => item.kind === 'image').length;
+    const lacking = format === 'video' ? images === media.length : format === 'carousel' ? media.length < 2 : format === 'image' && !media.length;
+    if (lacking) return fail(`這篇行程要的是「${FORMAT_LABEL[format]}」，media 還缺${format === 'video' ? '影片' : format === 'carousel' ? '圖，至少要 2 個' : '圖'}`);
+  }
 
   const problems = mediaProblems(platforms, media, await brandPublishChannel(env, brand.id));
   if (problems.length) {
     return fail(`${problems.join('；')}。請減少數量，或從 platforms 拿掉那個平台。`);
   }
 
-  const scheduled = str(args.scheduled_at, 40);
+  // 交回行程的稿，時間以行程為準
+  const scheduled = plan ? plan.scheduledAt ?? '' : str(args.scheduled_at, 40);
   if (scheduled && Number.isNaN(Date.parse(scheduled))) return fail('scheduled_at 不是有效的 ISO 時間');
 
   const hashtags = Array.isArray(args.hashtags)
@@ -104,13 +127,22 @@ export async function submitPostForReview(
   const errors = [...new Set(issues.filter((issue) => issue.level === 'error').map((issue) => issue.message))];
   if (errors.length) return fail(`${errors.join('；')}。可以用 threads_body、instagram_body 給各平台不同文案。`, { issues });
 
+  const notes = mediaNotes(platforms, media);
+  if (!plan && scheduled) {
+    const time = Date.parse(scheduled);
+    const taken = await loadTaken(env, brand.id, new Date(time - 7200_000).toISOString(), new Date(time + 7200_000).toISOString()).catch(() => []);
+    const busy = timeClash(taken.filter((row) => row.title !== str(args.title, 120)), new Date(time).toISOString(), platforms);
+    if (busy) notes.push(`行程上 ${taipeiLabel(busy.at as string)} 已經有「${busy.title.slice(0, 40)}」，請提醒審核的人確認時間`);
+  }
+
   try {
     const item = await submitPending(env, {
       brandId: brand.id,
       kind: 'post',
       clientKey,
       platform: platforms.length === 1 ? platforms[0] : 'all',
-      title: str(args.title, 120) || body.split('\n')[0].slice(0, 40),
+      ...(plan ? { planItem: { id: plan.id, claimedBy: plan.plan.claimedBy as string } } : {}),
+      title: str(args.title, 120) || plan?.title || body.split('\n')[0].slice(0, 40),
       body,
       hashtags,
       media,
@@ -122,14 +154,14 @@ export async function submitPostForReview(
       payload: variants.length ? { variants } : {},
     });
     await cacheDelete(env, cacheKeys.workspace(brand.slug));
-    const summary = item.status === 'pending' ? '已送到 GO 待審，核准前不會發布'
+    const summary = item.status === 'pending' ? (plan ? '已交回行程上的同一篇，正在等人審核，核准前不會發布' : '已送到 GO 待審，核准前不會發布')
       : item.status === 'approved' ? '這個 client_key 的稿已經核准過，沒有重送。新的稿請換一個 client_key'
         : '這個 client_key 的稿之前沒有被採用，沒有重送。新的稿請換一個 client_key';
     return {
       ok: true,
       payload: {
         summary, pendingId: item.id, status: item.status, platforms: item.platforms, mediaCount: item.media.length,
-        notes: mediaNotes(platforms, media), issues, item,
+        notes, issues, item,
       },
     };
   } catch (e) {

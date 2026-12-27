@@ -604,7 +604,7 @@ export function WebsiteWorkbench() {
                   }, p.status === 'published' ? '文章已上線' : '已存草稿')}
                 />
               )}
-              {studio && data.posts.length === 0 && !editingPost && <p style={{ fontSize: 14, color: 'var(--color-text-muted)' }}>還沒有文章。GO 自動產的 SEO 長文會直接出現在這裡。</p>}
+              {studio && data.posts.length === 0 && !editingPost && <p style={{ fontSize: 14, color: 'var(--color-text-muted)' }}>還沒有文章。按上方新增，或在 SEO 長文產生後核准發布。</p>}
               {studio && data.posts.map((p) => (
                 <div key={p.id} style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 14, borderBottom: '1px solid var(--color-border)', padding: '8px 0' }}>
                   <Badge tone={p.status === 'published' ? 'success' : 'default'}>{p.status === 'published' ? '已上線' : p.status === 'draft' ? '草稿' : '已下架'}</Badge>

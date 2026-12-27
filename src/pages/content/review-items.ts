@@ -19,7 +19,7 @@ export interface ReviewItem {
   /** 產稿時預定的時間 */
   plannedAt: string | null;
   hasMedia: boolean;
-  /** AI 送審的稿才有 */
+  /** 送審進來的稿才有 */
   pending?: PendingConfirmation;
   /** 「剪短影音」送來的影片成品才有 */
   output?: VideoOutput;
@@ -81,5 +81,5 @@ export function fromOutput(row: VideoOutput): ReviewItem {
 export function kindLabel(platforms: string[], source: 'content' | 'submitted' | 'video'): string {
   if (source === 'video') return '影片成品';
   const where = !platforms.length || platforms.includes('website') ? '官網文章' : platforms.map((p) => PLATFORM_LABEL[p] ?? p).join('、');
-  return source === 'submitted' ? `${where} · AI 送審` : where;
+  return source === 'submitted' ? `${where} · 送審稿` : where;
 }

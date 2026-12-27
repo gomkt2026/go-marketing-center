@@ -363,8 +363,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       ok: true,
       status: body.autoPublish ? 'auto_publish_on' : 'auto_publish_off',
       detail: body.autoPublish
-        ? '已開啟到期安全網:沒人批准時,到點仍會發出'
-        : '已關閉到期安全網:沒批准就不會發',
+        ? '已允許連接的 AI 在你明確說要發時直接發布'
+        : '已關閉：連接的 AI 送來的稿一律進待審',
       autoPublish: body.autoPublish,
     });
   }

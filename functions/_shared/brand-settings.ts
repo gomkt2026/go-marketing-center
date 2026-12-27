@@ -79,8 +79,8 @@ export async function goLiveChecklist(
       link: `/${slug}/brand-settings`,
     },
     {
-      id: 'slots', label: '發文時段已設定', done: Boolean(r.slots_ok), required: true,
-      hint: '排程會照這些時段產文與發文。', link: `/${slug}/posting-times`,
+      id: 'slots', label: '偏好的發文時段', done: Boolean(r.slots_ok), required: false,
+      hint: 'AI 排每週建議時會參考。沒設定也能用。', link: `/${slug}/posting-times`,
     },
     {
       id: 'cs', label: '客服資料庫有已發布文件', done: Boolean(r.cs_ok), required: false,

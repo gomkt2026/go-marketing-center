@@ -4,8 +4,8 @@ import shortsJson from '../../src/data/system-shorts.json';
 
 /**
  * TaskGo、Washgo 系統短影片（tools/go-shorts/publish.py 產生清單）。
- * 影片與每個系統畫面寫進 brand_assets（打開素材庫或排程產稿時）。
- * 每天的短影片檔（system-short-slots.ts）與素材庫的手動按鈕產的貼文會附上影片。
+ * 影片與每個系統畫面寫進 brand_assets（打開素材庫時）。
+ * 素材庫的手動按鈕產的貼文會附上影片；行程上的短影音可以從素材庫選。
  * 畫面是客戶真實帳號，個資已馬賽克，件數與金額不可寫成業績。
  */
 

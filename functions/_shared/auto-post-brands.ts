@@ -63,7 +63,7 @@ export function isDraftOnlyBrand(slug: string): boolean {
   return automationModeOf(slug) === 'draft_only';
 }
 
-/** 排程會產稿的品牌：auto 會發出去，draft_only 留在工作台。Homigo 已改走執行端待確認，不再自動產稿。 */
+/** 以前依時段自動產稿的品牌。自動產稿已停用（內容只從品牌行程產生），這裡只剩工作台手動產 Threads 稿時參考。 */
 export function isScheduledBrand(slug: string): boolean {
   if (slug === 'homigo') return false;
   return automationModeOf(slug) !== 'off';

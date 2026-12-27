@@ -110,7 +110,7 @@ function asStringArray(value: unknown): string[] {
   return Array.isArray(value) ? value.map(String).filter(Boolean) : [];
 }
 
-function mapPending(row: Record<string, unknown>): PendingItem {
+export function mapPending(row: Record<string, unknown>): PendingItem {
   return {
     id: String(row.id),
     brandId: String(row.brand_id),
@@ -215,6 +215,8 @@ export async function submitPending(
     submittedByAgent?: string | null;
     videoKind?: string | null;
     platforms?: string[];
+    /** 交回行程上的哪一篇。要先領取，claimedBy 對不上就不收。 */
+    planItem?: { id: string; claimedBy: string };
   },
 ): Promise<PendingItem> {
   await ensurePendingSchema(env);
@@ -234,6 +236,10 @@ export async function submitPending(
   `;
   if (existing[0]) {
     const old = mapPending(existing[0] as Record<string, unknown>);
+    const plan = old.payload.plan as Record<string, unknown> | undefined;
+    if (plan && old.id !== params.planItem?.id) {
+      throw new Error('這個編號是行程上的工作，請用 schedule_item_id 交稿');
+    }
     // 退回修改或過期的稿用同一個 client_key 再送，就是改好的新版，回到待審。
     if (params.kind !== 'post' || (old.status !== 'revise' && old.status !== 'expired')) return old;
     const again = await sql`
@@ -241,21 +247,29 @@ export async function submitPending(
         status = 'pending', platform = ${params.platform ?? 'all'}, title = ${params.title ?? null}, body = ${params.body},
         hashtags = ${JSON.stringify(params.hashtags ?? [])}::jsonb, media = ${JSON.stringify(params.media ?? [])}::jsonb,
         scheduled_at = ${params.scheduledAt ?? null}, source_urls = ${JSON.stringify(params.sourceUrls ?? [])}::jsonb,
-        payload = ${JSON.stringify({ ...(params.payload ?? {}), videoKind, lastComment: old.decisionComment })}::jsonb,
+        payload = ${JSON.stringify({
+          ...(params.payload ?? {}), videoKind, lastComment: old.decisionComment,
+          ...(plan ? { plan: { ...plan, stage: 'submitted', error: null } } : {}),
+        })}::jsonb,
         submitted_by_agent = ${params.submittedByAgent ?? null}, video_kind = ${videoKind},
         platforms = ${JSON.stringify(params.platforms?.length ? params.platforms : ['facebook', 'instagram', 'threads'])}::jsonb,
         decided_by = NULL, decided_at = NULL, decision_comment = NULL,
-        expires_at = now() + interval '7 days', created_at = now(), updated_at = now()
+        expires_at = greatest(now() + interval '7 days', ${params.scheduledAt ?? null}::timestamptz + interval '1 day'),
+        created_at = now(), updated_at = now()
       WHERE id = ${old.id}::uuid AND status IN ('revise', 'expired')
+        AND (${params.planItem?.claimedBy ?? null}::text IS NULL OR (
+          payload->'plan'->>'stage' = 'working' AND payload->'plan'->>'claimedBy' = ${params.planItem?.claimedBy ?? null}::text
+        ))
       RETURNING *
     `;
+    if (!again[0] && params.planItem) throw new Error('這篇行程剛剛被修改、刪除或交給別人了，稿子沒有送出');
     return again[0] ? mapPending(again[0] as Record<string, unknown>) : old;
   }
 
   const rows = await sql`
     INSERT INTO pending_confirmations (
       brand_id, kind, client_key, platform, title, body, hashtags, media,
-      scheduled_at, source_urls, payload, submitted_by_agent, video_kind, platforms
+      scheduled_at, source_urls, payload, submitted_by_agent, video_kind, platforms, expires_at
     ) VALUES (
       ${params.brandId}::uuid, ${params.kind}, ${params.clientKey},
       ${params.platform ?? 'all'}, ${params.title ?? null}, ${params.body},
@@ -266,7 +280,8 @@ export async function submitPending(
       ${JSON.stringify({ ...(params.payload ?? {}), videoKind })}::jsonb,
       ${params.submittedByAgent ?? null},
       ${videoKind},
-      ${JSON.stringify(params.platforms?.length ? params.platforms : ['facebook', 'instagram', 'threads'])}::jsonb
+      ${JSON.stringify(params.platforms?.length ? params.platforms : ['facebook', 'instagram', 'threads'])}::jsonb,
+      greatest(now() + interval '7 days', ${params.scheduledAt ?? null}::timestamptz + interval '1 day')
     )
     RETURNING *
   `;
@@ -377,10 +392,14 @@ export async function decidePending(
 
   if (params.decision !== 'approve') {
     const status = params.decision === 'revise' ? 'revise' : 'rejected';
+    // 行程上的稿退回後，交給原本選的方式重做：Go 自動重產、外部 AI 重新領取、使用者自己改
+    const back = params.decision === 'revise'
+      ? { stage: 'assigned', claimedBy: null, claimedAt: null, attempts: 0, error: null } : {};
     const updated = await sql`
       UPDATE pending_confirmations
       SET status = ${status}, decided_by = ${params.decidedBy}, decided_at = now(),
-          decision_comment = ${params.comment ?? null}, updated_at = now()
+          decision_comment = ${params.comment ?? null}, updated_at = now(),
+          payload = CASE WHEN payload ? 'plan' THEN jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify(back)}::jsonb) ELSE payload END
       WHERE id = ${item.id}::uuid AND status = 'pending'
       RETURNING *
     `;

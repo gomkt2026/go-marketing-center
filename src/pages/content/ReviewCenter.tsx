@@ -39,7 +39,7 @@ function kindOf(item: ReviewItem): Filter {
   return item.output ? 'video' : item.website ? 'website' : 'posts';
 }
 
-/** 待審有三個來源：Go 的稿、AI 送審的稿、剪好的影片。所有品牌都一樣，整理成同一種格式。 */
+/** 待審有三個來源：Go 的稿、送審的稿（外部 AI、行程）、剪好的影片。所有品牌都一樣，整理成同一種格式。 */
 async function loadItems(slug: string, view: View): Promise<Loaded> {
   if (view !== 'review') {
     const res = await api.contents(slug, { status: view });
@@ -60,7 +60,7 @@ async function loadItems(slug: string, view: View): Promise<Loaded> {
       ?? (pending.status === 'fulfilled' ? pending.value.publish : null) ?? null,
     missing: [
       ...(contents.status === 'rejected' ? ['Go 產的稿'] : []),
-      ...(pending.status === 'rejected' ? ['AI 送審的稿'] : []),
+      ...(pending.status === 'rejected' ? ['送審的稿'] : []),
       ...(outputs.status === 'rejected' ? ['影片成品'] : []),
     ],
   };
@@ -160,7 +160,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
 
   // Homigo 的新稿由 AI 執行端送來，不在這裡請 Go 寫
   const agentWrites = slug === 'homigo' && view === 'review';
-  /** 封存只適用 Go 產的稿；AI 送審和影片要按「不採用」。 */
+  /** 封存只適用 Go 產的稿；送審的稿和影片要按「不採用」。 */
   const canTidy = (item: ReviewItem) => !item.pending && !item.output;
 
   return (

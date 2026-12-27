@@ -14,6 +14,7 @@ import { toPressCoverage, coverageTopicSummary, loadPublishedPrimaryCoverages, p
 import { toBrandDocument } from './documents';
 import { THREADS_DESK_HOURS_TW, slotAtToday } from './threads-slots';
 import { withEditorTables } from './editor-migrate';
+import { listPlanEntries } from './plan-items';
 
 export const EDITOR_FALLBACK_AVATAR: Record<string, string> = {
   washgo: '/brands/washgo-ale.png',
@@ -70,6 +71,9 @@ export interface EditorDeskContext {
     /** go、buffer、agent、manual、website */
     method: string;
     scheduledAt: string | null; body: string | null; imageUrl: string | null;
+  }>;
+  planned: Array<{
+    id: string; stage: string; title: string; platforms: string[]; format: string | null; scheduledAt: string;
   }>;
   queue: Array<{
     id: string; title: string; status: string; targetPlatform: string;
@@ -271,6 +275,12 @@ async function loadSchedule(env: Env, brandId: string): Promise<EditorDeskContex
   }));
 }
 
+/** 未來 14 天還沒變成排程的行程：建議、製作中、待審。 */
+async function loadPlanned(env: Env, brandId: string): Promise<EditorDeskContext['planned']> {
+  const { items } = await listPlanEntries(env, brandId, new Date().toISOString(), new Date(Date.now() + 14 * 86_400_000).toISOString());
+  return items.slice(0, 40).map(({ id, stage, title, platforms, format, at }) => ({ id, stage, title, platforms, format, scheduledAt: at }));
+}
+
 export async function loadEditorContext(env: Env, brandId: string): Promise<EditorDeskContext> {
   const sql = getSql(env);
   const [coverages, releases, documents] = await Promise.all([
@@ -293,13 +303,14 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
       ORDER BY created_at DESC LIMIT 8
     `.catch(() => []),
   ]);
-  const [assets, schedule, queue, submitted] = await Promise.all([
+  const [assets, schedule, planned, queue, submitted] = await Promise.all([
     sql`
       SELECT id, name, caption, file_url FROM brand_assets
       WHERE brand_id = ${brandId}::uuid AND asset_type = 'image'
       ORDER BY created_at DESC LIMIT 8
     `.catch(() => []),
     loadSchedule(env, brandId).catch(() => []),
+    loadPlanned(env, brandId).catch(() => []),
     sql`
       SELECT c.id, c.title, c.status, c.target_platform, v.body, a.file_url AS image_url
       FROM contents c
@@ -322,7 +333,7 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
              CASE status WHEN 'pending' THEN 'pending_review' ELSE 'needs_revision' END AS status,
              CASE WHEN kind = 'seo_article' THEN 'website' ELSE coalesce(nullif(platform, 'all'), 'facebook、instagram、threads') END AS target_platform
       FROM pending_confirmations
-      WHERE brand_id = ${brandId}::uuid AND (status = 'revise' OR (status = 'pending' AND expires_at > now()))
+      WHERE brand_id = ${brandId}::uuid AND (status = 'pending' AND expires_at > now() OR status = 'revise' AND body <> '')
         AND created_at > now() - interval '30 days'
       ORDER BY created_at DESC
       LIMIT 10
@@ -353,6 +364,7 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
       fileUrl: (r.file_url as string | null) ?? null,
     })),
     schedule,
+    planned,
     queue: ([...submitted, ...queue] as Record<string, unknown>[]).map((r) => ({
       id: r.id as string,
       title: r.title as string,
@@ -364,6 +376,10 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
   };
 }
 
+const PLANNED_LABEL: Record<string, string> = {
+  suggested: '建議', assigned: '等產出', working: '製作中', failed: '產出失敗', review: '待審', revise: '等修改', expired: '過期沒審',
+};
+
 export function contextDigest(ctx: EditorDeskContext): string {
   const press = ctx.pressCoverages.slice(0, 6).map((c) => {
     const day = toDayLabel(c.publishedOn) ?? '日期未定';
@@ -373,10 +389,12 @@ export function contextDigest(ctx: EditorDeskContext): string {
     .filter((s) => s.status === 'scheduled' || s.status === 'queued')
     .slice(0, 6)
     .map((s) => `- ${s.scheduledAt ?? '未排'} ${s.platform} ${s.title ?? ''}`);
+  const planned = ctx.planned.slice(0, 8).map((p) => `- ${p.scheduledAt} ${p.platforms.join('、')} ${PLANNED_LABEL[p.stage] ?? p.stage} ${p.title}`);
   const pending = ctx.queue.slice(0, 5).map((q) => `- ${q.status} ${q.targetPlatform} ${q.title}`);
   return [
     press.length ? `最近媒體露出:\n${press.join('\n')}` : '最近沒有媒體露出。',
     upcoming.length ? `已排行程:\n${upcoming.join('\n')}` : '未來七天沒有已排行程。',
+    planned.length ? `行程上還沒核准的（不會自動發）:\n${planned.join('\n')}` : '',
     pending.length ? `待審／草稿:\n${pending.join('\n')}` : '',
   ].filter(Boolean).join('\n\n');
 }

@@ -7,16 +7,10 @@ import { Badge } from '@/components/ui/Badge';
 import { useBrand } from '@/context/BrandContext';
 import { useAuth } from '@/context/AuthContext';
 import { LoadingState, ErrorState } from '@/hooks/useAsyncData';
-import { api, ApiError, brandSettingsApi, type AutomationMode, type BrandSettings, type PublishConnection } from '@/lib/api';
+import { api, ApiError, brandSettingsApi, type BrandSettings, type PublishConnection } from '@/lib/api';
 import { CHANNEL_LABEL, CONNECTION_LABEL, channelName } from '@/lib/connection';
 import { BufferSettingsCard } from '@/pages/brand/BufferSettingsCard';
 import { ChannelSwitchGuide } from '@/pages/brand/ChannelSwitchGuide';
-
-const MODE_OPTIONS: { id: AutomationMode; label: string; hint: string }[] = [
-  { id: 'off', label: '關閉', hint: '不自動產文，也不自動發。' },
-  { id: 'draft_only', label: '只產草稿', hint: '照時段產稿，等人確認後才出去。' },
-  { id: 'auto', label: '全自動', hint: '目前不開放。貼文都要先審過才會發出。' },
-];
 
 const PLATFORMS = [
   { id: 'facebook', label: 'Facebook' },
@@ -127,7 +121,7 @@ export function BrandSettingsCenter() {
   if (!brand || !slug) return brandsLoading ? <LoadingState /> : <Navigate to="/home" replace />;
   if (!settings) return error ? <ErrorState message={error} onRetry={() => void load()} /> : <LoadingState />;
 
-  const update = async (patch: { automationMode?: AutomationMode; organizationId?: string | null }) => {
+  const update = async (patch: { organizationId?: string | null }) => {
     setSaving(true);
     setError(null);
     try {
@@ -141,7 +135,6 @@ export function BrandSettingsCenter() {
 
   const { connection } = settings;
   const isBuffer = connection.channel === 'buffer';
-  const mode = MODE_OPTIONS.find((m) => m.id === settings.automationMode);
 
   return (
     <div className="stack">
@@ -208,11 +201,11 @@ export function BrandSettingsCenter() {
         </Card>
 
         <Card style={{ display: 'grid', gap: 10, alignContent: 'start' }}>
-          <h2 style={{ fontSize: 16 }}>發文時段</h2>
-          <p style={{ fontSize: 14, lineHeight: 1.7 }}>各平台幾點發、每一檔寫什麼主題，都在發文時段調整。</p>
+          <h2 style={{ fontSize: 16 }}>內容行程</h2>
+          <p style={{ fontSize: 14, lineHeight: 1.7 }}>每週五到週日，AI 會排好下一週的建議。你採用後才會產內容，核准後才會發布。</p>
           <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
-            <Link to={`/${slug}/posting-times`}>調整發文時段</Link>
             <Link to={`/${slug}/schedule`}>看行程表</Link>
+            <Link to={`/${slug}/posting-times`}>設定偏好的發文時段</Link>
           </div>
         </Card>
       </div>
@@ -220,33 +213,10 @@ export function BrandSettingsCenter() {
       <details className="fold">
         <summary>
           其他社群設定
-          <span>沒在使用的連線、申請手冊、自動產稿、切換紀錄</span>
+          <span>沒在使用的連線、申請手冊、切換紀錄</span>
         </summary>
         <div className="fold-body">
-          <section style={{ display: 'grid', gap: 8 }}>
-            <h3 style={{ fontSize: 14 }}>自動產稿{mode ? `：${mode.label}` : ''}</h3>
-            {slug === 'homigo' ? (
-              <p style={{ fontSize: 13, lineHeight: 1.7 }}>
-                Homigo 不再用舊稿、舊素材自動產文。圖文和影片由目前執行端製作，審過後由 GO 送 Buffer。
-              </p>
-            ) : MODE_OPTIONS.map((m) => {
-              const blocked = m.id === 'auto';
-              return (
-                <label key={m.id} style={{ display: 'flex', gap: 10, alignItems: 'flex-start', fontSize: 14, color: blocked ? 'var(--color-text-muted)' : undefined }}>
-                  <input
-                    type="radio"
-                    name="automation"
-                    checked={settings.automationMode === m.id}
-                    disabled={!canManage || saving || blocked}
-                    onChange={() => void update({ automationMode: m.id })}
-                  />
-                  <span><strong>{m.label}</strong> <span style={{ color: 'var(--color-text-muted)' }}>{m.hint}</span></span>
-                </label>
-              );
-            })}
-            {error && <p style={{ color: 'var(--color-danger-text)', fontSize: 13 }}>{error}</p>}
-          </section>
-
+          {error && <p style={{ color: 'var(--color-danger-text)', fontSize: 13 }}>{error}</p>}
           <section style={{ display: 'grid', gap: 8 }}>
             <h3 style={{ fontSize: 14 }}>保留的連線</h3>
             <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>

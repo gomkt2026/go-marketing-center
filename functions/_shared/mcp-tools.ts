@@ -17,6 +17,7 @@ import {
 import { stampBrandLogo } from './generate';
 import { requireReviewRole } from './auth';
 import { SUBMIT_POST_TOOL_WITH_BRAND } from './post-submit-tool';
+import { callPlanTool, PLAN_TOOL_NAMES, PLAN_TOOLS_WITH_BRAND, PLAN_WRITE_TOOLS } from './plan-tools';
 import { listPublishEntries } from './publish-log';
 
 const PORTFOLIO = ['taskgo', 'homigo', 'washgo'] as const;
@@ -45,7 +46,7 @@ const VIDEO_MIME: Record<string, string> = {
   'video/quicktime': 'mov',
 };
 
-const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post']);
+const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post', ...PLAN_WRITE_TOOLS]);
 const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_post']);
 
 export const MCP_TOOLS = [
@@ -56,7 +57,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_brand_context',
-    description: '讀單一品牌的語氣、小編人設、待審稿、未來行程與近期素材。行程包含 Go 直接發文和 Buffer 的排程，publishBy 是發文方式。行程列有內文與 imageUrl，contentId 是空的代表這篇不能用 attach_post_media 換圖。討論「接下來發什麼」時先呼叫這支。',
+    description: '讀單一品牌的語氣、小編人設、待審稿、未來行程與近期素材。行程包含 Go 直接發文和 Buffer 的排程，publishBy 是發文方式。planned 是還沒核准的行程（建議、製作中、待審），不會自動發布。行程列有內文與 imageUrl，contentId 是空的代表這篇不能用 attach_post_media 換圖。討論「接下來發什麼」時先呼叫這支。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -97,7 +98,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'save_image_asset',
-    description: '把使用者傳來的圖片存進該品牌素材庫。存完若要出現在貼文裡，必須再呼叫 attach_post_media，不要停在這一步，也不要說系統不能配圖。',
+    description: '把使用者傳來的圖片存進該品牌素材庫，回傳 asset id。新稿：把 asset id 依序放進 submit_pending_post 的 media。要補到已經存在的貼文，才用 attach_post_media。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -114,7 +115,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'attach_post_media',
-    description: '把照片或影片掛到一篇已經存在的貼文，包含已排程。不改內文、不改時間、不另開新稿。使用者說「把這篇加上圖片或影片」時用這支，不要改呼叫 draft_post。',
+    description: '只用來把照片或影片補到一篇已經存在的貼文，包含已排程。新稿不用這支，請把素材直接放進 submit_pending_post 的 media。不改內文、不改時間、不另開新稿。使用者說「把這篇加上圖片或影片」時用這支，不要改呼叫 draft_post。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -156,7 +157,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'create_video_upload',
-    description: '影片不放在參數裡。回一個 15 分鐘、一次性的上傳網址。上傳成功會回 asset id，接著必須呼叫 attach_post_media 把影片掛到貼文，不要只停在素材庫。',
+    description: '影片不放在參數裡。回一個 15 分鐘、一次性的上傳網址。上傳成功會回 asset id。新稿：把 asset id 依序放進 submit_pending_post 的 media。要補到已經存在的貼文，才用 attach_post_media。',
     inputSchema: {
       type: 'object',
       properties: {
@@ -191,6 +192,7 @@ export const MCP_TOOLS = [
     },
   },
   SUBMIT_POST_TOOL_WITH_BRAND,
+  ...PLAN_TOOLS_WITH_BRAND,
   {
     name: 'list_pending_posts',
     description: '列出送審的貼文。預設只列待審；status=revise 列被退回的稿和審核意見。可指定 brand_slug；集團金鑰可看得到的品牌。回傳預覽文案與完整媒體網址。不含任何 Buffer Key。',
@@ -329,6 +331,7 @@ function compactContext(context: EditorDeskContext, origin: string) {
       body: clip(item.body, 300),
       imageUrl: absoluteMediaUrl(origin, item.imageUrl),
     })),
+    planned: context.planned,
     queue: context.queue.slice(0, 12).map((item) => ({
       id: item.id,
       title: item.title,
@@ -1033,6 +1036,10 @@ export async function callMcpTool(
     return { ...result, brandSlug: brand.slug };
   }
 
+  if (PLAN_TOOL_NAMES.has(name)) {
+    return { ...await callPlanTool(env, brand, `mcp:${keyId}`, name, args), brandSlug: brand.slug };
+  }
+
   if (name === 'draft_post' || name === 'schedule_post') {
     const { brandUsesApprovedFlow } = await import('./pending-flow');
     if (await brandUsesApprovedFlow(env, brand.id)) {
@@ -1189,7 +1196,7 @@ export async function callMcpTool(
       ok: true,
       brandSlug: brand.slug,
       payload: {
-        summary: `已把「${saved.asset.name}」存進 ${brand.name} 素材庫，asset id 是 ${saved.asset.id}。若要出現在貼文裡，立刻呼叫 attach_post_media，帶這個 asset_id 和貼文的 title 或 content_id。不要說系統不能配圖。`,
+        summary: `已把「${saved.asset.name}」存進 ${brand.name} 素材庫，asset id 是 ${saved.asset.id}。新稿：把 {"asset_id":"${saved.asset.id}"} 依序放進 submit_pending_post 的 media。要補到既有貼文才用 attach_post_media。`,
         asset: { ...saved.asset, assetType: 'image' },
       },
     };
@@ -1264,7 +1271,7 @@ export async function callMcpTool(
       ok: true,
       brandSlug: brand.slug,
       payload: {
-        summary: `請用 POST multipart，欄位名 file，把影片傳到上傳網址。15 分鐘內有效，只能用一次，上限 100MB。上傳成功會回 asset id，接著立刻呼叫 attach_post_media 把影片掛到貼文。不要只停在素材庫，也不要說系統不能配影片。`,
+        summary: `請用 POST multipart，欄位名 file，把影片傳到上傳網址。15 分鐘內有效，只能用一次，上限 100MB。上傳成功會回 asset id。新稿：把它依序放進 submit_pending_post 的 media。要補到既有貼文才用 attach_post_media。`,
         uploadUrl,
         expiresInMinutes: 15,
         maxBytes: VIDEO_MAX,

@@ -146,7 +146,7 @@ export async function finishOfficeDraft(
     theme: string;
     imageUrl?: string | null;
   },
-): Promise<'scheduled' | 'rejected' | 'held' | 'left'> {
+): Promise<'rejected' | 'held' | 'left'> {
   if (!args.active) return 'left';
   const sql = getSql(env);
   const key = (['taskgo', 'homigo', 'washgo'] as const).find((slug) => slug === args.brandSlug);
@@ -169,30 +169,18 @@ export async function finishOfficeDraft(
     await setOfficeActivity(env, 'image', 'blocked', `${args.brandSlug} 這則 IG 還沒有圖，先不排`);
     return 'held';
   }
+  // 只記下這篇用了哪個方向。要不要發一律等人核准，晨會的開關不能代替審核。
   await sql`
     UPDATE contents
-    SET status = 'scheduled',
-        generation_prompt_meta = coalesce(generation_prompt_meta, '{}'::jsonb) || ${JSON.stringify({
-          officeTheme: args.theme,
-        })}::jsonb,
+    SET generation_prompt_meta = coalesce(generation_prompt_meta, '{}'::jsonb) || ${JSON.stringify({ officeTheme: args.theme })}::jsonb,
         updated_at = now()
     WHERE id = ${args.contentId}::uuid
   `;
-  const when = args.slotAt ?? new Date().toISOString();
-  await sql`
-    INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)
-    SELECT ${args.contentId}::uuid, ${args.versionId}::uuid, ${args.platform}, 'scheduled', ${when}::timestamptz
-    WHERE NOT EXISTS (
-      SELECT 1 FROM publishing_jobs
-      WHERE content_id = ${args.contentId}::uuid AND status IN ('scheduled', 'publishing', 'published')
-    )
-  `;
-  await setOfficeActivity(env, 'publisher', 'done', `已排 ${args.brandSlug} 的 ${args.platform}`, { type: 'content', id: args.contentId });
-  if (key) await setOfficeActivity(env, key, 'done', `這一則已排：${args.theme}`, { type: 'content', id: args.contentId });
+  if (key) await setOfficeActivity(env, key, 'done', `這一則等審核：${args.theme}`, { type: 'content', id: args.contentId });
   if (args.imageUrl) {
     await setOfficeActivity(env, 'image', 'done', `這張跟 ${args.brandSlug} 的「${args.theme}」一起出`, { type: 'content', id: args.contentId });
   }
-  return 'scheduled';
+  return 'left';
 }
 
 export function copyProblem(body: string, pack: OfficePack): string | null {
@@ -209,11 +197,11 @@ export async function setOfficeAutoPublish(env: Env, autoPublish: boolean, at = 
       SET apply_to_generation = false
       WHERE apply_to_generation = true AND valid_until > now()
     `;
-    await notePublisherBlocked(env, '總開關關著，這班不發出去');
+    await notePublisherBlocked(env, '這班的方向不套用到產稿');
     return;
   }
   if (isOfficeQuietHour(at)) {
-    await setOfficeActivity(env, 'publisher', 'done', '方向先記下，早上八點才發');
+    await setOfficeActivity(env, 'publisher', 'done', '方向先記下，早上八點才套用');
     return;
   }
   await sql`

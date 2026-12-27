@@ -326,7 +326,7 @@ export function SocialAccounts() {
                           {tokenExpiryLabel(acc.tokenExpiresAt, p.id, status)}
                         </div>
                       )}
-                      {acc.autoPublish && <div>排程自動發布:已開啟</div>}
+                      {acc.autoPublish && <div>允許連接的 AI 直接發布：已開啟</div>}
                       {acc.notes && (
                         <div style={{ color: status === 'error' ? 'var(--color-danger, #b42318)' : 'var(--color-text-muted)', fontSize: 12 }}>
                           {acc.notes}
@@ -380,7 +380,7 @@ export function SocialAccounts() {
                       checked={form.autoPublish}
                       onChange={(e) => setForm((f) => ({ ...f, autoPublish: e.target.checked }))}
                     />
-                    排程自動發布(每日早晚主題圖文生成後直接透過 API 發布,不經人工審核;需已填入平台 ID 與有效 token{p.id === 'instagram' ? ';IG 必須有配圖,無圖時會留待人工審核' : ''})
+                    允許連接的 AI 直接排程發布。只有你在對話裡明確說要發時才會用，而且不經過待審。關閉時一律進待審
                   </label>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <Button variant="primary" disabled={busy} onClick={() => void save(p.id)}>{busy ? '儲存中...' : '儲存'}</Button>

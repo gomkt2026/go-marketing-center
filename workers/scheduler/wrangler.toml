@@ -1,4 +1,4 @@
-# 排程 Worker:市場情報自動蒐集 + Threads 趨勢草稿 + 媒體清理
+# 排程 Worker:市場情報蒐集 + 每週行程建議 + 依行程產內容 + 發布
 # 部署:cd workers/scheduler && wrangler deploy
 # secrets:wrangler secret put DATABASE_URL / OPENAI_API_KEY / ANTHROPIC_API_KEY / LINE_OPS_CHANNEL_ACCESS_TOKEN
 # Homigo 產品說明同步另需 HOMIGO_PRODUCT_MCP_URL / HOMIGO_PRODUCT_MCP_KEY
@@ -13,21 +13,14 @@ head_sampling_rate = 1
 
 [triggers]
 # 每 3 小時第 15 分:蒐集熱門議題 → AI 篩選寫入 market_signals;同時回收近 28 天貼文 Insights 並產生成效學習建議
-# 每小時第 45 分:為一則高分情報生成三平台草稿(拆開避免超過子請求上限)
-# 每 30 分鐘統一調度(halfHourlyDispatch,生成與發布已拆開):
-#   - 整點 tick:提前 1 小時生成下個時段的內容,存成 scheduled 排程(Threads 流量文含 00/06/12/18、
-#     Threads 生活檔 09/21、匠城 10、FB+IG 每日主題 19。皆為台灣時間)→ 行程表可提早看到已排定的內容
-#   - 每個 tick 另補漏檔:已產出卻沒 job 的自動建單;今日已到點但缺的 Threads/FB/IG 每 tick 最多補 1 則
-#     (免費方案子請求有上限,避免單一 tick 產圖逾時後整天只發出 1 個品牌)
-#   - 每個 tick(整點+半點)都會呼叫 publishDueJobs,檢查有沒有到期的排程要真正發布
-#     (發布時間誤差在 30 分鐘內;Cloudflare 帳號 Cron Trigger 數量有上限,沒有另開更密集的 cron)
-#   - 半點 tick 另外跑 Threads 自動回覆(偶數小時);台灣凌晨 2-6 點靜默不跑回覆
-# 每天 18:30 UTC(台灣 02:30):清理超過 31 天的 R2 生成圖片，並輪流為一個品牌產官網 SEO 長文
-#   （實際是否發文由程式判斷：距上一篇自動長文滿 3 個台灣日才發，順序 Homigo → TaskGo → Washgo。
-#    選題來自素材／新聞／時事／知識／主題庫，通過官網規範才直接發布，不進待審。）
+# 每 10 分鐘(planDispatch)：發布到期的已核准貼文；台灣週五 10:00 到週日，為每個品牌產下一週建議；
+#   產使用者採用並選「Go 產生」的內容(一次最多 4 篇，產完送待審)。Homigo 說明同步也在這一輪。
+# 每 30 分鐘(halfHourlyDispatch)：整理卡住的發布單、海巡、待審派單與提醒。台灣凌晨 2-6 點不回覆貼文。
+# 內容只從品牌行程產生。依固定時段、新聞情報、官網長文的自動產稿都已停用，不要再加回來。
+# 每天 18:30 UTC(台灣 02:30)：清理舊紀錄、續期 Threads 權杖
 # 每週一、四 23:00 UTC(台灣週二、五 07:00):生成 Podcast 逐字稿(語音由人工在後台觸發)
 # 每 6 小時整點 UTC(台灣 08:00 / 14:00 / 20:00 / 02:00):行銷中心晨會。02:00 只留方向。
-crons = ["15 */3 * * *", "45 * * * *", "*/30 * * * *", "*/10 * * * *", "30 18 * * *", "0 23 * * 1,4", "0 0,6,12,18 * * *"]
+crons = ["15 */3 * * *", "*/30 * * * *", "*/10 * * * *", "30 18 * * *", "0 23 * * 1,4", "0 0,6,12,18 * * *"]
 
 [[r2_buckets]]
 binding = "MEDIA"

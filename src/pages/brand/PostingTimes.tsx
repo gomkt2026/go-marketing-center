@@ -3,7 +3,6 @@ import { useParams, Navigate, Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { ThreadsPostingRulesCard } from '@/pages/brand/ThreadsPostingRulesCard';
 import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
@@ -18,7 +17,7 @@ const PLATFORMS: Array<{ id: 'facebook' | 'instagram' | 'threads'; label: string
 const SOURCE_OPTIONS: Array<{ value: PostingSlotKind; label: string; hint: string }> = [
   { value: 'source_news', label: '時事', hint: '用最近相關新聞來寫。接不上就不要硬寫。' },
   { value: 'source_knowledge', label: '知識問答', hint: '回答客人常問的問題。一篇只講一件事。' },
-  { value: 'source_case', label: '實戰案例', hint: '用真實做過的事來寫。沒有案例就先不產稿。' },
+  { value: 'source_case', label: '實戰案例', hint: '用真實做過的事來寫。沒有案例就改選知識問答。' },
   { value: 'source_scene', label: '品牌現場', hint: '用照片或現場畫面來寫。沒有畫面就改選知識問答。' },
 ];
 
@@ -27,7 +26,7 @@ function sourceGuide(slug: string): Array<{ title: string; body: string }> {
     return [
       { title: '時事', body: '例如法規、天氣或產業新聞，接到派工、現場回報、請款。' },
       { title: '知識問答', body: '例如「打卡為什麼要留現場照片」。' },
-      { title: '實戰案例', body: '例如某工程行怎麼把 LINE 派工改成系統排班。沒案例就先不產。' },
+      { title: '實戰案例', body: '例如某工程行怎麼把 LINE 派工改成系統排班。沒案例就先不排。' },
       { title: '品牌現場', body: '用工地、師傅、系統畫面來寫一篇。' },
     ];
   }
@@ -35,14 +34,14 @@ function sourceGuide(slug: string): Array<{ title: string; body: string }> {
     return [
       { title: '時事', body: '例如換季、下雨、連假，接到送洗和衣物照顧。' },
       { title: '知識問答', body: '例如「羽絨衣可以送洗嗎」。' },
-      { title: '實戰案例', body: '例如一件衣服從收件到送回的過程。沒案例就先不產。' },
+      { title: '實戰案例', body: '例如一件衣服從收件到送回的過程。沒案例就先不排。' },
       { title: '品牌現場', body: '用門市、衣物、作業照片來寫一篇。' },
     ];
   }
   return [
     { title: '時事', body: '例如租屋新制、租金補貼，接到房東房客真正會遇到的事。' },
     { title: '知識問答', body: '例如「押金什麼時候可以扣」。' },
-    { title: '實戰案例', body: '例如一次報修怎麼留下紀錄。沒案例就先不產。' },
+    { title: '實戰案例', body: '例如一次報修怎麼留下紀錄。沒案例就先不排。' },
     { title: '品牌現場', body: '用房屋、點交、修繕照片來寫一篇。' },
   ];
 }
@@ -124,7 +123,7 @@ export function PostingTimes() {
         enabled: s.enabled,
       })));
       setDraft(toDraft(res.slots));
-      setMessage('已儲存發文時段。沒有來源或未啟用的時段不會產稿。');
+      setMessage('已儲存。下次產生每週建議時會參考這些時段。');
       query.reload();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : '儲存失敗');
@@ -137,7 +136,7 @@ export function PostingTimes() {
     <div>
       <PageHeader
         title={`${brand.name} 發文時段`}
-        subtitle="每一檔只要決定兩件事：幾點發，以及這篇要寫什麼。不確定就先選「知識問答」。"
+        subtitle="AI 排每週建議、核准時帶入發布時間，都會參考這裡。時段不會自己產內容，也不會自己發文。沒設定也能產生建議。"
         actions={
           <div style={{ display: 'flex', gap: 8 }}>
             <Link to={`/${brand.slug}/schedule`} style={{ textDecoration: 'none' }}>
@@ -178,7 +177,7 @@ export function PostingTimes() {
               <Button variant="ghost" onClick={() => addSlot(group.id)}>＋ 時段</Button>
             </div>
             {group.slots.length === 0 && (
-              <p style={{ fontSize: 13 }}>尚未設定，這個平台不會自動產稿。</p>
+              <p style={{ fontSize: 13 }}>還沒設定。AI 會用一般適合的時間。</p>
             )}
             <div style={{ display: 'grid', gap: 10 }}>
               {group.slots.map((slot) => {
@@ -255,11 +254,6 @@ export function PostingTimes() {
         ))}
       </div>
 
-      {brand.slug !== 'homigo' && (
-        <div style={{ marginTop: 16 }}>
-          <ThreadsPostingRulesCard key={brand.slug} slug={brand.slug} />
-        </div>
-      )}
     </div>
   );
 }

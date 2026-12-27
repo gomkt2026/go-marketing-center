@@ -124,7 +124,7 @@ export async function brandHasHourContent(
   return rows.length > 0;
 }
 
-/** 非匠城檔一律寫成已驗證的流量結構，待審後由安全網到期發布。 */
+/** 非匠城檔一律寫成已驗證的流量結構，核准後才會發布。 */
 async function writeTrafficDraft(
   env: Env,
   brand: { id: string; slug: string; name: string },
@@ -287,8 +287,7 @@ async function writeTrafficDraft(
 }
 
 /**
- * Threads 流量檔:一律寫 pending_review,不建 publishing_jobs。
- * auto_publish 改成到期安全網,由 promoteDueThreadsSafetyNet 在 slot 到了才補單。
+ * Threads 流量檔:一律寫 pending_review,不建 publishing_jobs。沒有人核准就不會發。
  */
 export async function generateThreadsSlot(
   env: Env,
@@ -618,74 +617,4 @@ export async function generateThreadsDeskSlot(
     return generateThreadsOfftopicSlot(env, slotAt, { slugs: [slug], onlyMissing: true, slotKind: source });
   }
   return generateThreadsSlot(env, slotAt, { slugs: [slug], ignoreInterval: true, onlyMissing: true, slotKind: source });
-}
-
-/**
- * 到期安全網:slot 已到、仍待審、帳號開了 auto_publish → 補建 job,交給 publishDueJobs。
- * 小編已跳過(skipped)的不會補。
- */
-export async function promoteDueThreadsSafetyNet(env: Env): Promise<number> {
-  await loadAutomationModes(env);
-  const sql = getSql(env);
-  await sql`
-    UPDATE contents
-    SET generation_prompt_meta = generation_prompt_meta - 'replyBody',
-        updated_at = now()
-    WHERE target_platform = 'threads'
-      AND status IN ('pending_review', 'scheduled')
-      AND coalesce(generation_prompt_meta->>'source', '') NOT IN ('threads_game', 'showcase_book')
-      AND coalesce(generation_prompt_meta->>'replyBody', '') <> ''
-      AND created_at > now() - interval '3 days'
-  `;
-  const rows = await sql`
-    SELECT c.id, c.generation_prompt_meta->>'slotAt' AS slot_at, v.id AS version_id, b.slug
-    FROM contents c
-    JOIN brands b ON b.id = c.brand_id
-    JOIN content_versions v ON v.content_id = c.id
-      AND v.version_number = (SELECT max(version_number) FROM content_versions WHERE content_id = c.id)
-    JOIN brand_social_accounts acc
-      ON acc.brand_id = c.brand_id AND acc.platform = 'threads' AND acc.is_primary
-    WHERE c.target_platform = 'threads'
-      AND b.slug <> 'homigo'
-      AND c.status = 'pending_review'
-      AND coalesce(c.generation_prompt_meta->>'skipped', 'false') <> 'true'
-      AND c.generation_prompt_meta->>'source' LIKE 'threads_%'
-      AND (c.generation_prompt_meta->>'slotAt')::timestamptz <= now()
-      AND acc.auto_publish = true
-      AND acc.status = 'connected'
-      AND c.created_at > now() - interval '2 days'
-      AND NOT EXISTS (
-        SELECT 1 FROM publishing_jobs pj
-        WHERE pj.content_id = c.id AND pj.status IN ('scheduled', 'publishing', 'published')
-      )
-    LIMIT 10
-  `;
-
-  let created = 0;
-  const enabled = await listAllPostingSlots(env, { enabledOnly: true });
-  const openHours = new Set(
-    enabled.filter((slot) => slot.platform === 'threads').map((slot) => `${slot.brandSlug}|${slot.hourTw}`),
-  );
-  for (const row of rows as { id: string; slot_at: string | null; version_id: string; slug: string }[]) {
-    if (isDraftOnlyBrand(row.slug)) continue;
-    const hour = row.slot_at ? hourTWFromIso(row.slot_at) : null;
-    if (hour == null || !openHours.has(`${row.slug}|${hour}`)) {
-      await sql`
-        UPDATE contents
-        SET generation_prompt_meta = generation_prompt_meta || '{"skipped":"true","skipReason":"這一檔的時段已關閉"}'::jsonb,
-            updated_at = now()
-        WHERE id = ${row.id}::uuid
-      `;
-      console.log(`[threads-safety] ${row.slug} ${hour ?? '?'}:00 時段已關閉,不自動發布`);
-      continue;
-    }
-    await sql`
-      INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)
-      VALUES (${row.id}::uuid, ${row.version_id}::uuid, 'threads', 'scheduled', now())
-    `;
-    await sql`UPDATE contents SET status = 'scheduled', updated_at = now() WHERE id = ${row.id}::uuid`;
-    created += 1;
-    console.log(`[threads-safety] ${row.slug} 到期無人審,已自動排入發布`);
-  }
-  return created;
 }

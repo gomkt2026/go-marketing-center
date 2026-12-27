@@ -92,7 +92,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
               AND pj.scheduled_at < date_trunc('day', now() AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei' + interval '1 day')
            )
         ) AS today_jobs,
-        -- 待審有三個來源：Go 的稿、AI 送審的稿、剪好的影片成品
+        -- 待審有三個來源：Go 的稿、送審的稿、剪好的影片成品
         (SELECT json_build_object('total', count(*)::int, 'items', coalesce(json_agg(x ORDER BY x.at DESC) FILTER (WHERE x.rn <= 8), '[]'::json)) FROM (
           SELECT *, row_number() OVER (ORDER BY at DESC) AS rn FROM (
             SELECT id, title, 'content' AS source, to_json(ARRAY[coalesce(target_platform::text, 'website')]) AS platforms, updated_at AS at

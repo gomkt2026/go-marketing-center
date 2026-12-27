@@ -1,11 +1,17 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, canAccessBrand } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { getBrandBySlug } from '../../../_shared/queries';
-import { rowsToCamel, rowToCamel } from '../../../_shared/case';
-import { json, error } from '../../../_shared/response';
+import { rowToCamel } from '../../../_shared/case';
+import { json, error, failLoad } from '../../../_shared/response';
+import { listPublishEntries } from '../../../_shared/publish-log';
 
+const PAGE_SIZE = 50;
+const text = (value: string | null, max = 100) => value?.trim().slice(0, max) || null;
+const time = (value: string | null) => (value && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : null);
+
+/** 發布紀錄：Go、Buffer、代發回報、人工標記、官網文章合在一起。 */
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
@@ -14,59 +20,35 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const brand = await getBrandBySlug(context.env, slug);
   if (!brand) return error('Brand not found', 404);
 
-  const sql = getSql(context.env);
-  const [rows, queueRows] = await Promise.all([
-    // 發布紀錄:帶回發布版本的內文與配圖,前端點擊可直接展開檢視
-    sql`
-      SELECT pj.*, c.title AS content_title, c.target_platform,
-             v.body, a.file_url AS image_url
-      FROM publishing_jobs pj
-      JOIN contents c ON c.id = pj.content_id
-      LEFT JOIN content_versions v ON v.id = pj.content_version_id
-      LEFT JOIN LATERAL (
-        SELECT file_url FROM content_assets
-        WHERE content_version_id = v.id AND asset_type = 'image'
-        LIMIT 1
-      ) a ON true
-      WHERE c.brand_id = ${brand.id}::uuid
-      ORDER BY pj.created_at DESC
-      LIMIT 120
-    `,
-    // 各平台待發布佇列:尚未發布的內容(帶最新版本內文與配圖)
-    sql`
-      SELECT c.id, c.title, c.status, c.target_platform, c.predicted_engagement_score, c.created_at,
-             c.generation_prompt_meta->>'source' AS gen_source,
-             v.body, v.hashtags, a.file_url AS image_url
-      FROM contents c
-      LEFT JOIN LATERAL (
-        SELECT id, body, hashtags FROM content_versions
-        WHERE content_id = c.id
-        ORDER BY version_number DESC
-        LIMIT 1
-      ) v ON true
-      LEFT JOIN LATERAL (
-        SELECT file_url FROM content_assets
-        WHERE content_version_id = v.id AND asset_type = 'image'
-        LIMIT 1
-      ) a ON true
-      WHERE c.brand_id = ${brand.id}::uuid
-        AND (
-          c.target_platform IS NOT NULL
-          OR (c.content_type = 'article' AND c.target_platform IS NULL)
-        )
-        AND c.status IN ('draft', 'pending_review', 'approved', 'needs_revision', 'scheduled')
-      ORDER BY c.created_at DESC
-      LIMIT 90
-    `,
-  ]);
-
-  const jobs = (rows as Record<string, unknown>[]).map((r) => {
-    const job = rowToCamel(r);
-    return { ...job, contentTitle: r.content_title, targetPlatform: r.target_platform };
-  });
-  const queue = rowsToCamel(queueRows as Record<string, unknown>[]);
-
-  return json({ jobs, queue });
+  const p = new URL(context.request.url).searchParams;
+  try {
+    let brandIds = [brand.id];
+    if (p.get('scope') === 'org') {
+      // 只含同一組織、而且這個帳號本來就看得到的品牌
+      const rows = await getSql(context.env)`
+        SELECT id FROM brands
+        WHERE organization_id IS NOT NULL
+          AND organization_id = (SELECT organization_id FROM brands WHERE id = ${brand.id}::uuid)
+      ` as Array<{ id: string }>;
+      brandIds = [...new Set([brand.id, ...rows.map((row) => row.id).filter((id) => canAccessBrand(auth, id))])];
+    }
+    const offset = Math.max(0, Math.floor(Number(p.get('offset')) || 0));
+    const result = await listPublishEntries(context.env, {
+      brandIds,
+      search: text(p.get('q')),
+      method: text(p.get('method'), 20),
+      platform: text(p.get('platform'), 20),
+      status: text(p.get('status'), 20),
+      from: time(p.get('from')),
+      to: time(p.get('to')),
+      order: 'desc',
+      limit: PAGE_SIZE,
+      offset,
+    });
+    return json({ ...result, hasMore: result.items.length === PAGE_SIZE });
+  } catch (e) {
+    return failLoad('publishing', e);
+  }
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {

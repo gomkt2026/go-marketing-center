@@ -783,19 +783,6 @@ export interface ThreadsDeskData {
 export type PublishingJobStatus = 'queued' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled' | 'pending_reconcile';
 
 /** 發布管理頁:各平台待發布佇列項目 */
-export interface PublishingQueueItem {
-  id: string;
-  title: string;
-  status: ContentStatus;
-  targetPlatform?: PublishingPlatform | null;
-  predictedEngagementScore?: number | null;
-  genSource?: string | null;
-  createdAt: string;
-  body?: string | null;
-  hashtags?: string[] | null;
-  imageUrl?: string | null;
-}
-
 export interface PublishingJob {
   id: string;
   contentId: string;
@@ -869,31 +856,35 @@ export interface LineOpsSpace {
 }
 
 /** 行程表頁面:排程/發布狀態項目(讀取 publishing_jobs,依 scheduled_at 排序) */
-export interface ScheduleItem {
+/** 行程表和發布紀錄共用：Go 排程單、Buffer 佇列合成同一種格式 */
+export interface PublishEntry {
   id: string;
-  contentId: string;
-  contentVersionId: string;
-  platform: PublishingPlatform;
-  status: PublishingJobStatus;
-  scheduledAt?: string | null;
-  publishedAt?: string | null;
-  externalPostId?: string | null;
+  source: 'job' | 'buffer';
+  method: 'go' | 'buffer' | 'agent' | 'manual' | 'website';
+  status: 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled' | 'pending_reconcile';
+  platform: string;
+  /** 執行端送來的稿沒有內容紀錄 */
+  contentId: string | null;
+  brandSlug: string;
+  brandName: string;
+  at: string;
+  scheduledAt: string | null;
+  publishedAt: string | null;
   createdAt: string;
-  title?: string | null;
-  contentStatus?: ContentStatus;
-  genSource?: string | null;
-  genCategory?: string | null;
-  audienceLane?: 'b2b' | 'b2c' | null;
-  audienceName?: string | null;
-  body?: string | null;
-  hashtags?: string[] | null;
-  imageUrl?: string | null;
-  lastLogDetail?: string | null;
+  title: string | null;
+  body: string | null;
+  hashtags: string[] | null;
+  replyBody: string | null;
+  mediaUrl: string | null;
+  mediaKind: string | null;
+  url: string | null;
+  problem: string | null;
+  publishedByName: string | null;
 }
 
 /**
  * Collaboration 範圍的行程表項目(目前只有 Go 生態系共用 X 帳號會用到)。
- * 跟 ScheduleItem 的差異:以 contents 為主表,jobId/status 可能是 null
+ * 跟 PublishEntry 的差異:以 contents 為主表,jobId/status 可能是 null
  * (auto_publish 關閉時 pending_review 的內容還沒有 publishing_jobs,但仍要能在行程表看到)。
  */
 export interface CollaborationScheduleItem {

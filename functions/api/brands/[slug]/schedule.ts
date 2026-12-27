@@ -1,10 +1,10 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, requireReviewRole } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { logActivity } from '../../../_shared/activity';
-import { rowsToCamel } from '../../../_shared/case';
+import { listPublishEntries } from '../../../_shared/publish-log';
 import { json, error, failLoad } from '../../../_shared/response';
 import { cacheDelete, cacheKeys } from '../../../_shared/cache';
 
@@ -34,7 +34,7 @@ async function kickBuffer(env: Env, brandId: string): Promise<void> {
 const DEFAULT_RANGE_BEFORE_MS = 3 * 24 * 60 * 60 * 1000;
 const DEFAULT_RANGE_AFTER_MS = 4 * 24 * 60 * 60 * 1000;
 
-// 行程表:讀取 publishing_jobs 依 scheduled_at/published_at 排序,帶回內容預覽與失敗原因
+// 行程表:Go 排程單和 Buffer 佇列一起列,已取消的不列(到發布紀錄看)
 // 預設區間為「今天前 3 天 ~ 後 4 天」,前端可帶 ?from=&to=(ISO)自訂週期
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
@@ -50,42 +50,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const from = url.searchParams.get('from') ?? new Date(now - DEFAULT_RANGE_BEFORE_MS).toISOString();
   const to = url.searchParams.get('to') ?? new Date(now + DEFAULT_RANGE_AFTER_MS).toISOString();
 
-  const sql = getSql(context.env);
-  const rows = await sql`
-    SELECT pj.id, pj.content_id, pj.content_version_id, pj.platform, pj.status,
-           pj.scheduled_at, pj.published_at, pj.external_post_id, pj.created_at,
-           c.title, c.status AS content_status, c.generation_prompt_meta->>'source' AS gen_source,
-           c.generation_prompt_meta->>'category' AS gen_category,
-           c.generation_prompt_meta->>'audienceLane' AS audience_lane,
-           c.generation_prompt_meta->>'audienceName' AS audience_name,
-           v.body, v.hashtags, a.file_url AS image_url,
-           lg.detail AS last_log_detail
-    FROM publishing_jobs pj
-    JOIN contents c ON c.id = pj.content_id
-    LEFT JOIN content_versions v ON v.id = pj.content_version_id
-    LEFT JOIN LATERAL (
-      SELECT file_url FROM content_assets
-      WHERE content_version_id = v.id AND asset_type = 'image'
-      LIMIT 1
-    ) a ON true
-    LEFT JOIN LATERAL (
-      SELECT detail FROM publishing_logs
-      WHERE publishing_job_id = pj.id
-      ORDER BY created_at DESC LIMIT 1
-    ) lg ON pj.status = 'failed'
-    WHERE c.brand_id = ${brand.id}::uuid
-      AND (
-        (pj.scheduled_at >= ${from}::timestamptz AND pj.scheduled_at < ${to}::timestamptz)
-        OR (pj.published_at >= ${from}::timestamptz AND pj.published_at < ${to}::timestamptz)
-        OR (
-          pj.scheduled_at IS NULL AND pj.published_at IS NULL
-          AND pj.created_at >= ${from}::timestamptz AND pj.created_at < ${to}::timestamptz
-        )
-      )
-    ORDER BY coalesce(pj.scheduled_at, pj.published_at, pj.created_at) ASC
-  `;
-
-  return json({ items: rowsToCamel(rows as Record<string, unknown>[]), from, to });
+  const { items } = await listPublishEntries(context.env, { brandIds: [brand.id], from, to, order: 'asc', limit: 500 });
+  return json({ items, from, to });
   } catch (e) {
     return failLoad('schedule', e);
   }
@@ -95,6 +61,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 export const onRequestPost: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
+  const roleCheck = requireReviewRole(auth);
+  if (roleCheck !== true) return roleCheck;
 
   const slug = context.params.slug as string;
   const brand = await getBrandBySlug(context.env, slug);
@@ -112,9 +80,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!body.jobId && !body.contentId) return error('jobId 或 contentId 必填', 400);
 
   const sql = getSql(context.env);
+  const when = body.scheduledAt ? new Date(body.scheduledAt) : null;
+  if (when && Number.isNaN(when.getTime())) return error('發文時間格式不對', 400);
+  if (when && when.getTime() < Date.now()) return error('這個時間已經過了，請改晚一點', 400);
 
-  if (body.action === 'update') {
+  if (body.action === 'update' || body.action === 'reschedule') {
     if (!body.jobId) return error('jobId is required', 400);
+    if (body.action === 'reschedule' && !when) return error('請選發文時間', 400);
     const rows = await sql`
       SELECT pj.id, pj.status, pj.content_id, pj.content_version_id, c.title
       FROM publishing_jobs pj
@@ -123,7 +95,19 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         AND pj.status IN ('queued', 'scheduled', 'failed')
       LIMIT 1
     `;
-    if (!rows.length) return error('找不到可編輯的排程', 404);
+    if (!rows.length) {
+      const { changeBufferItem } = await import('../../../_shared/publish-channel');
+      try {
+        const found = await changeBufferItem(context.env, brand.id, body.jobId, {
+          title: body.title, body: body.body, hashtags: parseHashtags(body.hashtags), scheduledAt: when?.toISOString(),
+        });
+        if (!found) return error('找不到這篇排程，請重新整理', 404);
+      } catch (e) {
+        return error(e instanceof Error ? e.message : '儲存失敗', 409);
+      }
+      await cacheDelete(context.env, cacheKeys.workspace(slug));
+      return json({ ok: true, status: 'updated' });
+    }
     const job = rows[0] as {
       id: string; status: string; content_id: string; content_version_id: string; title: string | null;
     };
@@ -158,15 +142,26 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         `;
       }
     }
+    if (when) {
+      const saved = await sql`
+        UPDATE publishing_jobs
+        SET status = 'scheduled', scheduled_at = ${when.toISOString()}::timestamptz, updated_at = now()
+        WHERE id = ${job.id}::uuid AND status IN ('queued', 'scheduled', 'failed')
+        RETURNING id
+      `;
+      if (!saved.length) return error('這篇已經開始發送，來不及改了', 409);
+    }
     await sql`
       INSERT INTO publishing_logs (publishing_job_id, event, detail)
-      VALUES (${job.id}::uuid, 'retried', '行程表手動改文案')
+      VALUES (${job.id}::uuid, 'retried', ${when ? `行程表修改，改排到 ${when.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei' })}` : '行程表手動改文案'})
     `;
     await logActivity(context.env, {
       brandId: brand.id, actorType: 'user', actorUserId: auth.id,
       action: 'content.reviewed', entityType: 'content', entityId: job.content_id,
       afterState: { source: 'schedule', edited: true, jobId: job.id },
     });
+    if (when) context.waitUntil(kickBuffer(context.env, brand.id));
+    await cacheDelete(context.env, cacheKeys.workspace(slug));
     return json({ ok: true, status: 'updated' });
   }
 
@@ -213,7 +208,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           ORDER BY pj.scheduled_at DESC NULLS LAST
           LIMIT 1
         `;
-    if (!rows.length) return error('找不到可取消的排程', 404);
+    if (!rows.length) {
+      if (!body.jobId) return error('找不到可取消的排程', 404);
+      const { unscheduleBufferItem } = await import('../../../_shared/publish-channel');
+      try {
+        const status = await unscheduleBufferItem(context.env, brand.id, body.jobId);
+        if (!status) return error('找不到可取消的排程', 404);
+        await cacheDelete(context.env, cacheKeys.workspace(slug));
+        return json({ ok: true, status });
+      } catch (e) {
+        return error(e instanceof Error ? e.message : '取消失敗', 409);
+      }
+    }
     const job = rows[0] as { id: string; content_id: string };
     await sql`
       UPDATE publishing_jobs
@@ -233,31 +239,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       action: 'content.reviewed', entityType: 'content', entityId: job.content_id,
       afterState: { source: 'schedule', unscheduled: true, jobId: job.id },
     });
+    await cacheDelete(context.env, cacheKeys.workspace(slug));
     return json({ ok: true, status: 'pending_review' });
-  }
-
-  if (body.action === 'reschedule') {
-    if (!body.jobId) return error('jobId is required', 400);
-    const when = body.scheduledAt ? new Date(body.scheduledAt) : null;
-    if (!when || Number.isNaN(when.getTime())) return error('scheduledAt 必須是有效時間', 400);
-    const rows = await sql`
-      SELECT pj.id, pj.status FROM publishing_jobs pj
-      JOIN contents c ON c.id = pj.content_id
-      WHERE pj.id = ${body.jobId}::uuid AND c.brand_id = ${brand.id}::uuid
-        AND pj.status IN ('queued', 'scheduled', 'failed')
-      LIMIT 1
-    `;
-    if (!rows.length) return error('找不到可改時間的排程', 404);
-    await sql`
-      UPDATE publishing_jobs
-      SET status = 'scheduled', scheduled_at = ${when.toISOString()}::timestamptz, updated_at = now()
-      WHERE id = ${body.jobId}::uuid
-    `;
-    await sql`
-      INSERT INTO publishing_logs (publishing_job_id, event, detail)
-      VALUES (${body.jobId}::uuid, 'retried', ${`改排到 ${when.toLocaleString('zh-TW')}`})
-    `;
-    return json({ ok: true, scheduledAt: when.toISOString() });
   }
 
   if (!body.jobId) return error('jobId is required', 400);

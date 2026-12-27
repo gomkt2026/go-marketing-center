@@ -86,6 +86,14 @@ export async function getPlatformReadiness(
 // Go 排程單 → Buffer
 // ---------------------------------------------------------------------------
 
+/** Go 發 Threads 時不帶主題標籤，串文第二則另外回覆；Buffer 沒有自動回覆，接在內文後面。 */
+function bufferTextOf(platform: BufferPlatform, body: string, tags: unknown, replyBody: string | null) {
+  const reply = platform === 'threads' ? replyBody?.trim() : '';
+  const base = reply && body.length + reply.length + 2 <= 500 ? `${body}\n\n${reply}` : body;
+  const hashtags = platform !== 'threads' && Array.isArray(tags) ? tags.map(String) : [];
+  return { text: composeText(base, hashtags, platform), hashtags };
+}
+
 /**
  * 產稿、審核、重試都先建 publishing_jobs。品牌用 Buffer 時，在這裡轉進 Buffer 佇列，
  * 不然 Go 不發、Buffer 也沒收到，稿子會卡住。
@@ -149,10 +157,7 @@ export async function routeGoJobsToBuffer(env: Env, brandId?: string): Promise<n
       continue;
     }
     const channel = settings.channels.find((item) => item.platform === row.platform)!;
-    // Go 發 Threads 時不帶主題標籤，串文第二則另外回覆；Buffer 沒有自動回覆，接在內文後面。
-    const reply = row.platform === 'threads' ? row.reply_body?.trim() : '';
-    const base = reply && row.body!.length + reply.length + 2 <= 500 ? `${row.body}\n\n${reply}` : row.body!;
-    const hashtags = row.platform !== 'threads' && Array.isArray(row.hashtags) ? row.hashtags.map(String) : [];
+    const { text, hashtags } = bufferTextOf(row.platform, row.body!, row.hashtags, row.reply_body);
     // 收單和入列在同一句完成，不會一篇送兩次，也不會兩邊都沒有。
     const done = await sql`
       WITH hit AS (
@@ -167,7 +172,7 @@ export async function routeGoJobsToBuffer(env: Env, brandId?: string): Promise<n
         brand_id, content_id, platform, channel_id, body, hashtags, media, scheduled_at, status
       )
       SELECT ${row.brand_id}::uuid, ${row.content_id}::uuid, ${row.platform}, ${channel.channelId},
-             ${composeText(base, hashtags, row.platform)}, ${JSON.stringify(hashtags)}::jsonb,
+             ${text}, ${JSON.stringify(hashtags)}::jsonb,
              ${JSON.stringify(media)}::jsonb, ${row.scheduled_at}::timestamptz, 'queued'
       FROM hit
       RETURNING id
@@ -475,6 +480,104 @@ export async function dismissBufferFailure(env: Env, brandId: string, queueId: s
     RETURNING id
   `;
   return rows.length > 0;
+}
+
+// ---------------------------------------------------------------------------
+// 行程表上修改、取消 Buffer 的排程
+// ---------------------------------------------------------------------------
+
+async function loadEditableItem(env: Env, brandId: string, queueId: string) {
+  await ensureBufferSchema(env);
+  const rows = await getSql(env)`
+    SELECT bq.id, bq.status, bq.platform, bq.body, bq.hashtags, bq.content_id,
+           v.id AS version_id, v.body AS version_body, v.hashtags AS version_hashtags,
+           c.generation_prompt_meta->>'replyBody' AS reply_body,
+           (bq.status = 'queued' AND bq.attempt_count > 0 AND bq.last_error IS NULL
+             AND bq.updated_at > now() - interval '4 minutes') AS sending
+    FROM buffer_publish_queue bq
+    LEFT JOIN contents c ON c.id = bq.content_id
+    LEFT JOIN LATERAL (
+      SELECT id, body, hashtags FROM content_versions
+      WHERE content_id = bq.content_id ORDER BY version_number DESC LIMIT 1
+    ) v ON true
+    WHERE bq.id = ${queueId}::uuid AND bq.brand_id = ${brandId}::uuid
+  ` as Array<{
+    id: string; status: string; platform: BufferPlatform; body: string; hashtags: unknown; content_id: string | null;
+    version_id: string | null; version_body: string | null; version_hashtags: unknown; reply_body: string | null; sending: boolean;
+  }>;
+  const row = rows[0];
+  if (!row) return null;
+  if (row.status === 'published') throw new Error('這篇已經發出，不能再改');
+  if (row.status === 'cancelled') throw new Error('這篇已經取消，請重新整理');
+  if (row.sending) throw new Error('這篇正在送進 Buffer，請過幾分鐘再試');
+  return row;
+}
+
+/** Buffer 的貼文不能直接改，所以先從 Buffer 收回，改好再重新送。收不回來就什麼都不改。 */
+export async function changeBufferItem(
+  env: Env,
+  brandId: string,
+  queueId: string,
+  change: { title?: string; body?: string; hashtags?: string[]; scheduledAt?: string },
+): Promise<boolean> {
+  if (change.title !== undefined && !change.title.trim()) throw new Error('標題不能空白');
+  if (change.body !== undefined && !change.body.trim()) throw new Error('文案不能空白');
+  const row = await loadEditableItem(env, brandId, queueId);
+  if (!row) return false;
+  const sql = getSql(env);
+
+  if (row.status !== 'failed') {
+    const result = await cancelBufferQueueItem(env, brandId, row.id);
+    if (!result.ok) throw new Error(result.error ?? '從 Buffer 收回失敗，沒有修改');
+  }
+
+  let text = change.body ?? row.body;
+  let hashtags = Array.isArray(row.hashtags) ? row.hashtags.map(String) : [];
+  if (row.content_id && row.version_id) {
+    const body = change.body ?? row.version_body ?? '';
+    const tags = change.hashtags ?? row.version_hashtags;
+    ({ text, hashtags } = bufferTextOf(row.platform, body, tags, row.reply_body));
+    await sql`
+      WITH c AS (
+        UPDATE contents SET title = coalesce(${change.title?.trim() ?? null}::text, title), updated_at = now()
+        WHERE id = ${row.content_id}::uuid
+      )
+      UPDATE content_versions SET body = ${body}, hashtags = ${JSON.stringify(tags ?? [])}::jsonb
+      WHERE id = ${row.version_id}::uuid
+    `;
+  }
+
+  // 失敗的貼文只改文案時先留在失敗，等使用者按重新發布或改時間
+  const next = row.status === 'failed' && !change.scheduledAt ? 'failed' : 'queued';
+  const onGo = await brandPublishChannel(env, brandId) === 'go';
+  await sql`
+    UPDATE buffer_publish_queue
+    SET status = ${onGo ? 'failed' : next}, body = ${composeText(text, [], row.platform)}, hashtags = ${JSON.stringify(hashtags)}::jsonb,
+        scheduled_at = coalesce(${change.scheduledAt ?? null}::timestamptz, scheduled_at),
+        buffer_post_id = NULL, attempt_count = 0,
+        last_error = CASE WHEN ${next}::text = 'failed' THEN last_error END, updated_at = now()
+    WHERE id = ${row.id}::uuid
+  `;
+  if (next === 'queued') {
+    if (onGo) await moveQueueItemToGo(env, brandId, row.id);
+    else await refillBufferQueue(env, brandId).catch(() => 0); // 沒送成，排程程式下一輪會再送
+  }
+  return true;
+}
+
+/** 取消後有內容紀錄的回到待審；執行端送來的稿沒有內容紀錄，只取消這一篇。 */
+export async function unscheduleBufferItem(env: Env, brandId: string, queueId: string): Promise<'pending_review' | 'cancelled' | null> {
+  const row = await loadEditableItem(env, brandId, queueId);
+  if (!row) return null;
+  if (row.status === 'failed') {
+    await dismissBufferFailure(env, brandId, row.id);
+  } else {
+    const result = await cancelBufferQueueItem(env, brandId, row.id);
+    if (!result.ok) throw new Error(result.error ?? '取消失敗');
+  }
+  if (!row.content_id) return 'cancelled';
+  await getSql(env)`UPDATE contents SET status = 'pending_review', updated_at = now() WHERE id = ${row.content_id}::uuid`;
+  return 'pending_review';
 }
 
 // ---------------------------------------------------------------------------

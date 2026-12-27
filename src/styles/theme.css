@@ -1087,3 +1087,80 @@ a {
   .review-buttons > button { flex: 1 1 auto; justify-content: center; }
   .stat-links a > div { padding: 12px !important; height: 100%; }
 }
+
+/* ---------- 行程表 ---------- */
+.week-nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 14px; }
+.day-tabs { display: none; }
+.week-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 8px; align-items: start; }
+.week-grid[aria-busy='true'] { opacity: 0.6; }
+.week-day { display: grid; gap: 8px; min-width: 0; }
+.week-day h2 { padding: 8px 4px; border-radius: 8px; background: var(--color-neutral-soft, #F3F4F6); font-size: 13px; text-align: center; }
+.week-day h2[data-today] { background: var(--color-primary); color: var(--color-on-primary, #fff); }
+.week-day > p { padding: 8px 0; font-size: 13px; text-align: center; }
+.week-item { display: grid; gap: 4px; width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--color-border); border-left: 3px solid var(--color-border); border-radius: 8px; background: var(--color-bg); color: var(--color-text); font: inherit; text-align: left; cursor: pointer; }
+.week-item:hover, .log-row:hover { background: var(--color-bg-soft); }
+.week-item[data-status='scheduled'] { border-left-color: var(--color-primary); }
+.week-item[data-status='published'] { border-left-color: var(--color-success-text, #166534); }
+.week-item[data-status='failed'] { border-left-color: var(--color-danger); }
+.week-item[data-status='publishing'], .week-item[data-status='pending_reconcile'] { border-left-color: var(--color-accent); }
+.week-item-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 6px; font-size: 13px; }
+.week-item-top em { font-style: normal; font-size: 12px; color: var(--color-text-muted); }
+.week-item[data-status='failed'] em { color: var(--color-danger-text); font-weight: 700; }
+.week-item-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.week-item small { font-size: 12px; color: var(--color-text-muted); }
+
+/* ---------- 發布紀錄 ---------- */
+.log-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.log-filters input, .log-filters select { min-width: 0; padding: 9px 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 14px; }
+.log-filters input[type='search'] { flex: 1 1 200px; }
+.log-dates { display: flex; gap: 6px; align-items: center; font-size: 14px; }
+.log-count { display: flex; gap: 12px; margin-bottom: 8px; font-size: 14px; }
+.log-count button { padding: 0; border: 0; background: none; color: var(--color-primary-dark); font: inherit; text-decoration: underline; cursor: pointer; }
+.log-head, .log-row { display: grid; grid-template-columns: 132px minmax(0, 1fr) 84px 148px 112px; gap: 14px; align-items: center; padding: 11px 16px; }
+.log-head { background: var(--color-bg-soft); color: var(--color-text-muted); font-size: 13px; }
+.log-row { width: 100%; border: 0; border-top: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 14px; text-align: left; cursor: pointer; }
+.log-time, .log-title small { font-size: 13px; color: var(--color-text-muted); }
+.log-title { display: grid; gap: 2px; min-width: 0; }
+.log-title strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.log-title .log-where { display: none; }
+.log-title .log-problem { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-danger-text); }
+
+/* ---------- 貼文明細 ---------- */
+.detail-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 48px); margin: auto; padding: 0; border: 0; border-radius: 14px; background: var(--color-bg); color: var(--color-text); overflow-y: auto; }
+.detail-dialog::backdrop { background: rgba(15, 23, 42, 0.45); }
+.detail-inner { display: grid; gap: 16px; padding: 20px; }
+.detail-inner > * { min-width: 0; }
+.detail-inner h2 { font-size: 18px; line-height: 1.5; overflow-wrap: anywhere; }
+.detail-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.detail-meta { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; font-size: 14px; }
+.detail-meta div { display: flex; gap: 8px; }
+.detail-meta dt { color: var(--color-text-muted); }
+.detail-meta dd { margin: 0; }
+.detail-dialog .field input { max-width: none; }
+.detail-actions { align-items: center; padding-top: 14px; border-top: 1px solid var(--color-border); }
+.detail-actions small { flex-basis: 100%; font-size: 13px; line-height: 1.6; color: var(--color-text-muted); }
+
+@media (max-width: 960px) {
+  .day-tabs { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 12px; }
+  .day-tabs button { display: grid; justify-items: center; gap: 2px; padding: 8px 0; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 13px; cursor: pointer; }
+  .day-tabs strong { font-size: 16px; }
+  .day-tabs small { font-size: 11px; color: var(--color-text-muted); }
+  .day-tabs button[data-today] strong { color: var(--color-primary); }
+  .day-tabs button[aria-pressed='true'] { border-color: var(--color-primary); background: var(--color-primary-soft); }
+  .week-grid { grid-template-columns: minmax(0, 1fr); }
+  .week-day:not([data-picked]) { display: none; }
+  .log-head { display: none; }
+  .log-row { grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; }
+  .log-title { grid-column: 1; grid-row: 1; }
+  .log-title strong { white-space: normal; }
+  .log-status { grid-column: 2; grid-row: 1; align-self: start; }
+  .log-time { grid-column: 1 / -1; grid-row: 2; }
+  .log-platform, .log-method { display: none; }
+  .log-title .log-where { display: block; }
+}
+@media (max-width: 720px) {
+  .log-filters select { flex: 1 1 calc(50% - 8px); }
+  .log-filters input[type='search'], .log-dates { flex-basis: 100%; }
+  .log-dates input { flex: 1; }
+  .detail-dialog { width: 100vw; max-width: 100vw; max-height: 92dvh; margin: auto 0 0; border-radius: 14px 14px 0 0; }
+}

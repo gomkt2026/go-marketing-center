@@ -145,7 +145,7 @@ export function BrandWorkspace() {
         <Card>
           <div className="section-head" id="failed">
             <h2>發布失敗</h2>
-            <Link to={`/${brand.slug}/publishing`}>看發布紀錄</Link>
+            <Link to={`/${brand.slug}/publishing?status=failed`}>看全部失敗</Link>
           </div>
           {actionError && <p role="alert" style={{ fontSize: 13, color: 'var(--color-danger-text)' }}>{actionError}</p>}
           {failedItems.map((item) => (

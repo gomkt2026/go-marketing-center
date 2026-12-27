@@ -422,16 +422,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return ok({ ok: true, status: 'skipped' });
     }
 
-    const { getMuseReplyConnector, approveReplyForMuse } = await import('../../../_shared/threads-muse-replies');
-    const muse = await getMuseReplyConnector(context.env, brand.id);
-    if (muse) {
-      const approved = await approveReplyForMuse(context.env, {
-        brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
-      });
-      if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
-      return ok({ ok: true, status: 'approved', detail: '已核准，等 Muse 發出' });
-    }
-
     const account = await getThreadsAccount(context.env, brand.id);
     const quota = await getReplyQuotaState(context.env, brand.id);
     const capIssue = replyQuotaIssue({
@@ -440,7 +430,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       hourlyCap: account?.replyHourlyCap ?? 5,
       dailyCap: account?.replyDailyCap ?? 12,
     });
-    if (capIssue) return error(`已達上限。${capIssue}`, 429);
+    if (capIssue) {
+      const { approveReplyForMuse } = await import('../../../_shared/threads-muse-replies');
+      const approved = await approveReplyForMuse(context.env, {
+        brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
+      });
+      if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
+      return ok({ ok: true, status: 'approved', detail: `已核准，但已達回覆上限，還沒發送。${capIssue}` });
+    }
 
     const published = await publishReplyTarget(context.env, {
       targetId: target.id,

@@ -46,8 +46,8 @@ const VIDEO_MIME: Record<string, string> = {
   'video/quicktime': 'mov',
 };
 
-const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post', ...PLAN_WRITE_TOOLS]);
-const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_post', 'update_pending_post']);
+const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post', 'approve_threads_reply', 'skip_threads_reply', 'send_threads_reply', 'approve_video_output', 'return_video_output', ...PLAN_WRITE_TOOLS]);
+const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_post', 'update_pending_post', 'approve_threads_reply', 'skip_threads_reply', 'send_threads_reply', 'approve_video_output', 'return_video_output']);
 
 export const MCP_TOOLS = [
   {
@@ -268,6 +268,41 @@ export const MCP_TOOLS = [
       required: ['post_id', 'revision', 'body', 'media'],
       additionalProperties: false,
     },
+  },
+  {
+    name: 'list_pending_replies',
+    description: '列出這個組織裡待審或已核准但還沒發出的 Threads 海巡回覆。每則都有品牌。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'approve_threads_reply',
+    description: '使用者同意後核准並直接發送這則回覆。同一則只會發一次。達回覆上限時會停在已核准，不會發出。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' }, reply_text: { type: 'string' } }, required: ['reply_id'], additionalProperties: false },
+  },
+  {
+    name: 'send_threads_reply',
+    description: '把已經核准、但還沒發出的舊回覆立即發送。不會重發已經發出的。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' } }, required: ['reply_id'], additionalProperties: false },
+  },
+  {
+    name: 'skip_threads_reply',
+    description: '略過一則海巡回覆，不發送。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, reply_id: { type: 'string' } }, required: ['reply_id'], additionalProperties: false },
+  },
+  {
+    name: 'list_pending_videos',
+    description: '列出待審影片。每支都有品牌。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' } }, additionalProperties: false },
+  },
+  {
+    name: 'approve_video_output',
+    description: '使用者同意後核准影片。要帶看到的 revision。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, video_id: { type: 'string' }, revision: { type: 'number' } }, required: ['video_id', 'revision'], additionalProperties: false },
+  },
+  {
+    name: 'return_video_output',
+    description: '退回影片並寫原因。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, video_id: { type: 'string' }, reason: { type: 'string' } }, required: ['video_id', 'reason'], additionalProperties: false },
   },
   {
     name: 'schedule_post',
@@ -1033,6 +1068,89 @@ export async function callMcpTool(
     };
   }
 
+  if (name === 'list_pending_replies' || name === 'approve_threads_reply' || name === 'send_threads_reply' || name === 'skip_threads_reply' || name === 'list_pending_videos' || name === 'approve_video_output' || name === 'return_video_output') {
+    const brandSlug = text(args.brand_slug, 40) || text(args.brand, 40) || undefined;
+    const brands = brandSlug ? [await getBrandBySlug(env, brandSlug)].filter(Boolean) : await getBrandsForUser(env, user);
+    if (brandSlug && (!brands[0] || !canAccessBrandSlug(user, brandSlug))) return { ok: false, brandSlug, payload: { error: '沒有這個品牌的權限' } };
+    const sql = getSql(env);
+    if (name === 'list_pending_replies') {
+      const items = [];
+      for (const brand of brands) {
+        if (!brand || !canAccessBrandSlug(user, brand.slug)) continue;
+        const rows = await sql`
+          SELECT id, target_username, target_text, reply_text, target_permalink, status
+          FROM threads_reply_targets
+          WHERE brand_id = ${brand.id}::uuid AND status IN ('pending', 'approved', 'failed')
+          ORDER BY created_at DESC LIMIT 30
+        `;
+        for (const row of rows as Array<Record<string, string | null>>) {
+          items.push({ reply_id: row.id, brand_slug: brand.slug, brand_name: brand.name, headline: `${brand.name}｜留言審核`, status: row.status, username: row.target_username, text: row.target_text, reply_text: row.reply_text, permalink: row.target_permalink });
+        }
+      }
+      return { ok: true, brandSlug: brandSlug ?? null, payload: { items } };
+    }
+    if (name === 'list_pending_videos') {
+      const items = [];
+      for (const brand of brands) {
+        if (!brand || !canAccessBrandSlug(user, brand.slug)) continue;
+        const rows = await sql`
+          SELECT id, title, edit_pack->>'caption' AS caption, edit_pack->>'revision' AS revision
+          FROM video_jobs WHERE brand_id = ${brand.id}::uuid AND status = 'preview_review'
+          ORDER BY created_at DESC LIMIT 20
+        `;
+        for (const row of rows as Array<Record<string, string | null>>) {
+          items.push({ video_id: row.id, brand_slug: brand.slug, brand_name: brand.name, headline: `${brand.name}｜影片審核`, title: row.title, caption: row.caption, revision: Number(row.revision ?? 1) });
+        }
+      }
+      return { ok: true, brandSlug: brandSlug ?? null, payload: { items } };
+    }
+    const replyId = text(args.reply_id, 40);
+    const videoId = text(args.video_id, 40);
+    if (name === 'approve_video_output' || name === 'return_video_output') {
+      const { loadOutput, approveOutput, returnOutput } = await import('./video-outputs');
+      const row = await loadOutput(env, videoId, user);
+      if (row instanceof Response) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '找不到這支影片，或沒有權限' } };
+      try {
+        if (name === 'approve_video_output') await approveOutput(env, row, user, Number(args.revision));
+        else await returnOutput(env, row, user, 'changes', text(args.reason, 500));
+      } catch (e) {
+        return { ok: false, brandSlug: row.brand_slug, payload: { error: `${row.brand_slug}｜影片審核：${e instanceof Error ? e.message : '沒有成功'}` } };
+      }
+      return { ok: true, brandSlug: row.brand_slug, payload: { summary: `${row.brand_slug}｜影片審核：${name === 'approve_video_output' ? '已核准' : '已退回'}` } };
+    }
+    const found = await sql`
+      SELECT t.id, t.brand_id, t.status, b.slug, b.name
+      FROM threads_reply_targets t JOIN brands b ON b.id = t.brand_id
+      WHERE t.id = ${replyId}::uuid LIMIT 1
+    `;
+    const reply = found[0] as { id: string; brand_id: string; status: string; slug: string; name: string } | undefined;
+    if (!reply || !canAccessBrandSlug(user, reply.slug)) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '找不到這則回覆，或沒有權限' } };
+    const mark = `${reply.name}｜留言審核`;
+    if (name === 'skip_threads_reply') {
+      await sql`UPDATE threads_reply_targets SET status = 'skipped', updated_at = now() WHERE id = ${reply.id}::uuid AND status IN ('pending', 'approved', 'failed')`;
+      return { ok: true, brandSlug: reply.slug, payload: { summary: `${mark}：已略過` } };
+    }
+    if (reply.status === 'replied') return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：這則已經發送過了` } };
+    if (name === 'send_threads_reply' && reply.status !== 'approved' && reply.status !== 'failed') {
+      return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：這則還沒核准` } };
+    }
+    const { getThreadsAccount } = await import('./threads');
+    const { getReplyQuotaState, replyQuotaIssue, publishReplyTarget } = await import('./threads-replies');
+    const account = await getThreadsAccount(env, reply.brand_id);
+    const quota = await getReplyQuotaState(env, reply.brand_id);
+    const capIssue = replyQuotaIssue({ replied1h: quota.replied1h, replied24h: quota.replied24h, hourlyCap: account?.replyHourlyCap ?? 5, dailyCap: account?.replyDailyCap ?? 12 });
+    if (capIssue) {
+      if (name === 'approve_threads_reply' && reply.status === 'pending') {
+        const { approveReplyForMuse } = await import('./threads-muse-replies');
+        await approveReplyForMuse(env, { brandId: reply.brand_id, targetId: reply.id, userId: user.id, replyText: text(args.reply_text, 500) || undefined });
+      }
+      return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：已核准，但已達回覆上限，還沒發送。${capIssue}` } };
+    }
+    const sent = await publishReplyTarget(env, { targetId: reply.id, reviewedByUserId: user.id, replyTextOverride: text(args.reply_text, 500) || undefined });
+    if (!sent.ok) return { ok: false, brandSlug: reply.slug, payload: { error: `${mark}：${sent.error ?? '發送失敗'}` } };
+    return { ok: true, brandSlug: reply.slug, payload: { summary: `${mark}：已發送`, permalink: sent.replyPermalink ?? null } };
+  }
+
   if (name === 'list_pending_posts' || name === 'approve_and_schedule_post' || name === 'reject_or_revise_post' || name === 'replace_pending_post' || name === 'update_pending_post') {
     const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost, replacePendingPost, editPendingPost } = await import('./review-publish-tools');
     const brandSlug = text(args.brand_slug, 40) || text(args.brand, 40) || undefined;
@@ -1054,7 +1172,7 @@ export async function callMcpTool(
         revision,
       });
       if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
-      return { ok: true, brandSlug: result.brandSlug, payload: { summary: result.item?.payload?.dryRun ? '測試稿已核准，不會對外發布' : `已核准，預定 ${result.scheduledAt ?? '稍後'} 發布`, scheduledAt: result.scheduledAt } };
+      return { ok: true, brandSlug: result.brandSlug, payload: { summary: result.item?.payload?.dryRun ? `${result.brandSlug}｜文章審核：測試稿已核准，不會對外發布` : `${result.brandSlug}｜文章審核：${result.sendLabel ?? '已核准，發送中'}`, scheduledAt: result.scheduledAt, sendLabel: result.sendLabel } };
     }
     if (name === 'replace_pending_post') {
       const result = await replacePendingPost(env, user, {

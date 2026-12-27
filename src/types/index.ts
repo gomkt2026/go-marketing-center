@@ -688,7 +688,7 @@ export interface SocialApiRequest {
   createdAt: string;
 }
 
-export type ThreadsReplyStatus = 'pending' | 'approved' | 'replied' | 'skipped' | 'failed';
+export type ThreadsReplyStatus = 'pending' | 'approved' | 'sending' | 'replied' | 'skipped' | 'failed';
 
 export interface ThreadsReplyDraft {
   label: string;

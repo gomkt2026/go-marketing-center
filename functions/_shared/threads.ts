@@ -137,8 +137,8 @@ export async function getThreadsAccount(env: Env, brandId: string, accountId?: s
   return {
     accountId: row.id, brandId, threadsUserId: userId, accessToken: token,
     autoPublish: row.auto_publish, autoReply: row.auto_reply,
-    replyDailyCap: Math.max(1, Math.min(50, row.reply_daily_cap ?? 12)),
-    replyHourlyCap: Math.max(1, Math.min(20, row.reply_hourly_cap ?? 5)),
+    replyDailyCap: Math.max(0, Math.min(999, row.reply_daily_cap ?? 12)),
+    replyHourlyCap: Math.max(0, Math.min(999, row.reply_hourly_cap ?? 5)),
     username,
     isPrimary: row.is_primary ?? true,
     env,

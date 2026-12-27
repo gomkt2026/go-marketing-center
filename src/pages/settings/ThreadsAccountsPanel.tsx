@@ -181,17 +181,17 @@ function AccountSettings({ slug, account, busy, onSave, onCancel }: {
       </label>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
         <label style={{ fontSize: 12.5 }}>
-          每小時回覆上限(1-20)
+          每小時回覆上限（0 表示不限制）
           <input
-            style={{ ...inputStyle, width: 110, display: 'block' }} type="number" min={1} max={20} value={form.replyHourlyCap}
-            onChange={(e) => setForm((f) => ({ ...f, replyHourlyCap: Math.max(1, Math.min(20, Number(e.target.value) || 5)) }))}
+            style={{ ...inputStyle, width: 110, display: 'block' }} type="number" min={0} max={999} value={form.replyHourlyCap}
+            onChange={(e) => setForm((f) => ({ ...f, replyHourlyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))}
           />
         </label>
         <label style={{ fontSize: 12.5 }}>
-          每日回覆上限(1-50)
+          每日回覆上限（0 表示不限制）
           <input
-            style={{ ...inputStyle, width: 110, display: 'block' }} type="number" min={1} max={50} value={form.replyDailyCap}
-            onChange={(e) => setForm((f) => ({ ...f, replyDailyCap: Math.max(1, Math.min(50, Number(e.target.value) || 12)) }))}
+            style={{ ...inputStyle, width: 110, display: 'block' }} type="number" min={0} max={999} value={form.replyDailyCap}
+            onChange={(e) => setForm((f) => ({ ...f, replyDailyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))}
           />
         </label>
       </div>

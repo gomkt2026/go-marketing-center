@@ -21,7 +21,7 @@ import {
   musePublishReply,
   type MuseReplyCandidate,
 } from './threads-muse-replies';
-import { getReplyQuotaState, replyQuotaIssue } from './threads-replies';
+import { getReplyQuotaState, replyQuotaIssue, publishReplyTarget } from './threads-replies';
 import { getThreadsAccount } from './threads';
 import { submitReviewDecision } from './review-flow';
 
@@ -1398,15 +1398,21 @@ export async function callAgentTool(
       `;
       return { ok: true, brandSlug, payload: { summary: '已略過這則回覆' } };
     }
-    const { approveReplyForMuse } = await import('./threads-muse-replies');
-    const approved = await approveReplyForMuse(env, {
-      brandId,
-      targetId,
-      userId: null,
-      replyText: str(args.reply_text, 500) || undefined,
+    const account = await getThreadsAccount(env, brandId);
+    const quota = await getReplyQuotaState(env, brandId);
+    const capIssue = replyQuotaIssue({
+      replied1h: quota.replied1h, replied24h: quota.replied24h,
+      hourlyCap: account?.replyHourlyCap ?? 5, dailyCap: account?.replyDailyCap ?? 12,
     });
-    if (!approved.ok) return { ok: false, brandSlug, payload: { error: approved.error ?? '核准失敗' } };
-    return { ok: true, brandSlug, payload: { summary: '已核准，可以 publish_threads_reply' } };
+    if (capIssue) {
+      const { approveReplyForMuse } = await import('./threads-muse-replies');
+      const approved = await approveReplyForMuse(env, { brandId, targetId, userId: null, replyText: str(args.reply_text, 500) || undefined });
+      if (!approved.ok) return { ok: false, brandSlug, payload: { error: approved.error ?? '核准失敗' } };
+      return { ok: true, brandSlug, payload: { summary: `${brandSlug}｜留言審核：已核准，但已達回覆上限，還沒發送。${capIssue}` } };
+    }
+    const published = await publishReplyTarget(env, { targetId, reviewedByUserId: null, replyTextOverride: str(args.reply_text, 500) || undefined });
+    if (!published.ok) return { ok: false, brandSlug, payload: { error: `${brandSlug}｜留言審核：${published.error ?? '發送失敗'}` } };
+    return { ok: true, brandSlug, payload: { summary: `${brandSlug}｜留言審核：已發送`, permalink: published.replyPermalink ?? null } };
   }
 
   if (name === 'list_approved_threads_replies') {

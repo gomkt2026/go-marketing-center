@@ -639,7 +639,7 @@ export const api = {
     request<import('@/types').SeoReportPayload>(`/api/brands/${slug}/seo`, { method: 'POST' }),
 
   reviewContent: (contentId: string, body: { action: string; comment?: string; contentVersionId?: string; scheduledAt?: string }) =>
-    request<{ ok: boolean; status: string; scheduledAt?: string | null }>(`/api/contents/${contentId}/review`, {
+    request<{ ok: boolean; status: string; scheduledAt?: string | null; sendLabel?: string }>(`/api/contents/${contentId}/review`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -1112,7 +1112,7 @@ export const api = {
 
   actThreadReply: (slug: string, body: {
     id?: string;
-    action: 'approve' | 'skip' | 'scan' | 'set-auto-reply' | 'demo-reply' | 'generate-reply' | 'save-patrol';
+    action: 'approve' | 'skip' | 'send' | 'scan' | 'set-auto-reply' | 'demo-reply' | 'generate-reply' | 'save-patrol';
     replyText?: string;
     autoReply?: boolean;
     canPatrol?: boolean;
@@ -2352,7 +2352,7 @@ export interface PendingConfirmation {
 export const pendingApi = {
   list: (slug: string) => request<{ items: PendingConfirmation[]; publish?: PublishOptions }>(`/api/brands/${slug}/pending`),
   decide: (slug: string, pendingId: string, decision: 'approve' | 'reject' | 'revise', extra: { comment?: string; scheduledAt?: string; revision?: number } = {}) =>
-    request<{ ok: boolean; scheduledAt?: string }>(`/api/brands/${slug}/pending`, {
+    request<{ ok: boolean; scheduledAt?: string; sendLabel?: string; sendState?: string }>(`/api/brands/${slug}/pending`, {
       method: 'POST', body: JSON.stringify({ pendingId, decision, ...extra }), timeoutMs: 60_000,
     }),
   cancel: (slug: string, jobId: string) =>

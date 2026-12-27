@@ -544,10 +544,10 @@ function ReplyCard({
               replyId: reply.id,
               replyText: draft || reply.replyText || undefined,
             });
-            return res.detail ?? (res.permalink ? `已回覆:${res.permalink}` : '已發布回覆');
+            return res.permalink ? `已發送 ${res.permalink}` : (res.detail ?? '已核准，發送中');
           })}
         >
-          {musePatrol ? '核准' : '發'}
+          核准並發送
         </Button>
         <Button variant="ghost" disabled={busy} onClick={onToggleEdit}>{editing ? '收起' : '改'}</Button>
         <Button

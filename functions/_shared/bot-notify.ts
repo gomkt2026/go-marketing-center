@@ -173,10 +173,13 @@ export async function notifyProduceWork(env: Env, brandId: string, item: {
   });
 }
 
+const headline = (brandName: string, kind: string) => `${brandName}｜${kind}`;
+
 export async function notifyReviewDraft(env: Env, item: PendingItem): Promise<void> {
-  if (item.status !== 'pending' || item.kind !== 'post') return;
+  if (item.status !== 'pending' || (item.kind !== 'post' && item.kind !== 'seo_article')) return;
   const brand = await brandInfo(env, item.brandId);
   if (!brand) return;
+  const kind = item.kind === 'seo_article' ? '文章審核' : '文章審核';
   const media = item.media.map((row, index) => ({
     order: index + 1,
     kind: row.kind === 'video' ? 'video' : 'image',
@@ -189,6 +192,7 @@ export async function notifyReviewDraft(env: Env, item: PendingItem): Promise<vo
     versionKey: String(item.revision),
     payload: {
       event: 'review_draft',
+      headline: headline(brand.name, kind),
       brand: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
@@ -202,7 +206,61 @@ export async function notifyReviewDraft(env: Env, item: PendingItem): Promise<vo
       scheduledLabel: taipei(item.scheduledAt),
       media,
       dryRun: Boolean(item.payload?.dryRun),
-      instruction: '請把品牌、文案、圖片或影片、平台和預定時間拿給使用者看。使用者決定後，帶這個 revision 呼叫核准、修改或退件。內容若已改過，舊 revision 不能核准。',
+      instruction: `${headline(brand.name, kind)}。請把品牌、文案、圖片或影片、平台和預定時間拿給使用者看。使用者決定後，帶這個 revision 呼叫核准、修改或退件。回覆使用者也要標示品牌。內容若已改過，舊 revision 不能核准。`,
+    },
+  });
+}
+
+export async function notifyReplyReview(env: Env, brandId: string, reply: {
+  id: string; username: string | null; text: string | null; replyText: string; permalink: string | null;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const title = headline(brand.name, '留言審核');
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: reply.id,
+    versionKey: '1',
+    payload: {
+      event: 'reply_review',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      replyId: reply.id,
+      username: reply.username,
+      text: reply.text,
+      replyText: reply.replyText,
+      permalink: reply.permalink,
+      instruction: `${title}。請把原文和回覆拿給使用者看。使用者同意後呼叫 approve_threads_reply，Go 會直接發送。同一則只發一次。回覆使用者也要標示品牌。`,
+    },
+  });
+}
+
+export async function notifyVideoReview(env: Env, brandId: string, video: {
+  id: string; title: string; caption: string | null; videoUrl: string | null; revision: number;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const title = headline(brand.name, '影片審核');
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: video.id,
+    versionKey: String(video.revision),
+    payload: {
+      event: 'video_review',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      videoId: video.id,
+      revision: video.revision,
+      title: video.title,
+      caption: video.caption,
+      videoUrl: video.videoUrl,
+      instruction: `${title}。請把影片拿給使用者看。使用者決定後呼叫 approve_video_output 或 return_video_output，並帶 revision。回覆使用者也要標示品牌。`,
     },
   });
 }

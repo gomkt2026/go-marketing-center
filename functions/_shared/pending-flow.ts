@@ -385,7 +385,7 @@ export async function decidePending(
     /** 審核的人看到的版本。沒帶就不檢查，帶了就必須是現在這一版。 */
     revision?: number;
   },
-): Promise<{ ok: boolean; error?: string; item?: PendingItem; scheduledAt?: string }> {
+): Promise<{ ok: boolean; error?: string; item?: PendingItem; scheduledAt?: string; sendState?: string; sendLabel?: string }> {
   await ensurePendingSchema(env);
   const sql = getSql(env);
   const rows = await sql`
@@ -534,7 +534,14 @@ export async function decidePending(
     decision: 'approve',
     scheduledAt,
   }).catch(() => false);
-  return { ok: true, item: mapPending(updated[0] as Record<string, unknown>), scheduledAt };
+  const waiting = Boolean(scheduledAt && Date.parse(scheduledAt) > Date.now() + 3 * 60_000);
+  return {
+    ok: true,
+    item: mapPending(updated[0] as Record<string, unknown>),
+    scheduledAt,
+    sendState: item.kind === 'seo_article' ? 'sent' : waiting ? 'waiting' : 'sending',
+    sendLabel: item.kind === 'seo_article' ? '已發送' : waiting ? '已核准，等待排程' : '已核准，發送中',
+  };
 }
 
 export async function cancelScheduledPost(

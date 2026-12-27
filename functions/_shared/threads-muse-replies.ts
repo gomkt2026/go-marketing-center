@@ -191,6 +191,11 @@ export async function ingestMuseReplyCandidates(
       if (rows.length) {
         inserted += 1;
         pending += 1;
+        const saved = rows[0] as { id: string };
+        const { notifyReplyReview } = await import('./bot-notify');
+        await notifyReplyReview(env, brandId, {
+          id: saved.id, username: c.username ?? null, text: c.text ?? null, replyText, permalink: c.permalink ?? null,
+        }).catch((e) => console.error('[review] 留言通知失敗', e));
       }
     } catch (e) {
       errors.push(`${postId}: ${e instanceof Error ? e.message : '寫入失敗'}`);
@@ -233,7 +238,8 @@ export async function musePublishReply(
     LIMIT 1
   `;
   const status = (statusRows[0] as { status: string } | undefined)?.status;
-  if (status !== 'approved') return { ok: false, error: '這則還沒經 GO 核准，先不要發' };
+  if (status === 'replied') return { ok: false, error: '這則已經回覆過了' };
+  if (status !== 'approved' && status !== 'failed') return { ok: false, error: '這則還沒經 GO 核准，先不要發' };
 
   const result = await publishReplyTarget(env, { targetId, account });
   if (!result.ok) return { ok: false, error: result.error };
@@ -272,8 +278,8 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
       patrol_daily_count = COALESCE(${input.patrolDailyCount != null ? count : null}, patrol_daily_count),
       patrol_times = COALESCE(${times}::text[], patrol_times),
       patrol_keywords = COALESCE(${keywords}::text[], patrol_keywords),
-      reply_daily_cap = COALESCE(${input.replyDailyCap != null ? Math.max(1, Math.min(50, Math.round(input.replyDailyCap))) : null}, reply_daily_cap),
-      reply_hourly_cap = COALESCE(${input.replyHourlyCap != null ? Math.max(1, Math.min(20, Math.round(input.replyHourlyCap))) : null}, reply_hourly_cap)
+      reply_daily_cap = COALESCE(${input.replyDailyCap != null ? Math.max(0, Math.min(999, Math.round(input.replyDailyCap))) : null}, reply_daily_cap),
+      reply_hourly_cap = COALESCE(${input.replyHourlyCap != null ? Math.max(0, Math.min(999, Math.round(input.replyHourlyCap))) : null}, reply_hourly_cap)
     WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary
   `;
 }

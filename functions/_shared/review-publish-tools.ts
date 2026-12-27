@@ -115,7 +115,7 @@ export async function approveAndSchedulePost(
   });
   await cacheDelete(env, cacheKeys.workspace(resolved.brandSlug));
   if (!result.ok) return { ok: false as const, error: result.error ?? '核准失敗' };
-  return { ok: true as const, brandSlug: resolved.brandSlug, scheduledAt: result.scheduledAt, item: result.item };
+  return { ok: true as const, brandSlug: resolved.brandSlug, scheduledAt: result.scheduledAt, sendLabel: result.sendLabel, item: result.item };
 }
 
 export async function rejectOrRevisePost(

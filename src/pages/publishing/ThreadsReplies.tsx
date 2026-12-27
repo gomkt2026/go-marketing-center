@@ -17,10 +17,10 @@ const TABS: { id: string; label: string }[] = [
 ];
 
 const statusTone: Record<ThreadsReplyStatus, BadgeTone> = {
-  pending: 'accent', approved: 'accent', replied: 'primary', skipped: 'default', failed: 'danger',
+  pending: 'accent', approved: 'accent', sending: 'accent', replied: 'primary', skipped: 'default', failed: 'danger',
 };
 const statusLabel: Record<ThreadsReplyStatus, string> = {
-  pending: '待審核', approved: '已核准', replied: '已回覆', skipped: '已略過', failed: '發布失敗',
+  pending: '待審核', approved: '已核准，尚未發送', sending: '已核准，發送中', replied: '已發送', skipped: '已略過', failed: '發送失敗',
 };
 
 function checkTone(ok: boolean | null): BadgeTone {
@@ -50,7 +50,7 @@ export function ThreadsReplies() {
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
 
-  const capReached = !!data && (data.replied1h >= data.replyHourlyCap || data.replied24h >= data.replyDailyCap);
+  const capReached = !!data && ((data.replyHourlyCap > 0 && data.replied1h >= data.replyHourlyCap) || (data.replyDailyCap > 0 && data.replied24h >= data.replyDailyCap));
 
   async function scanNow() {
     if (!slug) return;
@@ -150,6 +150,21 @@ export function ThreadsReplies() {
     }
   }
 
+  async function sendNow(target: ThreadsReplyTarget) {
+    if (!slug) return;
+    setBusyId(target.id);
+    setMessage(null);
+    try {
+      const res = await api.actThreadReply(slug, { id: target.id, action: 'send' });
+      setMessage(`已發送${res.permalink ? ` ${res.permalink}` : ''}`);
+      reload();
+    } catch (e) {
+      setMessage(`發送失敗：${e instanceof Error ? e.message : '未知錯誤'}`);
+    } finally {
+      setBusyId(null);
+    }
+  }
+
   async function act(target: ThreadsReplyTarget, action: 'approve' | 'skip', replyText?: string) {
     if (!slug) return;
     setBusyId(target.id);
@@ -157,7 +172,7 @@ export function ThreadsReplies() {
     try {
       const res = await api.actThreadReply(slug, { id: target.id, action, replyText });
       setMessage(action === 'approve'
-        ? (res.status === 'approved' ? (res.detail ?? '已核准，等 Muse 發出') : `已發布回覆${res.permalink ? `:${res.permalink}` : ''}`)
+        ? (res.status === 'replied' ? `已發送${res.permalink ? ` ${res.permalink}` : ''}` : (res.detail ?? '已核准，發送中'))
         : '已略過這則貼文');
       setEditingId(null);
       reload();
@@ -269,7 +284,7 @@ export function ThreadsReplies() {
         ))}
         {data && (
           <span style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginLeft: 'auto' }}>
-            本小時 {data.replied1h}/{data.replyHourlyCap} · 近 24 小時 {data.replied24h}/{data.replyDailyCap}
+            本小時 {data.replied1h}/{data.replyHourlyCap > 0 ? data.replyHourlyCap : '不限制'} · 近 24 小時 {data.replied24h}/{data.replyDailyCap > 0 ? data.replyDailyCap : '不限制'}
           </span>
         )}
         <Button variant="secondary" disabled={scanning} onClick={() => void scanNow()}>
@@ -577,6 +592,16 @@ export function ThreadsReplies() {
                 {t.errorMessage && (
                   <p style={{ fontSize: 12, color: '#B85454', marginBottom: 8 }}>錯誤:{t.errorMessage}</p>
                 )}
+                {t.status === 'failed' && (
+                  <Button variant="secondary" disabled={busy || capReached} onClick={() => void sendNow(t)}>重試</Button>
+                )}
+
+                {t.status === 'approved' && (
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <Button variant="primary" disabled={busy || capReached} onClick={() => void sendNow(t)}>立即發送</Button>
+                    <Button variant="ghost" disabled={busy} onClick={() => void act(t, 'skip')}>略過</Button>
+                  </div>
+                )}
 
                 {(t.status === 'pending' || t.status === 'failed') && t.replyText != null && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -590,7 +615,7 @@ export function ThreadsReplies() {
                     ) : (
                       <>
                         <Button variant="primary" disabled={busy || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve')}>
-                          {busy ? '處理中...' : data.canPatrol ? '核准，等目前執行端發出' : '核准並發布'}
+                          {busy ? '處理中...' : '核准並發送'}
                         </Button>
                         <Button
                           variant="ghost"

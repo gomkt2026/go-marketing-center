@@ -30,7 +30,7 @@ import { toClientError } from '../../../_shared/openai';
 //   POST { id, action: 'approve' | 'skip', replyText? }
 // ============================================================================
 
-const LIST_STATUSES = ['pending', 'approved', 'replied', 'skipped', 'failed'];
+const LIST_STATUSES = ['pending', 'approved', 'sending', 'replied', 'skipped', 'failed'];
 
 function autoReplyBlockReason(params: {
   hasAccount: boolean;
@@ -59,7 +59,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
   await ensureMusePatrolSchema(context.env);
   const sql = getSql(context.env);
-  const pendingStatuses = ['pending', 'approved'];
+  const pendingStatuses = ['pending', 'approved', 'sending'];
   const rows = status === 'all'
     ? await sql`
         SELECT * FROM threads_reply_targets
@@ -382,8 +382,31 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     });
   }
 
+  if (body.action === 'send' && body.id) {
+    const sql = getSql(context.env);
+    const rows = await sql`
+      SELECT id, status FROM threads_reply_targets
+      WHERE id = ${body.id}::uuid AND brand_id = ${brand.id}::uuid
+      LIMIT 1
+    `;
+    const target = rows[0] as { id: string; status: string } | undefined;
+    if (!target) return error('找不到這則回覆目標', 404);
+    if (target.status === 'replied') return error('這則已經發布過了', 400);
+    if (target.status !== 'approved' && target.status !== 'failed') return error('這則還沒核准，不能發送', 400);
+    const account = await getThreadsAccount(context.env, brand.id);
+    const quota = await getReplyQuotaState(context.env, brand.id);
+    const capIssue = replyQuotaIssue({
+      replied1h: quota.replied1h, replied24h: quota.replied24h,
+      hourlyCap: account?.replyHourlyCap ?? 5, dailyCap: account?.replyDailyCap ?? 15,
+    });
+    if (capIssue) return error(`已達上限。${capIssue}`, 429);
+    const sent = await publishReplyTarget(context.env, { targetId: target.id, reviewedByUserId: auth.id });
+    if (!sent.ok) return error(sent.error ?? '發布失敗', sent.blocked ? 409 : 500);
+    return json({ ok: true, status: 'replied', permalink: sent.replyPermalink ?? null, repliedAt: new Date().toISOString() });
+  }
+
   if (!body.id || !body.action || !['approve', 'skip'].includes(body.action)) {
-    return error('需要 id 與 action(approve / skip / scan / set-auto-reply / demo-reply / generate-reply)', 400);
+    return error('需要 id 與 action(approve / skip / send / scan / set-auto-reply / demo-reply / generate-reply)', 400);
   }
 
   const sql = getSql(context.env);
@@ -413,15 +436,6 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return json({ ok: true, status: 'skipped' });
   }
 
-  const muse = await getMuseReplyConnector(context.env, brand.id);
-  if (muse) {
-    const approved = await approveReplyForMuse(context.env, {
-      brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
-    });
-    if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
-    return json({ ok: true, status: 'approved', detail: '已核准，等目前執行端發出' });
-  }
-
   const account = await getThreadsAccount(context.env, brand.id);
   const quota = await getReplyQuotaState(context.env, brand.id);
   const capIssue = replyQuotaIssue({
@@ -430,7 +444,13 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     hourlyCap: account?.replyHourlyCap ?? 5,
     dailyCap: account?.replyDailyCap ?? 15,
   });
-  if (capIssue) return error(`已達上限。${capIssue}`, 429);
+  if (capIssue) {
+    const approved = await approveReplyForMuse(context.env, {
+      brandId: brand.id, targetId: target.id, userId: auth.id, replyText: body.replyText,
+    });
+    if (!approved.ok) return error(approved.error ?? '核准失敗', 400);
+    return json({ ok: true, status: 'approved', detail: `已核准，但已達回覆上限，還沒發送。${capIssue}` });
+  }
 
   const result = await publishReplyTarget(context.env, {
     targetId: target.id,
@@ -438,5 +458,5 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     replyTextOverride: body.replyText?.trim() || undefined,
   });
   if (!result.ok) return error(result.error ?? '發布失敗', result.blocked ? 409 : 500);
-  return json({ ok: true, status: 'replied', permalink: result.replyPermalink ?? null });
+  return json({ ok: true, status: 'replied', permalink: result.replyPermalink ?? null, sendLabel: '已發送' });
 };

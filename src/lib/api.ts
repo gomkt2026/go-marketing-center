@@ -576,6 +576,7 @@ export const api = {
       contents: import('@/types').ContentListItem[];
       counts?: Record<string, number>;
       platformCounts?: Record<string, number>;
+      publish?: PublishOptions | null;
     }>(`/api/brands/${slug}/contents${suffix}`, { timeoutMs: WORKSPACE_TIMEOUT_MS });
   },
 
@@ -624,8 +625,8 @@ export const api = {
   runSeoAudit: (slug: string) =>
     request<import('@/types').SeoReportPayload>(`/api/brands/${slug}/seo`, { method: 'POST' }),
 
-  reviewContent: (contentId: string, body: { action: string; comment?: string; contentVersionId?: string }) =>
-    request<{ ok: boolean; status: string }>(`/api/contents/${contentId}/review`, {
+  reviewContent: (contentId: string, body: { action: string; comment?: string; contentVersionId?: string; scheduledAt?: string }) =>
+    request<{ ok: boolean; status: string; scheduledAt?: string | null }>(`/api/contents/${contentId}/review`, {
       method: 'POST',
       body: JSON.stringify(body),
     }),
@@ -2066,29 +2067,24 @@ export interface BufferSettings {
 
 export interface PublishChannelSwitchPreview {
   publishChannel: 'go' | 'buffer';
-  unpublishedGoJobs: number;
-  unpublishedBufferItems: number;
+  unpublished: Array<{ id: string; platform: SocialPlatform; title: string; scheduledAt: string }>;
   publishingNow: number;
+  goAccounts: PublishConnection['accounts'];
+  blockers: string[];
 }
 
+const bufferPost = <T>(slug: string, body: Record<string, unknown>) =>
+  request<T>(`/api/brands/${slug}/buffer`, { method: 'POST', body: JSON.stringify(body), timeoutMs: 60_000 });
+
 export const bufferApi = {
-  get: (slug: string) => request<{ settings: BufferSettings; queue: unknown[]; switchPreview: PublishChannelSwitchPreview }>(`/api/brands/${slug}/buffer`),
-  saveKey: (slug: string, apiKey: string) =>
-    request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
-      method: 'POST', body: JSON.stringify({ action: 'save_key', apiKey }),
-    }),
-  refresh: (slug: string) =>
-    request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
-      method: 'POST', body: JSON.stringify({ action: 'refresh' }),
-    }),
-  clearKey: (slug: string) =>
-    request<{ settings: BufferSettings }>(`/api/brands/${slug}/buffer`, {
-      method: 'POST', body: JSON.stringify({ action: 'clear_key' }),
-    }),
-  switchChannel: (slug: string, publishChannel: 'go' | 'buffer') =>
-    request<{ settings: BufferSettings; switchPreview: PublishChannelSwitchPreview }>(`/api/brands/${slug}/buffer`, {
-      method: 'POST', body: JSON.stringify({ action: 'switch_channel', publishChannel }),
-    }),
+  get: (slug: string) => request<{ settings: BufferSettings; queue: unknown[]; switchPreview: PublishChannelSwitchPreview }>(`/api/brands/${slug}/buffer`, { timeoutMs: 60_000 }),
+  saveKey: (slug: string, apiKey: string) => bufferPost<{ settings: BufferSettings }>(slug, { action: 'save_key', apiKey }),
+  listChannels: (slug: string) => bufferPost<{ channels: BufferChannel[] }>(slug, { action: 'list_channels' }),
+  bindChannels: (slug: string, channelIds: string[]) => bufferPost<{ settings: BufferSettings }>(slug, { action: 'bind_channels', channelIds }),
+  refresh: (slug: string) => bufferPost<{ settings: BufferSettings }>(slug, { action: 'refresh' }),
+  clearKey: (slug: string) => bufferPost<{ settings: BufferSettings }>(slug, { action: 'clear_key' }),
+  switchChannel: (slug: string, publishChannel: 'go' | 'buffer', reschedule: boolean) =>
+    bufferPost<{ settings: BufferSettings; moved: number; switchPreview: PublishChannelSwitchPreview }>(slug, { action: 'switch_channel', publishChannel, reschedule }),
 };
 
 export const agentsApi = {
@@ -2255,6 +2251,12 @@ export const weeklyPlanApi = {
   generate: (slug: string) => request<WeeklyPlan>(`/api/brands/${slug}/weekly-plan`, { method: 'POST', timeoutMs: 90_000 }),
 };
 
+/** 核准時要知道的事：現在用哪種方式發、各平台能不能發、建議排在什麼時候。 */
+export interface PublishOptions {
+  channel: 'go' | 'buffer';
+  platforms: Record<SocialPlatform, { ready: boolean; account: string | null; reason: string | null; suggestedAt: string }>;
+}
+
 export interface PendingConfirmation {
   id: string;
   kind: 'post' | 'seo_article' | 'reply';
@@ -2264,12 +2266,18 @@ export interface PendingConfirmation {
   body: string;
   media: Array<{ url: string; kind?: string }>;
   scheduledAt: string | null;
+  createdAt?: string;
+  platforms?: string[];
+  hashtags?: string[];
+  payload?: { dryRun?: boolean };
 }
 
 export const pendingApi = {
-  list: (slug: string) => request<{ items: PendingConfirmation[] }>(`/api/brands/${slug}/pending`),
-  decide: (slug: string, pendingId: string, decision: 'approve' | 'reject' | 'revise', comment?: string) =>
-    request(`/api/brands/${slug}/pending`, { method: 'POST', body: JSON.stringify({ pendingId, decision, comment }) }),
+  list: (slug: string) => request<{ items: PendingConfirmation[]; publish?: PublishOptions }>(`/api/brands/${slug}/pending`),
+  decide: (slug: string, pendingId: string, decision: 'approve' | 'reject' | 'revise', extra: { comment?: string; scheduledAt?: string } = {}) =>
+    request<{ ok: boolean; scheduledAt?: string }>(`/api/brands/${slug}/pending`, {
+      method: 'POST', body: JSON.stringify({ pendingId, decision, ...extra }), timeoutMs: 60_000,
+    }),
   cancel: (slug: string, jobId: string) =>
     request(`/api/brands/${slug}/pending`, { method: 'POST', body: JSON.stringify({ jobId }) }),
   createTest: (slug: string) =>

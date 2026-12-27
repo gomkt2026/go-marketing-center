@@ -43,6 +43,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     ? sql`
         SELECT c.id, c.campaign_id, c.content_type, c.target_platform, c.title, c.status, c.updated_at, c.created_at,
                c.generation_prompt_meta->>'source' AS source,
+               c.generation_prompt_meta->>'slotAt' AS slot_at,
                v.id AS version_id, v.version_number,
                EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'image') AS has_image,
                EXISTS (SELECT 1 FROM content_assets a WHERE a.content_version_id = v.id AND a.asset_type = 'video') AS has_video
@@ -53,7 +54,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         ) v ON true
         WHERE c.brand_id = ${brand.id}::uuid AND c.status IN ('pending_review', 'needs_revision')
         ORDER BY c.updated_at DESC
-        LIMIT 200
+        LIMIT 400
       `
     : status === 'approved'
     ? sql`
@@ -130,7 +131,13 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     if (isWebsiteRow(row)) platformCounts.seo += 1;
   }
 
-  return json({ contents, counts, platformCounts });
+  let publish = null;
+  if (reviewQueue) {
+    const { getPublishOptions } = await import('../../../_shared/publish-channel');
+    publish = await getPublishOptions(context.env, brand.id);
+  }
+
+  return json({ contents, counts, platformCounts, publish });
   } catch (e) {
     return failLoad('contents', e);
   }

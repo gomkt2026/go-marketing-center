@@ -265,46 +265,48 @@ function publishAt(requested?: string | null): string {
 
 async function promotePost(env: Env, item: PendingItem): Promise<{ contentId: string; scheduledAt: string }> {
   const sql = getSql(env);
-  const platform = item.platform || 'threads';
+  const { getPlatformReadiness, isSocialPlatform } = await import('./publish-channel');
+  const wanted = (item.platform && item.platform !== 'all' ? [item.platform] : item.platforms).filter(isSocialPlatform);
+  const platforms = wanted.length ? [...new Set(wanted)] : ['facebook', 'instagram', 'threads'] as const;
+  const { platforms: readiness } = await getPlatformReadiness(env, item.brandId, 'go');
+  const problems = platforms.flatMap((platform) => readiness[platform].reason ?? []);
+  if (problems.length) throw new Error(problems.join('；'));
+  if (platforms.includes('instagram') && !item.media.some((media) => media.url)) throw new Error('Instagram 貼文需要圖片或影片');
+
   const title = item.title || item.body.split('\n')[0].slice(0, 40);
   const scheduledAt = publishAt(item.scheduledAt);
-  const contentRows = await sql`
-    INSERT INTO contents (
-      brand_id, content_type, target_platform, title, status, source_agent, generation_prompt_meta
-    ) VALUES (
-      ${item.brandId}::uuid,
-      ${platform === 'instagram' ? 'image' : 'article'},
-      ${platform},
-      ${title},
-      'scheduled',
-      ${item.submittedByAgent},
-      ${JSON.stringify({ source: 'approved_flow', pendingId: item.id, clientKey: item.clientKey })}::jsonb
-    ) RETURNING id
-  `;
-  const contentId = (contentRows[0] as { id: string }).id;
-  const versionRows = await sql`
-    INSERT INTO content_versions (content_id, version_number, body, hashtags, cta)
-    VALUES (${contentId}::uuid, 1, ${item.body}, ${JSON.stringify(item.hashtags)}::jsonb, '')
-    RETURNING id
-  `;
-  const versionId = (versionRows[0] as { id: string }).id;
-  for (const media of item.media) {
-    if (!media.url) continue;
-    await sql`
-      INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
-      VALUES (
-        ${versionId}::uuid,
-        ${media.kind === 'video' ? 'video' : 'image'},
-        ${media.url},
-        ${JSON.stringify({ source: 'approved_flow' })}::jsonb
+  const variants = Array.isArray(item.payload.variants) ? item.payload.variants as PlatformVariant[] : [];
+  const meta = JSON.stringify({ source: 'approved_flow', pendingId: item.id, clientKey: item.clientKey });
+  const media = JSON.stringify(item.media.filter((row) => row.url).map((row) => ({
+    url: row.url, kind: row.kind === 'video' ? 'video' : 'image',
+  })));
+  let firstId = '';
+  for (const platform of platforms) {
+    const variant = variants.find((row) => row.platform === platform);
+    const rows = await sql`
+      WITH c AS (
+        INSERT INTO contents (brand_id, content_type, target_platform, title, status, source_agent, generation_prompt_meta)
+        VALUES (
+          ${item.brandId}::uuid, ${platform === 'instagram' ? 'image' : 'article'}, ${platform}, ${title},
+          'scheduled', ${item.submittedByAgent}, ${meta}::jsonb
+        )
+        RETURNING id
+      ), v AS (
+        INSERT INTO content_versions (content_id, version_number, body, hashtags, cta)
+        SELECT id, 1, ${variant?.body || item.body}, ${JSON.stringify(variant?.hashtags ?? item.hashtags)}::jsonb, '' FROM c
+        RETURNING id, content_id
+      ), a AS (
+        INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
+        SELECT v.id, (m->>'kind')::asset_type, m->>'url', '{"source":"approved_flow"}'::jsonb
+        FROM v, jsonb_array_elements(${media}::jsonb) m
       )
+      INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)
+      SELECT v.content_id, v.id, ${platform}::publishing_platform, 'scheduled', ${scheduledAt}::timestamptz FROM v
+      RETURNING content_id
     `;
+    firstId ||= (rows[0] as { content_id: string }).content_id;
   }
-  await sql`
-    INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)
-    VALUES (${contentId}::uuid, ${versionId}::uuid, ${platform}, 'scheduled', ${scheduledAt})
-  `;
-  return { contentId, scheduledAt };
+  return { contentId: firstId, scheduledAt };
 }
 
 async function promoteSeo(env: Env, item: PendingItem): Promise<{ contentId: string; scheduledAt: string }> {
@@ -332,6 +334,8 @@ export async function decidePending(
     decision: 'approve' | 'reject' | 'revise';
     decidedBy: string;
     comment?: string;
+    /** 審稿時改過的預計時間 */
+    scheduledAt?: string;
   },
 ): Promise<{ ok: boolean; error?: string; item?: PendingItem; scheduledAt?: string }> {
   await ensurePendingSchema(env);
@@ -393,6 +397,10 @@ export async function decidePending(
     RETURNING *
   `;
   if (!claimed[0]) return { ok: false, error: '這篇已經確認過，不能再審一次' };
+  if (params.scheduledAt && Number.isFinite(Date.parse(params.scheduledAt))) {
+    item.scheduledAt = new Date(params.scheduledAt).toISOString();
+    await sql`UPDATE pending_confirmations SET scheduled_at = ${item.scheduledAt}::timestamptz WHERE id = ${item.id}::uuid`;
+  }
   if (item.kind === 'post') {
     try {
       const channel = await brandPublishChannel(env, item.brandId);

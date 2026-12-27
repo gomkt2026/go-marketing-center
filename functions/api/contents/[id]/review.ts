@@ -30,9 +30,14 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     action?: string;
     comment?: string;
     contentVersionId?: string;
+    /** 核准時一起排程；沒帶就只核准，不排程 */
+    scheduledAt?: string;
   };
 
   if (!body.action) return error('action is required', 400);
+
+  const scheduledAt = body.action === 'approve' && body.scheduledAt ? new Date(body.scheduledAt) : null;
+  if (scheduledAt && Number.isNaN(scheduledAt.getTime())) return error('預計時間格式不對', 400);
 
   const pool = new Pool({ connectionString: getConnectionString(context.env) });
   const client = await pool.connect();
@@ -57,7 +62,26 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const brandRes = await client.query('SELECT slug FROM brands WHERE id = $1', [content.brand_id]);
     if (brandRes.rows[0]?.slug === 'homigo' && ['approve', 'modify'].includes(body.action ?? '')) {
       await client.query('ROLLBACK');
-      return error('Homigo 舊稿已停用，請改走總覽待確認', 400);
+      return error('Homigo 舊稿已停用，請到待審處理新送來的稿', 400);
+    }
+
+    if (scheduledAt) {
+      const { getPlatformReadiness, isSocialPlatform } = await import('../../../_shared/publish-channel');
+      const problem = !isSocialPlatform(content.target_platform) ? '這篇不是社群貼文，不能排程'
+        : ['scheduled', 'published'].includes(content.status) ? '這篇已經排程或發布過了'
+          : (await getPlatformReadiness(context.env, content.brand_id)).platforms[content.target_platform as 'facebook'].reason;
+      if (problem) {
+        await client.query('ROLLBACK');
+        return error(problem, 409);
+      }
+    }
+    if (['unschedule', 'reject', 'return', 'modify', 'postpone', 'regenerate'].includes(body.action)) {
+      const { cancelBufferForContent } = await import('../../../_shared/buffer-publish');
+      const cancelled = await cancelBufferForContent(context.env, content.brand_id, contentId);
+      if (!cancelled.ok) {
+        await client.query('ROLLBACK');
+        return error(cancelled.error ?? '取消排程失敗', 409);
+      }
     }
 
     let versionId = body.contentVersionId ?? null;
@@ -67,6 +91,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         [contentId],
       );
       versionId = vRes.rows[0]?.id ?? null;
+    }
+
+    if (scheduledAt && content.target_platform === 'instagram') {
+      const media = await client.query(
+        "SELECT 1 FROM content_assets WHERE content_version_id = $1 AND asset_type::text IN ('image', 'video') LIMIT 1",
+        [versionId],
+      );
+      if (!media.rows.length) {
+        await client.query('ROLLBACK');
+        return error('Instagram 貼文需要圖片或影片，請先請 AI 重寫補圖', 409);
+      }
     }
 
     const reviewAction = body.action === 'unschedule' ? 'return' : body.action;
@@ -82,7 +117,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       ],
     );
 
-    const nextStatus = STATUS_MAP[body.action] ?? content.status;
+    const nextStatus = scheduledAt ? 'scheduled' : STATUS_MAP[body.action] ?? content.status;
     await client.query(
       'UPDATE contents SET status = $1, updated_at = now() WHERE id = $2',
       [nextStatus, contentId],
@@ -96,7 +131,28 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       );
     }
 
+    let when: string | null = null;
+    if (scheduledAt) {
+      when = new Date(Math.max(scheduledAt.getTime(), Date.now() + 5 * 60_000)).toISOString();
+      await client.query(
+        `INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)
+         VALUES ($1, $2, $3, 'scheduled', $4)`,
+        [contentId, versionId, content.target_platform, when],
+      );
+    }
+
     await client.query('COMMIT');
+
+    if (when) {
+      // 用 Buffer 的品牌馬上轉進 Buffer；這裡失敗時，排程程式下一輪會再轉一次。
+      context.waitUntil((async () => {
+        const { routeGoJobsToBuffer } = await import('../../../_shared/publish-channel');
+        const { refillBufferQueue } = await import('../../../_shared/buffer-publish');
+        if (await routeGoJobsToBuffer(context.env, content.brand_id)) await refillBufferQueue(context.env, content.brand_id);
+      })().catch((e) => console.error('[buffer] 核准後轉送失敗', e)));
+    }
+    const { cacheDelete, cacheKeys } = await import('../../../_shared/cache');
+    await cacheDelete(context.env, cacheKeys.workspace(brandRes.rows[0]?.slug ?? ''));
 
     const activityAction = body.action === 'approve' ? 'content.approved'
       : body.action === 'reject' ? 'content.rejected' : 'content.reviewed';
@@ -108,10 +164,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       action: activityAction,
       entityType: 'content',
       entityId: contentId,
-      afterState: { status: nextStatus, reviewId: reviewRes.rows[0].id },
+      afterState: { status: nextStatus, reviewId: reviewRes.rows[0].id, scheduledAt: when },
     });
 
-    return json({ ok: true, status: nextStatus, review: reviewRes.rows[0] });
+    return json({ ok: true, status: nextStatus, scheduledAt: when, review: reviewRes.rows[0] });
   } catch (e) {
     await client.query('ROLLBACK');
     return error(e instanceof Error ? e.message : 'Review failed', 500);

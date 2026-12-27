@@ -26,7 +26,7 @@ const DecisionCenter = lazyPage(() => import('@/pages/decision/DecisionCenter'),
 const CollaborationList = lazyPage(() => import('@/pages/collaboration/CollaborationList'), 'CollaborationList');
 const EcosystemSchedule = lazyPage(() => import('@/pages/collaboration/EcosystemSchedule'), 'EcosystemSchedule');
 const Campaigns = lazyPage(() => import('@/pages/campaign/Campaigns'), 'Campaigns');
-const ContentCenter = lazyPage(() => import('@/pages/content/ContentCenter'), 'ContentCenter');
+const ReviewCenter = lazyPage(() => import('@/pages/content/ReviewCenter'), 'ReviewCenter');
 const Podcast = lazyPage(() => import('@/pages/podcast/Podcast'), 'Podcast');
 const BrandPodcast = lazyPage(() => import('@/pages/podcast/Podcast'), 'BrandPodcast');
 const Shorts = lazyPage(() => import('@/pages/shorts/Shorts'), 'Shorts');
@@ -79,7 +79,6 @@ const AdminTools = lazyPage(() => import('@/pages/admin/AdminTools'), 'AdminTool
 const AiConnect = lazyPage(() => import('@/pages/settings/AiConnect'), 'AiConnect');
 const NotificationSettings = lazyPage(() => import('@/pages/settings/Settings'), 'NotificationSettings');
 const PatrolSettings = lazyPage(() => import('@/pages/publishing/PatrolSettings'), 'PatrolSettings');
-const HomigoReview = lazyPage(() => import('@/pages/content/PendingConfirmations'), 'HomigoReview');
 const AgentConsole = lazyPage(() => import('@/pages/agents/AgentConsole'), 'AgentConsole');
 const BrandSettingsCenter = lazyPage(() => import('@/pages/brand/BrandSettingsCenter'), 'BrandSettingsCenter');
 const WebsiteWorkbench = lazyPage(() => import('@/pages/website/WebsiteWorkbench'), 'WebsiteWorkbench');
@@ -113,12 +112,6 @@ function AdminOnly({ children }: { children: ReactNode }) {
 function RetiredEditor() {
   const { brand } = useParams();
   return <Navigate to={brand ? `/${brand}/contents` : '/home'} replace />;
-}
-
-/** Homigo 的稿由執行端送來，審核資料和其他品牌不同；入口都是「待審」。 */
-function ReviewPage() {
-  const { brand } = useParams();
-  return brand === 'homigo' ? <HomigoReview /> : <ContentCenter />;
 }
 
 /** AI 連接器併進「連接我的 AI」；沒有品牌的帳號仍可在原網址管理金鑰。 */
@@ -164,7 +157,7 @@ function AppRoutes() {
         <Route path="/:brand/campaigns" element={<Campaigns />} />
         <Route path="/:brand/events" element={<EventList />} />
         <Route path="/:brand/events/:id" element={<EventDetail />} />
-        <Route path="/:brand/contents" element={<ReviewPage />} />
+        <Route path="/:brand/contents" element={<ReviewCenter />} />
         <Route path="/:brand/shorts" element={<Shorts />} />
         <Route path="/:brand/tutorials" element={<HomigoTutorials />} />
         <Route path="/:brand/publishing" element={<Publishing />} />

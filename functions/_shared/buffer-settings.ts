@@ -2,8 +2,7 @@ import type { Env } from './env';
 import { getSql } from './db';
 import { decryptToken, encryptToken } from './crypto';
 import { fetchBufferChannels, fetchBufferOrganizations, type BufferChannel } from './buffer-client';
-import { brandPublishChannel, ensureBufferSchema } from './buffer-schema';
-import { logActivity } from './activity';
+import { ensureBufferSchema } from './buffer-schema';
 
 export interface BufferSettingsPublic {
   keySet: boolean;
@@ -61,6 +60,27 @@ export async function loadBufferApiKey(env: Env, brandId: string): Promise<strin
   return decryptToken(env, enc);
 }
 
+/** 保留使用者選過的帳號。整個品牌都還沒選過時，才把只有一個可選的平台自動帶入，其餘留給使用者選。 */
+export function keepChosenChannels(available: BufferChannel[], chosen: BufferChannel[]): BufferChannel[] {
+  return (['facebook', 'instagram', 'threads'] as const).flatMap((platform) => {
+    const options = available.filter((channel) => channel.platform === platform);
+    const before = chosen.find((channel) => channel.platform === platform);
+    const kept = before && options.find((channel) => channel.channelId === before.channelId);
+    if (kept) return [kept];
+    return !chosen.length && options.length === 1 ? [options[0]] : [];
+  });
+}
+
+/** 這把 Key 看得到的所有社群帳號。 */
+export async function listAvailableBufferChannels(env: Env, brandId: string): Promise<BufferChannel[]> {
+  const apiKey = await loadBufferApiKey(env, brandId);
+  if (!apiKey) return [];
+  const settings = await getBufferSettingsPublic(env, brandId);
+  const organizationId = settings.organizationId || (await fetchBufferOrganizations(apiKey))[0];
+  if (!organizationId) throw new Error('找不到 Buffer 組織');
+  return fetchBufferChannels(apiKey, organizationId);
+}
+
 export async function saveBufferApiKey(
   env: Env,
   brandId: string,
@@ -73,10 +93,7 @@ export async function saveBufferApiKey(
   if (!orgIds.length) throw new Error('這把 Key 找不到 Buffer 組織');
   const organizationId = orgIds[0];
   const channels = await fetchBufferChannels(trimmed, organizationId);
-  const bound = (['facebook', 'instagram', 'threads'] as const).flatMap((platform) => {
-    const match = channels.find((channel) => channel.platform === platform);
-    return match ? [match] : [];
-  });
+  const bound = keepChosenChannels(channels, (await getBufferSettingsPublic(env, brandId)).channels);
   const sql = getSql(env);
   const enc = await encryptToken(env, trimmed);
   await sql`
@@ -107,10 +124,7 @@ export async function refreshBufferChannels(env: Env, brandId: string): Promise<
     const organizationId = current.organizationId || (await fetchBufferOrganizations(apiKey))[0];
     if (!organizationId) throw new Error('找不到 Buffer 組織');
     const channels = await fetchBufferChannels(apiKey, organizationId);
-    const bound = (['facebook', 'instagram', 'threads'] as const).flatMap((platform) => {
-      const match = channels.find((channel) => channel.platform === platform);
-      return match ? [match] : [];
-    });
+    const bound = keepChosenChannels(channels, current.channels);
     const sql = getSql(env);
     await sql`
       UPDATE brand_buffer_settings
@@ -122,7 +136,7 @@ export async function refreshBufferChannels(env: Env, brandId: string): Promise<
     const message = e instanceof Error ? e.message : 'Buffer 連線失敗';
     await getSql(env)`
       UPDATE brand_buffer_settings
-      SET key_status = 'invalid', last_checked_at = now(), last_error = ${message}, updated_at = now()
+      SET key_status = CASE WHEN ${message.includes('無效')} THEN 'invalid' ELSE key_status END, last_checked_at = now(), last_error = ${message}, updated_at = now()
       WHERE brand_id = ${brandId}::uuid
     `;
     throw e;
@@ -133,9 +147,19 @@ export async function refreshBufferChannels(env: Env, brandId: string): Promise<
 export async function bindBufferChannels(
   env: Env,
   brandId: string,
-  channels: BufferChannel[],
+  channelIds: string[],
 ): Promise<BufferSettingsPublic> {
   await ensureBufferSchema(env);
+  const available = await listAvailableBufferChannels(env, brandId);
+  const channels = [...new Set(channelIds)].map((id) => {
+    const found = available.find((channel) => channel.channelId === id);
+    if (!found) throw new Error('選到的帳號不在這把 Buffer Key 裡，請重新整理帳號清單');
+    return found;
+  });
+  if (new Set(channels.map((channel) => channel.platform)).size !== channels.length) {
+    throw new Error('每個平台只能選一個帳號');
+  }
+  if (!channels.length) throw new Error('請至少選一個帳號');
   const sql = getSql(env);
   await sql`
     UPDATE brand_buffer_settings
@@ -153,97 +177,5 @@ export async function clearBufferApiKey(env: Env, brandId: string): Promise<Buff
     SET api_key_enc = NULL, api_key_set_at = NULL, key_status = 'unset', last_error = NULL, updated_at = now()
     WHERE brand_id = ${brandId}::uuid
   `;
-  return getBufferSettingsPublic(env, brandId);
-}
-
-export interface PublishChannelSwitchPreview {
-  publishChannel: 'go' | 'buffer';
-  unpublishedGoJobs: number;
-  unpublishedBufferItems: number;
-  publishingNow: number;
-}
-
-export async function getPublishChannelSwitchPreview(env: Env, brandId: string): Promise<PublishChannelSwitchPreview> {
-  await ensureBufferSchema(env);
-  const sql = getSql(env);
-  const [goRows, bufferRows, publishingRows] = await Promise.all([
-    sql`
-      SELECT count(*)::int AS n
-      FROM publishing_jobs pj
-      JOIN contents c ON c.id = pj.content_id
-      WHERE c.brand_id = ${brandId}::uuid
-        AND pj.platform::text IN ('facebook', 'instagram', 'threads')
-        AND pj.status IN ('queued', 'scheduled')
-    `,
-    sql`
-      SELECT count(*)::int AS n
-      FROM buffer_publish_queue
-      WHERE brand_id = ${brandId}::uuid
-        AND status IN ('queued', 'pushed_to_buffer', 'failed')
-    `,
-    sql`
-      SELECT (
-        (SELECT count(*) FROM publishing_jobs pj
-          JOIN contents c ON c.id = pj.content_id
-          WHERE c.brand_id = ${brandId}::uuid
-            AND pj.platform::text IN ('facebook', 'instagram', 'threads')
-            AND pj.status = 'publishing')
-        +
-        (SELECT count(*) FROM buffer_publish_queue
-          WHERE brand_id = ${brandId}::uuid AND status = 'pushed_to_buffer')
-      )::int AS n
-    `,
-  ]);
-  return {
-    publishChannel: await brandPublishChannel(env, brandId),
-    unpublishedGoJobs: Number((goRows[0] as { n?: number } | undefined)?.n ?? 0),
-    unpublishedBufferItems: Number((bufferRows[0] as { n?: number } | undefined)?.n ?? 0),
-    publishingNow: Number((publishingRows[0] as { n?: number } | undefined)?.n ?? 0),
-  };
-}
-
-export async function switchPublishChannel(
-  env: Env,
-  brandId: string,
-  nextChannel: 'go' | 'buffer',
-  actorUserId: string,
-): Promise<BufferSettingsPublic> {
-  await ensureBufferSchema(env);
-  const current = await brandPublishChannel(env, brandId);
-  if (current === nextChannel) return getBufferSettingsPublic(env, brandId);
-
-  const preview = await getPublishChannelSwitchPreview(env, brandId);
-  if (preview.publishingNow > 0) {
-    throw new Error('目前有貼文正在發送，請等它完成後再切換發文方式');
-  }
-  if (current === 'go' && preview.unpublishedGoJobs > 0) {
-    throw new Error(`還有 ${preview.unpublishedGoJobs} 篇 Go 直發排程尚未發出。請先取消這些排程，再切換發文方式`);
-  }
-  if (current === 'buffer' && preview.unpublishedBufferItems > 0) {
-    throw new Error(`還有 ${preview.unpublishedBufferItems} 篇 Buffer 排程尚未完成。請先取消這些排程，再切換發文方式`);
-  }
-
-  if (nextChannel === 'buffer') {
-    const settings = await getBufferSettingsPublic(env, brandId);
-    if (!settings.keySet || settings.keyStatus !== 'valid') {
-      throw new Error('請先儲存並確認 Buffer Key 有效，再切到 Buffer 發文');
-    }
-    if (!settings.channels.length) {
-      throw new Error('請先綁定至少一個 Buffer 頻道，再切到 Buffer 發文');
-    }
-  }
-
-  const sql = getSql(env);
-  await sql`UPDATE brands SET publish_channel = ${nextChannel}, updated_at = now() WHERE id = ${brandId}::uuid`;
-  await logActivity(env, {
-    brandId,
-    actorType: 'user',
-    actorUserId,
-    action: 'brand.publish_channel_changed',
-    entityType: 'brand',
-    entityId: brandId,
-    beforeState: { publishChannel: current },
-    afterState: { publishChannel: nextChannel },
-  });
   return getBufferSettingsPublic(env, brandId);
 }

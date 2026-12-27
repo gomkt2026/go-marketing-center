@@ -156,7 +156,7 @@ export function ThreadsDesk({
             <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', marginTop: 4 }}>
               {showPatrol && !showPosts
                 ? '海巡時段、關鍵字與上限在海巡設定。這裡只審 Muse 送回的回覆。'
-                : '每檔主題與到期安全網在發文時段。'}
+                : '稿件要核准才會發。要排整週的內容請到行程表，偏好的時段在發文時段。'}
               {' '}
               <Link to={`/${slug}/${showPatrol && !showPosts ? 'patrol' : 'posting-times'}`}>去調整</Link>
             </p>

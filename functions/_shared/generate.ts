@@ -1759,3 +1759,25 @@ export async function findEcosystemAgent(env: Env): Promise<string | null> {
   `;
   return rows.length ? (rows[0] as { id: string }).id : null;
 }
+
+/** 行程上「多圖」的內頁：直式，一張一個重點，風格和封面同一套。 */
+export async function generatePlanSlide(env: Env, params: {
+  brandCtx: BrandContext; scene: string; headline: string; detail?: string; body: string;
+}): Promise<string> {
+  if (!usageActive()) {
+    return runWithUsage({ brandId: params.brandCtx.brandId, feature: 'plan_carousel' }, () => generatePlanSlide(env, params));
+  }
+  const { brandCtx } = params;
+  const pack = await loadBrandImagePromptPack(env, brandCtx.brandId, brandCtx.slug).catch(() => null);
+  const logo = await getBrandLogo(env, brandCtx.slug);
+  const prompt = buildSocialImagePrompt({
+    brandSlug: brandCtx.slug, scene: params.scene, imageStyle: 'design', landscape: false, hasLogo: !!logo, emptyBanner: true,
+    designStyle: pack?.designStyle, photoStyle: pack?.photoStyle,
+  });
+  const bytes = await finishPosterImage(env, await generateImage(env, { prompt, size: '1024x1536', quality: 'high' }), {
+    brandSlug: brandCtx.slug, landscape: false, headline: sanitizePosterHeadline(params.headline, params.body),
+    advantage: sanitizePosterAdvantage(params.detail, brandCtx.slug), body: params.body, logo,
+    logoPosition: brandCtx.slug === 'homigo' ? 'bottom-left' : 'bottom-right',
+  });
+  return putMedia(env, buildMediaKey(brandCtx.slug, 'jpg'), bytes, 'image/jpeg');
+}

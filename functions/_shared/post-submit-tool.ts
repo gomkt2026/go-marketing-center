@@ -3,7 +3,8 @@
 export const VIDEO_KINDS = ['short_drama', 'pain_point_video', 'repair_weekly', 'tutorial'];
 
 const PROPERTIES = {
-  client_key: { type: 'string', description: '這篇稿的固定編號，自己取。同一編號重送不會重複；被退回修改後，用同一編號送改好的版本。' },
+  schedule_item_id: { type: 'string', description: '交回行程上的工作時填 get_schedule 給的 id。平台和時間會照行程，client_key 不用填。臨時送審就不要填這欄。' },
+  client_key: { type: 'string', description: '臨時送審必填。這篇稿的固定編號，自己取。同一編號重送不會重複；被退回修改後，用同一編號送改好的版本。' },
   title: { type: 'string' },
   body: { type: 'string', description: '貼文內文。各平台要不同文案時，再填 facebook_body、instagram_body、threads_body。' },
   platforms: {
@@ -15,7 +16,7 @@ const PROPERTIES = {
   media: {
     type: 'array',
     maxItems: 20,
-    description: '圖片和影片，照陣列順序發。Facebook 最多 10 張圖或 1 支影片；圖和影片一起送時，Facebook 只放圖片。Instagram、Threads 可混放，最多 20 個。Instagram 一定要有圖片或影片。',
+    description: '新稿的圖片和影片直接依序放這裡，照陣列順序發，不用再呼叫 attach_post_media。Facebook 最多 10 張圖或 1 支影片；圖和影片一起送時，Facebook 只放圖片。Instagram、Threads 可混放，最多 20 個。Instagram 一定要有圖片或影片。',
     items: {
       type: 'object',
       properties: {
@@ -40,8 +41,8 @@ const PROPERTIES = {
 /** 品牌金鑰已經綁好品牌，不用再指定。 */
 export const SUBMIT_POST_TOOL = {
   name: 'submit_pending_post',
-  description: '把寫好的貼文送到 GO 待審，可一次放多張圖片和影片，並同時送 Facebook、Instagram、Threads。人核准之前不會發布。',
-  inputSchema: { type: 'object', properties: PROPERTIES, required: ['client_key', 'body'], additionalProperties: false },
+  description: '把寫好的貼文送到 GO 待審，可一次放多張圖片和影片，並同時送 Facebook、Instagram、Threads。人核准之前不會發布。也用來交回行程上領到的工作（填 schedule_item_id）。',
+  inputSchema: { type: 'object', properties: PROPERTIES, required: ['body'], additionalProperties: false },
 };
 
 /** 個人金鑰看得到多個品牌，一定要指定。 */
@@ -50,6 +51,6 @@ export const SUBMIT_POST_TOOL_WITH_BRAND = {
   inputSchema: {
     ...SUBMIT_POST_TOOL.inputSchema,
     properties: { brand: { type: 'string', description: '品牌 slug，例如 fixercowork' }, ...PROPERTIES },
-    required: ['brand', 'client_key', 'body'],
+    required: ['brand', 'body'],
   },
 };

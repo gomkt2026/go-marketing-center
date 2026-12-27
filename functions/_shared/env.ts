@@ -8,7 +8,9 @@ export interface Env {
   USE_HYPERDRIVE?: string;
   /** 熱路徑短 TTL 快取（workspace / desk / slots / brands） */
   CACHE?: KVNamespace;
-  /** scheduler 每品牌一則的產稿／發布佇列 */
+  /** 部署時寫入的 commit，只有排程 Worker 有 */
+  DEPLOY_COMMIT?: string;
+  /** scheduler 的週計畫／產稿／發布佇列 */
   BRAND_JOBS?: Queue<BrandJobMessage>;
   ADMIN_USERNAME: string;
   ADMIN_PASSWORD: string;

@@ -30,23 +30,28 @@ jobs:
       - name: 建置(含型別檢查)
         run: npm run build
 
-      # 不用 wrangler-action@v3:GitHub 已停用該 action 的 Node 20 runtime。
-      # Pages Function 發布偶發 Unknown internal error,失敗就重試。
+      # 專案的正式分支在 Cloudflare 設成 Ben，所以 --branch=Ben 才會更新正式站；main 只會變成預覽。
+      # Cloudflare 自己的 Git 整合也會同時建一份 main 預覽。兩邊撞在一起時，這裡的上傳會被併進預覽、
+      # 指令仍顯示成功，正式站卻沒有更新。所以上傳後一定要比對正式站的版本，不符就重傳。
       - name: 部署到 Cloudflare Pages
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          attempt=1
-          max=3
-          until npx wrangler pages deploy dist --project-name=go-marketing-center --branch=Ben --commit-dirty=true; do
-            if [ "$attempt" -ge "$max" ]; then
-              echo "Pages 部署連續失敗 ${max} 次"
-              exit 1
-            fi
-            echo "Cloudflare 暫時失敗,20 秒後重試 (${attempt}/${max})"
-            attempt=$((attempt + 1))
-            sleep 20
+          live() { curl -fsS --max-time 15 "https://go-marketing-center.pages.dev/version.json?t=$(date +%s%N)" 2>/dev/null | jq -r '.commit' 2>/dev/null || true; }
+          for attempt in 1 2 3 4; do
+            npx wrangler pages deploy dist --project-name=go-marketing-center --branch=Ben --commit-dirty=true || echo "上傳失敗"
+            for _ in $(seq 1 12); do
+              if [ "$(live)" = "$GITHUB_SHA" ]; then
+                echo "正式站已更新到 $GITHUB_SHA"
+                exit 0
+              fi
+              sleep 10
+            done
+            echo "::warning::第 ${attempt} 次上傳後，正式站還是 $(live)，重傳一次"
           done
+          npx wrangler pages deployment list --project-name=go-marketing-center --environment=production || true
+          echo "::error::正式站沒有更新到 $GITHUB_SHA"
+          exit 1
 
   deploy-scheduler:
     name: 部署排程 Worker
@@ -69,7 +74,15 @@ jobs:
         working-directory: workers/scheduler
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx wrangler deploy
+        run: |
+          npx wrangler deploy --var "DEPLOY_COMMIT:$GITHUB_SHA"
+          for _ in $(seq 1 12); do
+            now=$(curl -fsS --max-time 15 https://go-marketing-scheduler.gomkt2026.workers.dev/version | jq -r '.commit' || true)
+            if [ "$now" = "$GITHUB_SHA" ]; then echo "背景排程已更新到 $GITHUB_SHA"; exit 0; fi
+            sleep 5
+          done
+          echo "::error::背景排程沒有更新到 $GITHUB_SHA"
+          exit 1
 
   deploy-website-public:
     name: 部署官網自訂網域 Worker

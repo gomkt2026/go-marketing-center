@@ -35,15 +35,7 @@ GO Marketing Center（GO 行銷中心）是多品牌行銷作業系統：品牌�
 
 ### 自動化模式
 
-實際排程讀 `brands.automation_mode`，見 [functions/_shared/auto-post-brands.ts](../functions/_shared/auto-post-brands.ts)：
-
-| 模式 | 行為 |
-|---|---|
-| `off` | 不依時段自動產稿 |
-| `draft_only` | 依時段產稿，留在工作台 |
-| `auto` | 依時段產稿並進入發布流程 |
-
-資料庫讀不到時的後備：Homigo／TaskGo／Washgo 為 `auto`，和居家居為 `draft_only`。migration 078 也把這四個品牌寫成相同預設。
+依固定時段、新聞情報自動產稿已停用，所有品牌的內容都從統一行程產生（見 4.4）。`brands.automation_mode` 欄位保留，但不再決定要不要產稿或發布。
 
 審核 Agent 目前固定為 Grokbot（migration 082）。製圖 Agent 可選 `grokbot` 或 `muse`（`brands.media_agent`）。
 
@@ -74,7 +66,7 @@ flowchart TD
 1. **後台 SPA**：登入後打 `/api/*`，由 Pages Functions 讀寫 Neon。
 2. **公開頁**：官網首頁、活動報名、客服 widget、`/s/:brand/*` 等，多數不需 session。
 3. **MCP**：Muse、Grokbot、Cursor 等用 API 金鑰打 `/mcp`。
-4. **排程 Worker**：cron 產稿、補檔、發布、回收成效；重工作丟進 Queue，每品牌一則。
+4. **排程 Worker**：cron 產每週行程建議、照行程產稿、發布、回收成效；重工作丟進 Queue。
 
 媒體檔放 R2。熱路徑短快取放 KV。官網自訂網域由獨立 Worker 轉給主站，不持有資料庫密鑰。短影音 FFmpeg 在獨立渲染容器，不進 Pages Function。
 
@@ -126,7 +118,7 @@ Schema 基準是 [db/schema.sql](../db/schema.sql)。後續變更在 `db/migrati
 | `MEDIA` | R2 `go-marketing-media` | AI 產圖、素材、影片等媒體 |
 | `CACHE` | KV | workspace、desk、slots、品牌列表等熱路徑短 TTL |
 | `HYPERDRIVE` | Hyperdrive → Neon direct | 可選的資料庫連線加速 |
-| `BRAND_JOBS` | Queue `go-marketing-brand-jobs` | scheduler 每品牌產稿／發布工作 |
+| `BRAND_JOBS` | Queue `go-marketing-brand-jobs` | scheduler 的每週建議、照行程產稿、發布工作 |
 
 Pages 與 scheduler 共用 R2、KV、Hyperdrive。Queue 的 producer／consumer 在 scheduler。
 
@@ -135,7 +127,7 @@ Pages 與 scheduler 共用 R2、KV、Hyperdrive。Queue 的 producer／consumer 
 | 元件 | 位置 | 職責 |
 |---|---|---|
 | 主站 | Cloudflare Pages `go-marketing-center` | SPA + Functions API + `/mcp` + `/s/:brand` |
-| 排程 | [workers/scheduler](../workers/scheduler/wrangler.toml) | cron、Queue、產稿、發布、情報、成效、Podcast 逐字稿、晨會 |
+| 排程 | [workers/scheduler](../workers/scheduler/wrangler.toml) | cron、Queue、每週建議、照行程產稿、發布、情報、成效、Podcast 逐字稿、晨會 |
 | 官網自訂網域 | [workers/website-public](../workers/website-public/wrangler.toml) | 把 host／path 轉給主站 `/api/public/site` |
 | 短影音渲染 | [workers/video-renderer](../workers/video-renderer/README.md) | 讀 edit pack，輸出 preview／final mp4，回寫 `/api/video-jobs/:id/render-result` |
 
@@ -191,10 +183,10 @@ flowchart LR
 |---|---|---|---|
 | 儀表板 | 儀表板 | `/:brand/workspace` | 該品牌工作區總覽 |
 | ① 品牌智慧 | 品牌智慧 | `/:brand/intelligence` | 品牌知識、AI 問答、版本 |
-|  | 分頁 | `/:brand/brand-settings`、`/posting-times`、`/social` | 上線檢查、自動化、發文時段、直發帳號 |
+|  | 分頁 | `/:brand/brand-settings`、`/posting-times`、`/social` | 上線檢查、偏好的發文時段、直發帳號 |
 | ② 靈感 | 靈感 | `/:brand/inspire` | 靈感、時事 `/market`、熱門 `/trending` |
 | ③ 工作台 | 工作台 | `/:brand/contents` | 草稿、審閱、Threads 佇列 |
-| ④ 行程表 | 行程表 | `/:brand/schedule` | 週計畫與已排內容；發布紀錄 `/publishing` |
+| ④ 行程表 | 行程表 | `/:brand/schedule` | 每週建議、製作中、待審與已排內容；發布紀錄 `/publishing` |
 | ⑤ 官網 | 官網 | `/:brand/website` | Studio 編輯；SEO 長文 `/seo`、場域地圖 `/geo` |
 | ⑥ 客戶與客服 | 客服、活動 | `/:brand/help`、`/:brand/events` | 客服資料庫、報名；人脈 `/network` |
 | 成效 | 成效分析 | `/:brand/analytics` | 成效與持續學習 `/learning` |
@@ -204,9 +196,9 @@ flowchart LR
 
 ### 4.3 品牌上線流程
 
-1. **新增品牌**（設定 → 帳號與品牌）：選組織，預設自動化關閉。
+1. **新增品牌**（設定 → 帳號與品牌）：選組織。
 2. **品牌問答**（品牌智慧）：AI 逐題建立品牌卡，寫入品牌智慧、產圖風格、客服草稿。資料在 `brand_interviews`。
-3. **品牌設定中心**：檢查品牌智慧、產圖風格、發文管道、發文時段；設定 `automation_mode`；產生 Muse／Grokbot 金鑰與設定包。
+3. **品牌設定中心**：檢查品牌智慧、產圖風格、發文管道；產生 Muse／Grokbot 金鑰與設定包。
 4. **主控台**：看 Agent 狀態、派任務、處理待回覆。
 5. **官網工作台**：用品牌資料產 Studio 官網，或接外部官網（L0–L3）。
 
@@ -214,23 +206,25 @@ flowchart LR
 
 ```mermaid
 flowchart TD
-  Sources[時事素材週計畫MCP人工] --> Generate[生成內容]
+  Sources[品牌資料 成效 情報 外部AI 人工] --> Plan[品牌行程的建議]
+  Plan -->|採用| Generate[Go 產生 外部AI產生 現有素材]
   Generate --> Review[審閱]
   Review --> Schedule[排程]
   Schedule --> Publish[發布]
   Publish --> Insights[成效回收]
   Insights --> Learn[持續學習]
-  Learn -.-> Generate
+  Learn -.-> Plan
 ```
 
-1. **生成**：排程依 `brand_posting_slots` 提前約 1 小時產稿；也可由工作台、靈感、MCP `draft_post`、主控台任務觸發。
+1. **行程**：每個品牌只有一份，資料是 `pending_confirmations` 的一列，還沒交稿時 `status = revise`，進度在 `payload.plan.stage`（[plan-items.ts](../functions/_shared/plan-items.ts)）。台灣週五 10:00 到週日，排程替每個品牌產下一週建議（[weekly-plan.ts](../functions/_shared/weekly-plan.ts)），行程表也能手動產。外部 AI 用 MCP `get_schedule`、`suggest_schedule_item` 讀寫同一份。
+   使用者採用時選「Go 產生」（[plan-produce.ts](../functions/_shared/plan-produce.ts)）、「外部 AI 產生」（`claim_schedule_item` 領取，`submit_pending_post` 帶 `schedule_item_id` 交回）或「使用現有素材」。三種都回到同一列，`status` 變成 `pending`。工作台、靈感、MCP `draft_post`、主控台任務仍可手動產稿。
 2. **審閱**：內容進工作台。Grokbot 可領 `review` 任務並回報 `submit_review_decision`。人類仍可在後台批准、修改、退回。
 3. **排程**：通過的內容寫入 `publishing_jobs`，行程表可見。
 4. **發布**：品牌若已接 Buffer（`publish_channel = buffer`），核准後由 GO 呼叫該品牌 Buffer API 排程，一篇內容預設拆成 FB／IG／Threads 三則。尚未接 Buffer 的品牌才走舊的 GO 直發。Grok Bot 不持有 Buffer Key。細節見 [integrations/buffer/personal-api.md](integrations/buffer/personal-api.md)。
 5. **成效**：Buffer 品牌由 GO 每日把 Buffer 指標存回資料庫；舊直發品牌仍回收近 28 天 Insights，寫入 `performance_reports`。
 6. **學習**：產出 `learning_records` 建議。學習紀錄不直接改寫品牌核心知識。
 
-`draft_only` 品牌走產稿與審閱，內容留在工作台。`off` 品牌不進自動時段。
+建議和待審都沒有發布單，發布程式讀不到，所以不會自動發布。
 
 ### 4.5 官網
 
@@ -242,7 +236,7 @@ flowchart TD
 - 自訂網域：`go-marketing-website-public` 轉 `GET /api/public/site?host=&path=`
 - Renderer：[functions/_shared/website-render.ts](../functions/_shared/website-render.ts) 只吃快照
 - 動態區塊（最新文章、活動、媒體報導、AI 客服）輸出當下讀資料，發文後不必重發整站
-- SEO 長文：排程可輪流為 Homigo → TaskGo → Washgo 自動發布，寫入 `website_posts`
+- SEO 長文：自動輪流發布已停用。手動產生、核准後寫入 `website_posts`
 
 ### 4.6 公開面
 

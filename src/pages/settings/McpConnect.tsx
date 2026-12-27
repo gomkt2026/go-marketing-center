@@ -77,9 +77,10 @@ function singleBrandPrompt(brand: { name: string; slug: string } | null) {
     `加入這個 MCP 伺服器：${mcpUrl()}`,
     '請用標頭 x-api-key 帶我的 Go Marketing API Key。連線後用繁體中文，只根據 Go Marketing 資料回答，不要編造數字。',
     focus,
-    '可查接下來要發的行程、發文成效、市場情報，也可以討論想法。我要把照片或影片掛進某一篇貼文時，呼叫 attach_post_media，不要另開新稿，也不要說系統不能配圖。影片先呼叫 create_video_upload，上傳成功後用回傳的 asset id 再呼叫 attach_post_media。',
+    '可查接下來要發的行程、發文成效、市場情報，也可以討論想法。行程用 get_schedule 讀；你有想法時用 suggest_schedule_item 加成建議，等我採用。',
+    '行程上標 canClaim 的，是我交給你做的工作：先用 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇。',
     `我說「送審」時，呼叫 submit_pending_post${brand ? `，brand 填 ${brand.slug}` : ''}。platforms 可以一次選 facebook、instagram、threads；多張圖片和影片照順序放進 media。送出後把 pendingId 和 notes 告訴我。被退回時用同一個 client_key 重送。`,
-    '圖片用公開網址，或先呼叫 save_image_asset 拿 asset id；影片先呼叫 create_video_upload。',
+    '圖片用公開網址，或先呼叫 save_image_asset 拿 asset id；影片先呼叫 create_video_upload。新稿把 asset id 照順序放進 submit_pending_post 的 media。只有要補到已經存在的貼文時，才用 attach_post_media。',
     '只有我明確說要直接發或排程時，才可以呼叫 schedule_post 且 mode 設為 publish。沒說之前，一律送審。',
   ].join('\n');
 }
@@ -89,7 +90,8 @@ function portfolioPrompt() {
     `加入這個 MCP 伺服器：${mcpUrl()}`,
     '請用標頭 x-api-key 帶我的 Go Marketing API Key。連線後用繁體中文，只根據 Go Marketing 資料回答，不要編造數字。',
     '你是 TaskGo、Homigo、Washgo 的總和助理。用 get_portfolio 看三個品牌的行程、待審、近 7 日成效與下一檔。和居家居不在這份總覽裡。',
-    '寫入、產稿、存素材時必須指名 brand，只能是 taskgo、homigo 或 washgo。把照片或影片掛到已有貼文用 attach_post_media，不要另開新稿。我說「送審」時用 submit_pending_post，也要指名 brand。',
+    '寫入、產稿、存素材時必須指名 brand，只能是 taskgo、homigo 或 washgo。我說「送審」時用 submit_pending_post，圖片和影片照順序放進 media；只有要補到已經存在的貼文時才用 attach_post_media。',
+    '每個品牌一份行程：用 get_schedule 讀，用 suggest_schedule_item 加建議。標 canClaim 的工作先 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回。',
     '只有我明確說要發或排程，而且指名品牌時，才可以呼叫 schedule_post 且 mode 設為 publish。',
   ].join('\n');
 }

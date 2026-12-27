@@ -89,7 +89,6 @@ function EcosystemXAccountPanel({ collaborationId }: { collaborationId: string }
               {acc.accountName && <div>帳號名稱:{acc.accountName}</div>}
               {acc.externalId && <div>X handle:@{acc.externalId}</div>}
               {acc.hasToken && <div>Access Token:{acc.tokenMasked}{acc.hasRefreshToken ? '(已存 refresh token)' : '(缺 refresh token,無法自動續期)'}</div>}
-              {acc.autoPublish && <div>🚀 排程自動發布:已開啟</div>}
               {acc.notes && <div style={{ color: 'var(--color-text-muted)', fontSize: 12 }}>{acc.notes}</div>}
             </div>
           )}
@@ -126,8 +125,7 @@ function EcosystemXAccountPanel({ collaborationId }: { collaborationId: string }
             <input style={inputStyle} type="password" value={form.refreshToken} onChange={(e) => setForm((f) => ({ ...f, refreshToken: e.target.value }))} />
           </label>
           <label style={{ fontSize: 12.5, display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-            <input type="checkbox" checked={form.autoPublish} onChange={(e) => setForm((f) => ({ ...f, autoPublish: e.target.checked }))} />
-            排程自動發布(每週 2-3 則英文貼文/Thread 直接透過 API 發布,不經人工審核;需已填入有效 token)
+            X 貼文的自動產稿已停用。已經有的稿仍可在行程裡核准後發布。
           </label>
           <div style={{ display: 'flex', gap: 8 }}>
             <Button variant="primary" disabled={busy} onClick={() => void save()}>{busy ? '儲存中...' : '儲存'}</Button>

@@ -5,6 +5,8 @@ import { getSql } from '../../../_shared/db';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { logActivity } from '../../../_shared/activity';
 import { listPublishEntries } from '../../../_shared/publish-log';
+import { listPlanEntries } from '../../../_shared/plan-items';
+import { lastWeeklyRun, weekStartOf } from '../../../_shared/weekly-plan';
 import { json, error, failLoad } from '../../../_shared/response';
 import { cacheDelete, cacheKeys } from '../../../_shared/cache';
 
@@ -34,7 +36,7 @@ async function kickBuffer(env: Env, brandId: string): Promise<void> {
 const DEFAULT_RANGE_BEFORE_MS = 3 * 24 * 60 * 60 * 1000;
 const DEFAULT_RANGE_AFTER_MS = 4 * 24 * 60 * 60 * 1000;
 
-// 行程表:Go 排程單和 Buffer 佇列一起列,已取消的不列(到發布紀錄看)
+// 行程表:Go 排程單、Buffer 佇列,加上還沒核准的建議、製作中和待審。已取消的不列(到發布紀錄看)
 // 預設區間為「今天前 3 天 ~ 後 4 天」,前端可帶 ?from=&to=(ISO)自訂週期
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
@@ -50,8 +52,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const from = url.searchParams.get('from') ?? new Date(now - DEFAULT_RANGE_BEFORE_MS).toISOString();
   const to = url.searchParams.get('to') ?? new Date(now + DEFAULT_RANGE_AFTER_MS).toISOString();
 
-  const { items } = await listPublishEntries(context.env, { brandIds: [brand.id], from, to, order: 'asc', limit: 500 });
-  return json({ items, from, to });
+  const [{ items }, plan, weeklyRun] = await Promise.all([
+    listPublishEntries(context.env, { brandIds: [brand.id], from, to, order: 'asc', limit: 500 }),
+    listPlanEntries(context.env, brand.id, from, to),
+    lastWeeklyRun(context.env, brand.id, weekStartOf(Date.parse(from))),
+  ]);
+  return json({ items, plan: plan.items, unscheduled: plan.unscheduled, weeklyRun, from, to });
   } catch (e) {
     return failLoad('schedule', e);
   }

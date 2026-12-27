@@ -208,10 +208,10 @@ export function nameplates(plan: OfficePlan, ctx: {
     ? `還有 ${unpublished.length} 集沒上架。下一題：${plan.podcastTopic}`
     : `沒有待上架。下一題可以聊：${plan.podcastTopic}`;
   const publishTask = !ctx.autoPublish
-    ? '總開關關著，這班不發出去'
+    ? '這班的方向不套用到產稿'
     : ctx.quiet
-      ? '方向先記下，早上八點才發'
-      : '通過檢查的稿直接排進發布';
+      ? '方向先記下，早上八點才套用'
+      : '方向套用中，稿件核准後才發';
   const imageTheme = plan.imageBrief || bySlug[plan.imageSlug]?.theme || '這一班的題';
   return [
     { key: 'taskgo', status: 'done', task: `這一班只寫：${bySlug.taskgo?.theme ?? ''}` },

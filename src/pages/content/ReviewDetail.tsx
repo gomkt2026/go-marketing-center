@@ -167,7 +167,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
           {item.website ? <Badge>官網文章</Badge> : item.platforms.map((p) => <Badge key={p}>{PLATFORM_LABEL[p] ?? p}</Badge>)}
           {item.status === 'needs_revision' && <Badge tone="accent">等修改</Badge>}
           {item.status === 'published' && <Badge tone="success">已發布</Badge>}
-          {item.pending && !dryRun && <Badge tone="primary">AI 送審</Badge>}
+          {item.pending && !dryRun && <Badge tone="primary">送審稿</Badge>}
           {dryRun && <Badge tone="accent">測試稿</Badge>}
         </div>
         <h2 style={{ fontSize: 18, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{item.title}</h2>

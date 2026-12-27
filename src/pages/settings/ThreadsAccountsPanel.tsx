@@ -173,7 +173,7 @@ function AccountSettings({ slug, account, busy, onSave, onCancel }: {
     <div style={{ display: 'grid', gap: 10, maxWidth: 560 }}>
       <label style={{ fontSize: 12.5, display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
         <input type="checkbox" checked={form.autoPublish} onChange={(e) => setForm((f) => ({ ...f, autoPublish: e.target.checked }))} />
-        <span>到期安全網(每天六檔先到待審;勾選後到期還沒人審仍會自動發出)</span>
+        <span>允許連接的 AI 直接排程發布。只有你在對話裡明確說要發時才會用，而且不經過待審。關閉時一律進待審</span>
       </label>
       <label style={{ fontSize: 12.5, display: 'flex', gap: 8, alignItems: 'flex-start', cursor: 'pointer' }}>
         <input type="checkbox" checked={form.autoReply} onChange={(e) => setForm((f) => ({ ...f, autoReply: e.target.checked }))} />

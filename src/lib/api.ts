@@ -1,7 +1,7 @@
 import type { User, AIAgent } from '@/types';
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public data?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
   }
@@ -29,7 +29,7 @@ async function requestOnce<T>(path: string, init: RequestOpts | undefined, timeo
       const msg = (data as { error?: string }).error
         || (res.status >= 500 ? `伺服器錯誤（${res.status}），請再試一次` : res.statusText)
         || `請求失敗（${res.status}）`;
-      throw new ApiError(res.status, msg);
+      throw new ApiError(res.status, msg, data as Record<string, unknown>);
     }
     return data as T;
   } catch (e) {
@@ -655,7 +655,10 @@ export const api = {
     if (params?.from) qs.set('from', params.from);
     if (params?.to) qs.set('to', params.to);
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
-    return request<{ items: import('@/types').PublishEntry[]; from: string; to: string }>(
+    return request<{
+      items: import('@/types').PublishEntry[]; plan?: import('@/types').PlanEntry[]; unscheduled?: number;
+      weeklyRun?: { at: string; ok: boolean; created: number | null; summary: string | null } | null; from: string; to: string;
+    }>(
       `/api/brands/${slug}/schedule${suffix}`,
       { timeoutMs: WORKSPACE_TIMEOUT_MS },
     );
@@ -2259,26 +2262,50 @@ export const websiteApi = {
   seoCheckExternal: (slug: string, url: string) => websitePost<{ checks: SeoCheck[] }>(slug, { action: 'seo_check_external', url }),
 };
 
-export interface WeeklyPlanItem {
-  day: string;
-  time: string;
-  platform: 'threads' | 'facebook' | 'instagram';
-  pillar: string;
-  format: string;
-  topic: string;
-  hook: string;
-  cta: string;
-  why: string;
+export interface PlanFields {
+  title?: string;
+  at?: string;
+  platforms?: string[];
+  format?: string;
+  note?: string;
+  /** 看過撞期或重複的提醒，還是要放 */
+  force?: boolean;
 }
 
-export interface WeeklyPlan {
-  summary: string;
-  outliers: { title: string; platform: string; multiple: number }[];
-  items: WeeklyPlanItem[];
-}
+export interface PostMediaItem { id: string; name: string; kind: 'image' | 'video'; url: string }
 
-export const weeklyPlanApi = {
-  generate: (slug: string) => request<WeeklyPlan>(`/api/brands/${slug}/weekly-plan`, { method: 'POST', timeoutMs: 90_000 }),
+const planPost = <T>(slug: string, body: Record<string, unknown>, timeoutMs?: number) => (
+  request<T>(`/api/brands/${slug}/plan`, { method: 'POST', body: JSON.stringify(body), timeoutMs })
+);
+
+/** 品牌行程：建議、採用、用現有素材做一篇。做出來的內容最多到待審。 */
+export const planApi = {
+  generate: (slug: string, weekStart: string) => (
+    planPost<{ weekKey: string; created: number; summary: string }>(slug, { action: 'generate', weekStart }, 150_000)
+  ),
+  create: (slug: string, fields: PlanFields) => planPost<{ id: string }>(slug, { action: 'create', ...fields }),
+  update: (slug: string, id: string, fields: PlanFields) => planPost<{ id: string }>(slug, { action: 'update', id, ...fields }),
+  remove: (slug: string, id: string) => planPost(slug, { action: 'remove', id }),
+  takeBack: (slug: string, id: string) => planPost(slug, { action: 'take_back', id }),
+  adopt: (slug: string, mode: import('@/types').PlanMode, which: { ids: string[] } | { from: string; to: string }) => (
+    planPost<{ adopted: string[]; skipped: Array<{ id: string; title: string; reason: string }> }>(slug, { action: 'adopt', mode, ...which })
+  ),
+  writeCopy: (slug: string, fields: PlanFields & { mediaNames?: string }) => (
+    planPost<{ body: string; hashtags: string[] }>(slug, { action: 'write_copy', ...fields }, 90_000)
+  ),
+  compose: (slug: string, fields: PlanFields & { id?: string; body: string; hashtags: string[]; assetIds: string[]; videoKind?: string }) => (
+    planPost<{ id: string; notes?: string[] }>(slug, { action: 'compose', ...fields }, 60_000)
+  ),
+  media: (slug: string) => request<{ items: PostMediaItem[] }>(`/api/brands/${slug}/post-media`),
+  /** 大影片要傳比較久，不套一般的逾時 */
+  uploadMedia: async (slug: string, file: File): Promise<PostMediaItem> => {
+    const res = await fetch(`/api/brands/${slug}/post-media?name=${encodeURIComponent(file.name)}`, {
+      method: 'POST', credentials: 'include', headers: { 'Content-Type': file.type }, body: file,
+    });
+    const data = await res.json().catch(() => ({})) as { item?: PostMediaItem; error?: string };
+    if (!res.ok || !data.item) throw new ApiError(res.status, data.error ?? '上傳沒有成功，請再試一次');
+    return data.item;
+  },
 };
 
 /** 核准時要知道的事：現在用哪種方式發、各平台能不能發、建議排在什麼時候。 */

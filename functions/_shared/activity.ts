@@ -125,5 +125,13 @@ export const ACTION_LABELS: Record<string, string> = {
   'seo.audit': '執行官網 SEO 健檢',
   'seo.auto_started': '開始自動官網長文',
   'seo.auto_published': '自動發布官網長文',
+  'plan.weekly_started': '開始產生每週行程建議',
+  'plan.weekly_done': '產生每週行程建議',
+  'plan.weekly_failed': '每週行程建議沒有產生成功',
+  'plan.item_created': '新增行程',
+  'plan.item_updated': '修改行程',
+  'plan.item_removed': '刪除行程',
+  'plan.adopted': '採用行程建議',
+  'plan.submitted': '用現有素材送審',
   'seo.auto_failed': '自動官網長文未發布',
 };

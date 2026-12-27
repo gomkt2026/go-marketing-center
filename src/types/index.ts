@@ -171,7 +171,7 @@ export interface BrandWorkspacePayload {
     percent: number;
     nextSlot: { platform: string; hourTw: number; slotKind: string } | null;
   };
-  /** content：Go 的稿；submitted：AI 送審的稿；video：剪好的影片成品 */
+  /** content：Go 的稿；submitted：送審的稿；video：剪好的影片成品 */
   pendingItems: Array<{ id: string; title: string | null; source: 'content' | 'submitted' | 'video'; platforms: string[] }>;
   upcomingItems?: Array<{ id: string; title: string | null; platform: string; channel: 'go' | 'buffer'; scheduledAt: string | null }>;
   failedItems: Array<{ id: string; title: string | null; platform: string; channel?: 'go' | 'buffer'; scheduledAt: string | null; lastLogDetail: string | null }>;
@@ -886,6 +886,33 @@ export interface PublishEntry {
   url: string | null;
   problem: string | null;
   publishedByName: string | null;
+}
+
+export type PlanFormat = 'text' | 'image' | 'carousel' | 'video';
+export type PlanMode = 'go' | 'external' | 'existing';
+
+/** 行程上還沒核准的：建議、等產出、製作中、待審。不會自動發布。 */
+export interface PlanEntry {
+  id: string;
+  source: 'plan' | 'submitted' | 'content';
+  stage: 'suggested' | 'assigned' | 'working' | 'failed' | 'review' | 'revise' | 'expired';
+  mode: PlanMode | null;
+  origin: 'weekly' | 'external' | 'manual' | null;
+  format: PlanFormat | null;
+  title: string;
+  platforms: string[];
+  at: string;
+  reason: string | null;
+  pillar: string | null;
+  hook: string | null;
+  cta: string | null;
+  note: string | null;
+  edited: boolean;
+  by: 'go' | 'user' | 'external' | null;
+  claimedAt: string | null;
+  error: string | null;
+  feedback: string | null;
+  body: string | null;
 }
 
 /**

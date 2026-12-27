@@ -748,7 +748,7 @@ export function Office({ view = false, room = 'go' }: { view?: boolean; room?: '
           </button>
           {room === 'bbbox' ? <span>草稿留著</span> : (
             <button type="button" className={`office-switch${data?.autoPublish === false ? ' is-off' : ''}`} onClick={() => void toggle()} disabled={!data || switchBusy}>
-              {data?.autoPublish === false ? '自動發文關著' : '自動發文開著'}
+              {data?.autoPublish === false ? '晨會方向不套用' : '晨會方向套用中'}
             </button>
           )}
         </div>}

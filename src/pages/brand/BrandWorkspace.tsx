@@ -199,16 +199,6 @@ export function BrandWorkspace() {
             <span>收藏 {Number(data.last28?.saves ?? 0).toLocaleString()}</span>
           </div>
         </Card>
-        <Card>
-          <ChartCard title="今日時段覆蓋">
-            <DonutChart
-              value={data.slotCoverage?.filled ?? 0}
-              total={data.slotCoverage?.expected || 1}
-              label={`${data.slotCoverage?.filled ?? 0}/${data.slotCoverage?.expected ?? 0} 檔`}
-              color={CHART.accent}
-            />
-          </ChartCard>
-        </Card>
       </div>
 
       <UsageStrip usage={usageQuery.data ?? undefined} />

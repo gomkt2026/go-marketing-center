@@ -190,7 +190,7 @@ export function EcosystemSchedule() {
                           {isPending && (
                             <div style={{ marginTop: 8 }}>
                               <p style={{ fontSize: 11.5, color: 'var(--color-text-muted)' }}>
-                                這篇還沒有排入發布,審核沒問題後可以直接核准,下一個 30 分鐘 tick 會自動發布到 X。
+                                這篇還沒有排入發布,審核沒問題後可以直接核准,10 分鐘內會發布到 X。
                               </p>
                               <button
                                 onClick={(e) => { e.stopPropagation(); void withBusy(item.contentId, () => api.approveCollaborationContent(id, item.contentId).then(() => {})); }}

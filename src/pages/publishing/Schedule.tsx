@@ -1,17 +1,22 @@
 import { useMemo, useState } from 'react';
-import { useParams, Navigate, Link } from 'react-router-dom';
+import { useParams, Navigate, Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
+import { useAuth } from '@/context/AuthContext';
 import { useBrand } from '@/context/BrandContext';
-import { api } from '@/lib/api';
+import { api, planApi } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
-import { WeeklyPlanPanel } from '@/pages/publishing/WeeklyPlanPanel';
+import { formatTaipei } from '@/lib/time';
+import { PlanDetail } from '@/pages/publishing/PlanDetail';
+import { FORMAT_NAME, MODE_NAME, stageOf } from '@/pages/publishing/plan-entry';
 import { PublishDetail } from '@/pages/publishing/PublishDetail';
 import { PLATFORM_NAME, statusOf, titleOf } from '@/pages/publishing/publish-entry';
-import type { PublishEntry } from '@/types';
+import type { PlanEntry, PlanMode, PublishEntry } from '@/types';
 
 const DAY = 86_400_000;
-const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+const WEEKDAYS = ['一', '二', '三', '四', '五', '六', '日'];
+/** 最多先排到四週後 */
+const MAX_AHEAD = 4;
 const PLATFORMS = ['all', 'facebook', 'instagram', 'threads', 'website'];
 const SHORT_METHOD: Record<PublishEntry['method'], string> = {
   go: 'Go', buffer: 'Buffer', agent: '代發', manual: '人工', website: 'Go',
@@ -20,6 +25,13 @@ const SHORT_METHOD: Record<PublishEntry['method'], string> = {
 /** 台灣日期，例如 2026-12-27 */
 const dayOf = (time: number) => new Date(time + 8 * 3600_000).toISOString().slice(0, 10);
 const startOf = (day: string) => Date.parse(`${day}T00:00:00+08:00`);
+const mondayOf = (day: string, offset: number) => {
+  const base = startOf(day);
+  return base - ((new Date(base + 8 * 3600_000).getUTCDay() + 6) % 7) * DAY + offset * 7 * DAY;
+};
+const rangeOf = (monday: number) => ({ from: new Date(monday).toISOString(), to: new Date(monday + 7 * DAY).toISOString() });
+
+type Cell = { at: string; post: PublishEntry; plan?: undefined } | { at: string; plan: PlanEntry; post?: undefined };
 const clock = (iso: string) => new Date(Date.parse(iso) + 8 * 3600_000).toISOString().slice(11, 16);
 
 export function Schedule() {
@@ -36,16 +48,21 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
   const [platform, setPlatform] = useState('all');
   const [picked, setPicked] = useState(today); // 手機一次只看一天
   const [open, setOpen] = useState<PublishEntry | null>(null);
+  const [planOpen, setPlanOpen] = useState<PlanEntry | 'new' | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const { user } = useAuth();
+  const navigate = useNavigate();
+  const canEdit = user?.role !== 'viewer';
 
   const days = useMemo(() => {
-    const base = startOf(today);
-    const sunday = base - new Date(base + 8 * 3600_000).getUTCDay() * DAY + weekOffset * 7 * DAY;
-    return Array.from({ length: 7 }, (_, i) => dayOf(sunday + i * DAY));
+    const monday = mondayOf(today, weekOffset);
+    return Array.from({ length: 7 }, (_, i) => dayOf(monday + i * DAY));
   }, [today, weekOffset]);
 
   const { data, error, loading, reload } = useAsyncData(
-    () => api.schedule(slug, { from: new Date(startOf(days[0])).toISOString(), to: new Date(startOf(days[6]) + DAY).toISOString() }),
+    () => api.schedule(slug, rangeOf(startOf(days[0]))),
     [slug, days[0]],
   );
 
@@ -53,26 +70,89 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
     setWeekOffset(offset);
     setPicked(offset === 0 ? today : dayOf(startOf(picked) + (offset - weekOffset) * 7 * DAY));
     setNotice(null);
+    setProblem(null);
+  };
+
+  const replaceable = (plan: PlanEntry[] | undefined) => (plan ?? []).filter((p) => p.stage === 'suggested' && p.origin === 'weekly' && !p.edited).length;
+
+  /** 看本週或以前時，產的是下一週，產完直接帶過去看 */
+  async function generate() {
+    const target = Math.max(1, weekOffset);
+    const monday = mondayOf(today, target);
+    setBusy('generate');
+    setNotice(null);
+    setProblem(null);
+    try {
+      const old = replaceable(target === weekOffset ? data?.plan : (await api.schedule(slug, rangeOf(monday))).plan);
+      if (old && !window.confirm(`${label(dayOf(monday))} 那一週有 ${old} 篇還沒採用的建議，會換成新的。你改過或採用的會保留。要繼續嗎？`)) return;
+      const res = await planApi.generate(slug, dayOf(monday));
+      if (target === weekOffset) reload();
+      else goWeek(target);
+      setNotice(`已排出 ${res.created} 篇建議。${res.summary}`);
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : '建議沒有產生，請再試一次');
+      if (target === weekOffset) reload();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function adoptWeek(mode: PlanMode) {
+    const extra = mode === 'go' ? 'Go 會陸續產出，完成後送待審。' : mode === 'external' ? '會開放給你連接的 AI 領取。' : '之後逐篇放素材。';
+    if (!window.confirm(`這一週 ${suggested} 篇建議都用「${MODE_NAME[mode]}」？${extra}`)) return;
+    setBusy(mode);
+    setNotice(null);
+    setProblem(null);
+    try {
+      const res = await planApi.adopt(slug, mode, rangeOf(startOf(days[0])));
+      setNotice(`已採用 ${res.adopted.length} 篇，用「${MODE_NAME[mode]}」。${res.skipped.length ? `略過 ${res.skipped.length} 篇：${res.skipped.map((s) => `「${s.title}」${s.reason}`).join('；')}` : ''}`);
+      reload();
+    } catch (e) {
+      setProblem(e instanceof Error ? e.message : '沒有採用成功，請再試一次');
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const openPlan = (plan: PlanEntry) => {
+    setNotice(null);
+    if (plan.stage === 'review' || plan.source === 'content') navigate(`/${slug}/contents?id=${plan.id}`);
+    else setPlanOpen(plan);
   };
 
   const byDay = useMemo(() => {
-    const map = new Map<string, PublishEntry[]>();
-    for (const item of data?.items ?? []) {
-      if (platform !== 'all' && item.platform !== platform) continue;
-      const day = dayOf(Date.parse(item.at));
-      map.set(day, [...(map.get(day) ?? []), item]);
+    const map = new Map<string, Cell[]>();
+    const cells: Cell[] = [
+      ...(data?.items ?? []).filter((item) => platform === 'all' || item.platform === platform).map((post) => ({ at: post.at, post })),
+      ...(data?.plan ?? []).filter((item) => platform === 'all' || item.platforms.includes(platform)).map((plan) => ({ at: plan.at, plan })),
+    ].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+    for (const cell of cells) {
+      const day = dayOf(Date.parse(cell.at));
+      map.set(day, [...(map.get(day) ?? []), cell]);
     }
     return map;
   }, [data, platform]);
 
   const label = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
+  const suggested = (data?.plan ?? []).filter((p) => p.stage === 'suggested' && Date.parse(p.at) > Date.now()).length;
+  const run = data?.weeklyRun;
+  /** 新增時先帶選到的那一天晚上 8 點；已經過了就帶一小時後 */
+  const newAt = () => {
+    const evening = startOf(days.includes(picked) ? picked : days[0]) + 20 * 3600_000;
+    return new Date(evening > Date.now() ? evening : Math.ceil(Date.now() / 3600_000 + 1) * 3600_000).toISOString();
+  };
 
   return (
     <div>
       <PageHeader
         title={`${brandName} 行程表`}
-        subtitle="Go 直接發文和 Buffer 的排程都在這裡。點一篇可以看內容、改時間或取消。"
-        actions={<Link to={`/${slug}/posting-times`} style={{ fontSize: 14, alignSelf: 'center' }}>調整發文時段</Link>}
+        subtitle="建議、製作中、待審和已排程都在這一份。建議和待審要等你核准才會發布。"
+        actions={canEdit && (
+          <>
+            <Button variant="secondary" onClick={() => { setNotice(null); setPlanOpen('new'); }}>新增行程</Button>
+            <Button disabled={busy !== null || weekOffset > MAX_AHEAD} onClick={() => void generate()}>{busy === 'generate' ? 'AI 正在排…' : weekOffset > 1 ? '產生這週建議' : '產生下週建議'}</Button>
+          </>
+        )}
       />
 
       <div className="review-filters">
@@ -91,7 +171,22 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
         </div>
       </div>
 
+      {busy === 'generate' && <p role="status" className="review-notice">AI 正在看品牌資料、成效和市場情報來排行程，請先不要關掉這一頁。</p>}
       {notice && <p role="status" className="review-notice">{notice}</p>}
+      {problem && <p role="alert" className="notice-danger" style={{ marginBottom: 14 }}>{problem}</p>}
+      {run && !run.ok && !problem && <p className="notice-warn" style={{ marginBottom: 14 }}>{formatTaipei(run.at)} 自動排這一週時沒有成功，可以按「產生建議」再試一次。</p>}
+      {run?.ok && run.summary && !notice && <p style={{ marginBottom: 14, fontSize: 14 }}><strong>這週方向</strong>　{run.summary}</p>}
+
+      {canEdit && suggested > 0 && (
+        <section className="plan-adopt" aria-label="整週採用">
+          <span>這一週有 <strong>{suggested} 篇建議</strong>。可以點一篇逐篇決定，或整週採用：</span>
+          <div className="chip-row">
+            {(['go', 'external', 'existing'] as PlanMode[]).map((mode) => (
+              <Button key={mode} variant="secondary" disabled={busy !== null} onClick={() => void adoptWeek(mode)}>{busy === mode ? '處理中…' : MODE_NAME[mode]}</Button>
+            ))}
+          </div>
+        </section>
+      )}
 
       <div className="day-tabs" role="group" aria-label="選擇日期">
         {days.map((day, i) => (
@@ -108,7 +203,17 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
             return (
               <section key={day} className="week-day" data-picked={day === picked || undefined} aria-label={`週${WEEKDAYS[i]} ${label(day)}`}>
                 <h2 data-today={day === today || undefined}>週{WEEKDAYS[i]} {label(day)}</h2>
-                {items.map((item) => {
+                {items.map(({ post: item, plan }) => {
+                  if (plan) {
+                    const stage = stageOf(plan);
+                    return (
+                      <button key={plan.id} type="button" className="week-item" data-plan={plan.stage} onClick={() => openPlan(plan)}>
+                        <span className="week-item-top"><strong>{clock(plan.at)}</strong><em>{stage.label}</em></span>
+                        <span className="week-item-title">{plan.title}</span>
+                        <small>{plan.platforms.length === 3 ? '三個平台' : plan.platforms.map((p) => PLATFORM_NAME[p] ?? p).join('、')}{plan.format ? ` · ${FORMAT_NAME[plan.format]}` : ''}</small>
+                      </button>
+                    );
+                  }
                   const status = statusOf(item);
                   return (
                     <button key={item.id} type="button" className="week-item" data-status={item.status} onClick={() => { setNotice(null); setOpen(item); }}>
@@ -125,7 +230,31 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
         </div>
       )}
 
-      <div style={{ marginTop: 20 }}><WeeklyPlanPanel slug={slug} /></div>
+      <p style={{ marginTop: 20, fontSize: 14 }}>
+        {Boolean(data?.unscheduled) && <>另有 {data?.unscheduled} 篇待審還沒排時間，<Link to={`/${slug}/contents`}>到待審處理</Link>。　</>}
+        每週五到週日會自動排下一週的建議。<Link to={`/${slug}/posting-times`}>設定偏好的發文時段</Link>
+      </p>
+
+      {planOpen && (
+        <PlanDetail
+          key={planOpen === 'new' ? 'new' : planOpen.id}
+          slug={slug}
+          entry={planOpen === 'new' ? null : planOpen}
+          startAt={newAt()}
+          onClose={() => setPlanOpen(null)}
+          onDone={(message, at) => {
+            setPlanOpen(null);
+            if (at) {
+              // 改到別週時跟著過去，不會看起來像不見了
+              const offset = Math.round((mondayOf(dayOf(Date.parse(at)), 0) - mondayOf(today, 0)) / (7 * DAY));
+              if (offset !== weekOffset) setWeekOffset(offset);
+              setPicked(dayOf(Date.parse(at)));
+            }
+            setNotice(message);
+            reload();
+          }}
+        />
+      )}
 
       {open && (
         <PublishDetail

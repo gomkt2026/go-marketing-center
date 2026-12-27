@@ -9,16 +9,18 @@ import {
 } from './_shared/mcp-auth';
 import { MCP_TOOLS, callMcpTool } from './_shared/mcp-tools';
 import { AGENT_MCP_TOOLS, AGENT_TOOL_NAMES, callAgentTool } from './_shared/agent-hub';
+import { PLAN_TOOL_NAMES } from './_shared/plan-tools';
 
 const PROTOCOL_VERSIONS = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
 
 const INSTRUCTIONS = [
   '你是 Go Marketing 的行銷連接器。用繁體中文，只根據工具回傳的資料回答，不要編造數字、媒體名或優惠。',
   '討論接下來發什麼、成效、想法時，先讀行程與成效。',
-  '使用者要把照片或影片掛進貼文時，呼叫 attach_post_media，帶貼文標題或 content_id，以及 asset_name、asset_id、image_base64 或 video_asset_id。不要另開新稿，不要回答系統不能配圖，不要叫使用者到行銷中心手動加。',
-  '使用者要你把寫好的貼文送審時，呼叫 submit_pending_post：一次帶齊 brand、platforms 和有順序的 media。圖片先用 save_image_asset、影片先用 create_video_upload 取得 asset id，再放進 media。送審不等於發布，要等人核准。',
-  '被退回的稿用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再送一次。使用者沒有明確說核准時，不可呼叫 approve_and_schedule_post。',
-  '影片先呼叫 create_video_upload，上傳成功後用回傳的 asset id 呼叫 attach_post_media。',
+  '每個品牌只有一份行程，用 get_schedule 讀。要建議接下來發什麼，用 suggest_schedule_item 加到行程，等使用者採用；建議和待審都不會自動發布。',
+  '使用者採用並交給外部 AI 的工作，get_schedule 會標 canClaim=true：先 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇，做不了就 release_schedule_item。',
+  '使用者要你把寫好的貼文送審時，呼叫 submit_pending_post：一次帶齊 client_key、brand、platforms 和有順序的 media。圖片先用 save_image_asset、影片先用 create_video_upload 取得 asset id，再放進 media。送審不等於發布，要等人核准。',
+  '被退回的稿用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再送一次；行程上的工作被退回時，重新領取再交稿。使用者沒有明確說核准時，不可呼叫 approve_and_schedule_post。',
+  '只有要把照片或影片補到一篇已經存在的貼文時，才呼叫 attach_post_media，帶 content_id 或貼文標題，以及 asset_id、image_base64 或 video_asset_id。新稿一律把素材依序放進 submit_pending_post 的 media。',
   '使用者沒有明確說要發或排程時，不可呼叫 schedule_post 的 mode=publish。',
   '三品牌總覽只用 get_portfolio，範圍是 TaskGo、Homigo、Washgo。寫入時必須指名品牌。',
   '品牌 Agent 金鑰（Muse、Grokbot）只看得到綁定的品牌：代發用 list_ready_posts → claim_post → report_publish_result；回覆客人先呼叫 answer_customer，action=hold 時不要自己回；任務用 list_tasks、claim_task、report_progress 回報進度。',
@@ -156,7 +158,8 @@ export const onRequest: PagesFunction<Env> = async (context) => {
             continue;
           }
         }
-        const reviewTools = new Set(['submit_pending_post', 'list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post']);
+        // 個人金鑰和品牌金鑰都有的工具；個人金鑰走 callMcpTool，用 brand 指定品牌
+        const reviewTools = new Set<string>(['submit_pending_post', 'list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post', ...PLAN_TOOL_NAMES]);
         const outcome = AGENT_TOOL_NAMES.has(toolName) && (principal.connectorId || !reviewTools.has(toolName))
           ? await callAgentTool(env, principal, toolName, toolArgs)
           : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);

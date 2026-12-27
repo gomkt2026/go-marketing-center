@@ -6,6 +6,9 @@ import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
+import { VideoOutputsPanel } from './VideoOutputsPanel';
+import { ShortsSkillCard } from './ShortsSkillCard';
+import { ShortsStyleCard } from './ShortsStyleCard';
 import { VideoJobPanel } from '@/components/video/VideoJobPanel';
 import type { VideoJob } from '@/types';
 
@@ -51,9 +54,18 @@ export function Shorts() {
   return (
     <div>
       <PageHeader
-        title="短影音工作台"
-        subtitle={`${brand.name} · 可貼上分鏡腳本，或上傳長影片／音檔剪成 30 秒 9:16。策略與預覽都要人工核准。`}
+        title="剪短影音"
+        subtitle="影片在別的地方剪好了，就上傳成品送審。要從頭剪，用下面的剪片工作台。"
       />
+
+      <VideoOutputsPanel key={slug} slug={slug} crew={slug === 'fixercowork'} />
+      <div className="stack" style={{ margin: '20px 0' }}>
+        <ShortsSkillCard slug={slug} />
+        <ShortsStyleCard key={slug} slug={slug} />
+      </div>
+
+      <h2 style={{ fontSize: 18, margin: '28px 0 12px' }}>剪片工作台</h2>
+      <p style={{ fontSize: 14, marginBottom: 12 }}>貼上分鏡腳本，或上傳長影片、音檔剪成 30 秒直式。策略和預覽都要人看過。</p>
 
       {errorMsg && (
         <Card style={{ marginBottom: 16, borderColor: 'var(--color-danger-soft)', color: '#B85454', fontSize: 13 }}>

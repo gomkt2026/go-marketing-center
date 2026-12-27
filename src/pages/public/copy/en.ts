@@ -501,6 +501,7 @@ export const en: PublicCopy = {
     lead: 'These are crews the alliance has already filmed. Each person tells their own job on camera. If you want to hire one, or you are another crew looking to work together, leave a message on their page. If your own crew wants a short, use the form at the bottom of this page.',
     directoryCta: 'See every crew and leave a message',
     watch: 'Watch the short',
+    moreVideos: 'More videos',
     openYoutube: 'Open on YouTube',
     back: 'All crews',
     services: 'What they do',

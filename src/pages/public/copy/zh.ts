@@ -503,6 +503,7 @@ export const zh = {
     lead: '這些是聯盟已經拍過的工班。影片是本人在鏡頭前講自己的案子。看完想找人做事，或其他工班想合作，留在工班頁。自己的工班也想拍短片，填這一頁最下面。',
     directoryCta: '看全部工班並留言',
     watch: '看現場短片',
+    moreVideos: '更多影片',
     openYoutube: '在 YouTube 打開',
     back: '全部工班',
     services: '做哪些',

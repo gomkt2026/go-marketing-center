@@ -54,7 +54,11 @@ export async function guardVideoJob(request: Request, env: Env): Promise<Respons
   const auth = await authorize(request, env);
   if (auth instanceof Response) return auth;
   const sql = getSql(env);
-  const rows = await sql`SELECT brand_id FROM video_jobs WHERE id = ${id}::uuid LIMIT 1`;
+  // 剪好的成品走 /api/video-outputs，不能從剪片流程繞過審核
+  const rows = await sql`
+    SELECT brand_id FROM video_jobs
+    WHERE id = ${id}::uuid AND edit_pack->>'kind' IS DISTINCT FROM 'finished_upload' LIMIT 1
+  `;
   const brandId = (rows[0] as { brand_id: string | null } | undefined)?.brand_id ?? null;
   return allowBrands(auth, [brandId], '找不到短影音', rows.length > 0);
 }

@@ -71,6 +71,7 @@ const BriefingPlay = lazyPage(() => import('@/pages/briefings/BriefingPlay'), 'B
 const BriefingFilm = lazyPage(() => import('@/pages/briefings/BriefingFilm'), 'BriefingFilm');
 const CrewDirectory = lazyPage(() => import('@/pages/public/crews/Crews'), 'CrewDirectory');
 const CrewProfile = lazyPage(() => import('@/pages/public/crews/Crews'), 'CrewProfile');
+const CrewVideos = lazyPage(() => import('@/pages/crews/CrewVideos'), 'CrewVideos');
 const CrewLeads = lazyPage(() => import('@/pages/crews/CrewLeads'), 'CrewLeads');
 const CrewVideoRequests = lazyPage(() => import('@/pages/crews/CrewVideoRequests'), 'CrewVideoRequests');
 const Office = lazyPage(() => import('@/pages/office/Office'), 'Office');
@@ -197,6 +198,7 @@ function AppRoutes() {
         <Route path="/settings/usage" element={<AdminOnly><TokenSpend /></AdminOnly>} />
         <Route path="/settings/ai-models" element={<AdminOnly><AiModels /></AdminOnly>} />
         <Route path="/inquiries" element={<AdminOnly><Inquiries /></AdminOnly>} />
+        <Route path="/:brand/crew-videos" element={<CrewVideos />} />
         <Route path="/crew-leads" element={<AdminOnly><CrewLeads /></AdminOnly>} />
         <Route path="/crew-video-requests" element={<AdminOnly><CrewVideoRequests /></AdminOnly>} />
 

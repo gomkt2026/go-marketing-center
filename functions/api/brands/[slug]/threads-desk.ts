@@ -243,6 +243,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
     const { getMuseReplyConnector } = await import('../../../_shared/threads-muse-replies');
     const musePatrol = Boolean(await getMuseReplyConnector(context.env, brand.id));
+    const { getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
+    const patrolSearchDriver = await getPatrolSearchDriver(context.env, brand.id);
     const pendingCount = slots.filter((s) => s.contentId && !s.skipped && (s.status === 'pending_review' || s.status === 'approved')).length;
     const scheduledCount = slots.filter((s) => s.jobStatus === 'scheduled').length;
 
@@ -265,6 +267,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       pendingCount,
       scheduledCount,
       musePatrol,
+      patrolSearchDriver,
     };
     await cacheSet(context.env, cacheKeys.desk(slug), payload, 15);
     return json(payload);
@@ -378,10 +381,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const dispatched = await dispatchMuseThreadsScan(context.env, {
         brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,
       });
+      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
+      await notifyPatrolScanWork(context.env, brand.id, dispatched.detail).catch(() => undefined);
       return ok({
         ok: dispatched.dispatched,
         status: 'muse_scan',
-        detail: `${dispatched.detail}。任務已排進 GO，要等 Muse 來領取後才會開始搜尋。`,
+        detail: `${dispatched.detail}。任務已排進 GO，已通知海巡專員；待執行端領取後才會開始搜尋。`,
         queued: 0,
         published: 0,
       });
@@ -392,6 +397,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       brandName: brand.name,
       mode: 'manual',
     });
+    if (result.queued > 0 || result.status === 'queued') {
+      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
+      await notifyPatrolScanWork(context.env, brand.id, result.detail).catch(() => undefined);
+    }
     return ok({
       ok: result.ok || result.queued > 0 || result.published > 0,
       status: result.status,

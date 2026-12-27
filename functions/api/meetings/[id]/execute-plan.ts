@@ -72,6 +72,19 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     }
 
     if (created.length) {
+      const { ingestSocialInboxItem } = await import('../../../_shared/social-inbox');
+      for (const item of created) {
+        const brandId = brandBySlug.get(item.brandSlug);
+        if (!brandId) continue;
+        await ingestSocialInboxItem(context.env, {
+          brandId,
+          channel: 'meeting_room',
+          externalId: item.contentId,
+          authorName: '小編會議室',
+          body: `${item.title}（${item.platform}）`,
+          permalink: `/${item.brandSlug}/contents/${item.contentId}`,
+        }).catch(() => undefined);
+      }
       await sql`
         UPDATE meetings SET metadata = metadata || '{"planExecuted": true}'::jsonb, updated_at = now()
         WHERE id = ${meetingId}::uuid

@@ -1003,10 +1003,18 @@ export async function callAgentTool(
       `;
       await sql`UPDATE contents SET status = 'published', updated_at = now() WHERE id = ${job.content_id}::uuid`;
       await sql`INSERT INTO publishing_logs (publishing_job_id, event, detail) VALUES (${job.id}::uuid, 'published', ${externalUrl ?? externalId ?? AGENT_LABEL[agent]})`;
+      const { notifyPublishResult } = await import('./bot-notify');
+      await notifyPublishResult(env, brandId, {
+        id: job.id, ok: true, kind: 'post', contentType: '貼文', permalink: externalUrl, error: null,
+      }).catch(() => undefined);
     } else {
       const err = str(args.error, 500) || 'Agent 回報失敗';
       await sql`UPDATE publishing_jobs SET status = 'failed', provider_error = ${err} WHERE id = ${job.id}::uuid`;
       await sql`INSERT INTO publishing_logs (publishing_job_id, event, detail) VALUES (${job.id}::uuid, 'failed', ${`${AGENT_LABEL[agent]}：${err}`})`;
+      const { notifyPublishResult } = await import('./bot-notify');
+      await notifyPublishResult(env, brandId, {
+        id: job.id, ok: false, kind: 'post', contentType: '貼文', permalink: null, error: err,
+      }).catch(() => undefined);
     }
     await logEvent(env, {
       brandId, connectorId: connector.id, agent, type: 'publish_result',
@@ -1374,13 +1382,6 @@ export async function callAgentTool(
       };
     });
     const result = await ingestMuseReplyCandidates(env, brandId, candidates);
-    if (result.pending > 0) {
-      const { notifyGrokbotWebhook } = await import('./review-flow');
-      await notifyGrokbotWebhook(env, brandId, {
-        event: 'reply_review',
-        pending: result.pending,
-      }).catch((e) => console.error('[review] Threads 回覆推播失敗', e));
-    }
     return {
       ok: true,
       brandSlug,
@@ -1855,11 +1856,24 @@ export async function createTasks(env: Env, params: {
       skipped.push((name[0] as { name: string } | undefined)?.name ?? brandId);
       continue;
     }
-    await sql`
+    const inserted = await sql`
       INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, content_id, created_by)
       VALUES (${brandId}::uuid, ${connector.id}::uuid, ${params.agent}, ${params.kind},
               ${params.title?.trim() || null}, ${params.instruction.trim()}, ${params.contentId ?? null}, ${params.createdBy ?? null})
+      RETURNING id, created_at
     `;
+    const task = inserted[0] as { id: string; created_at: string };
+    const { notifyProduceWork } = await import('./bot-notify');
+    await notifyProduceWork(env, brandId, {
+      id: task.id,
+      title: params.title?.trim() || params.instruction.trim().slice(0, 80),
+      scheduledAt: null,
+      platforms: [],
+      format: params.kind === 'video' ? 'video' : null,
+      reason: null,
+      feedback: null,
+      updatedAt: task.created_at,
+    }).catch(() => undefined);
     created += 1;
   }
   return { created, skipped };
@@ -1879,6 +1893,9 @@ export async function updateTaskStatus(env: Env, brandIds: string[], taskId: str
 
 /** 組織海巡金鑰：只能列已核准、領取發送、回報結果。 */
 export const PATROL_ORG_TOOL_NAMES = new Set([
+  'list_patrol_brands',
+  'get_threads_reply_brief',
+  'submit_threads_reply_candidates',
   'list_approved_threads_replies',
   'publish_threads_reply',
   'report_threads_reply',
@@ -1909,6 +1926,63 @@ export async function callPatrolOrgTool(
   `;
   const brandId = (brands[0] as { id: string } | undefined)?.id;
   if (!brandId) return { ok: false, brandSlug, payload: { error: '找不到品牌' } };
+
+  if (name === 'list_patrol_brands') {
+    const rows = await sql`
+      SELECT b.slug, b.name, coalesce(b.patrol_search_driver, 'agent') AS patrol_search_driver,
+             a.patrol_times, a.patrol_keywords, a.account_name AS threads_username
+      FROM brands b
+      LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
+      WHERE b.organization_id = ${principal.organizationId}::uuid AND b.is_active = true
+      ORDER BY b.name
+    `;
+    return {
+      ok: true,
+      brandSlug: null,
+      payload: {
+        brands: rows,
+        summary: `組織內 ${rows.length} 個品牌`,
+      },
+    };
+  }
+
+  if (name === 'get_threads_reply_brief') {
+    const { buildMuseReplyBrief } = await import('./threads-muse-replies');
+    const brand = await sql`SELECT name, slug FROM brands WHERE id = ${brandId}::uuid`;
+    const row = brand[0] as { name: string; slug: string } | undefined;
+    if (!row) return { ok: false, brandSlug, payload: { error: '找不到品牌' } };
+    const brief = await buildMuseReplyBrief(env, brandId, row.slug, row.name);
+    return { ok: true, brandSlug, payload: { summary: `24h 還可發 ${brief.slotsRemaining24h} 則`, brief } };
+  }
+
+  if (name === 'submit_threads_reply_candidates') {
+    const { ingestMuseReplyCandidates } = await import('./threads-muse-replies');
+    const raw = Array.isArray(args.candidates) ? args.candidates : [];
+    const candidates = raw.map((c) => {
+      const o = (c && typeof c === 'object' ? c : {}) as Record<string, unknown>;
+      return {
+        postId: str(o.post_id, 120),
+        text: str(o.text, 2000),
+        username: str(o.username, 80) || null,
+        permalink: str(o.permalink, 500) || null,
+        keyword: str(o.keyword, 80) || null,
+        decision: o.decision === 'skip' ? 'skip' : 'reply',
+        replyText: str(o.reply_text, 500) || null,
+        relevance: Number(o.relevance),
+        reason: str(o.reason, 500) || null,
+      };
+    });
+    const result = await ingestMuseReplyCandidates(env, brandId, candidates as MuseReplyCandidate[]);
+    return {
+      ok: true,
+      brandSlug,
+      payload: {
+        summary: `已送 GO 待審 ${result.inserted} 則，核准前不要發布`,
+        ...result,
+        published: 0,
+      },
+    };
+  }
 
   if (name === 'list_approved_threads_replies') {
     const replies = await listApprovedMuseReplies(env, brandId);

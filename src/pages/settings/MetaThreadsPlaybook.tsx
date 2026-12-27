@@ -366,7 +366,7 @@ function BrandTab({ slug }: { slug: string }) {
           <li>在該品牌「<Link to={`/${slug}/social`}>社群帳號</Link>」重新走 Threads 授權視窗。</li>
           <li>權限一定要勾 <code>threads_basic</code>、<code>threads_content_publish</code>、<code>threads_keyword_search</code>、<code>threads_manage_replies</code>。成效再加 <code>threads_manage_insights</code>。</li>
           <li>換成 60 天長效 token，貼回本系統，按「測試連線」。</li>
-          <li>到「<Link to={`/${slug}/contents?queue=patrol`}>待審的海巡回覆</Link>」按「請 Muse 海巡」。能看到別人的公開文，回覆佇列才會開始有東西。</li>
+          <li>到「<Link to={`/${slug}/contents?queue=patrol`}>待審的海巡回覆</Link>」按「立即海巡」。依品牌設定由 GO 或海巡專員搜尋，回覆佇列才會開始有東西。</li>
         </ol>
       </Card>
 

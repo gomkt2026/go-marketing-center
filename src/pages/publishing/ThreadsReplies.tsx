@@ -316,9 +316,11 @@ export function ThreadsReplies() {
           </span>
         )}
         <Button variant="secondary" disabled={scanning} onClick={() => void scanNow()}>
-          {scanning ? '派單中...' : data?.canPatrol
-            ? '請 Muse 海巡'
-            : data?.autoReply ? '立即掃文並自動發' : '立即掃文入庫'}
+          {scanning
+            ? '派單中...'
+            : data?.patrolSearchDriver === 'go' || data?.canPatrol
+              ? '立即海巡'
+              : data?.autoReply ? '立即掃文並自動發' : '立即掃文入庫'}
         </Button>
       </div>
 
@@ -326,7 +328,7 @@ export function ThreadsReplies() {
         <Card style={{ marginBottom: 12, borderLeft: '4px solid var(--color-danger, #b42318)' }}>
           <p style={{ fontSize: 13 }}>
             {data.replied1h >= data.replyHourlyCap
-              ? `本小時已達上限 ${data.replyHourlyCap} 則。已核准的回覆會先留著，下一時段再由 Muse 發出。`
+              ? `本小時已達上限 ${data.replyHourlyCap} 則。已核准的回覆會先留著，下一時段再由海巡專員發出。`
               : `近 24 小時已達上限 ${data.replyDailyCap} 則。已核准的回覆會先留著。`}
           </p>
         </Card>
@@ -509,8 +511,8 @@ export function ThreadsReplies() {
             <Card>
               <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
                 {tab === 'pending'
-                  ? (data.canPatrol
-                    ? '目前沒有待審核的回覆。按「請 Muse 海巡」會在 GO 建立任務。Muse 要定時來領取，才會搜尋並寫回覆。'
+                  ? (data.patrolSearchDriver === 'go' || data.canPatrol
+                    ? '目前沒有待審核的回覆。按「立即海巡」會依設定由 GO 搜尋或派任務給海巡專員，並通知專員開始作業。'
                     : data.canSearchPublic === false
                     ? '待審核是空的，因為過審前只能搜到自己的文，系統不會拿自家帳號去自動回。請先看上方「本輪關鍵字搜尋結果」。'
                     : data.hasThreadsAccount
@@ -678,17 +680,19 @@ export function ThreadsReplies() {
       )}
 
       <Card style={{ marginTop: 16, background: 'var(--color-bg-soft)' }}>
-        <strong style={{ fontSize: 13 }}>{data?.canPatrol ? '目前執行端海巡怎麼跑' : '舊的 Threads 回覆怎麼開'}</strong>
+        <strong style={{ fontSize: 13 }}>{data?.patrolSearchDriver === 'go' || data?.canPatrol ? '海巡怎麼跑' : 'Threads 回覆怎麼開'}</strong>
         <ul style={{ fontSize: 12.5, color: 'var(--color-text-muted)', lineHeight: 1.9, paddingLeft: 18, marginTop: 6 }}>
-          {data?.canPatrol ? (
+          {data?.patrolSearchDriver === 'go' ? (
             <>
-              <li>按「請 Muse 海巡」只會在 GO 建立任務，不會立刻搜尋。GO 不能直接叫醒 Muse。</li>
-              <li>要請 Muse 在海巡時段每 15 分鐘檢查一次 <code>list_tasks</code>。有海巡任務就領取並執行。</li>
-              <li>定時檢查用的是 Muse 自己的資源與額度，不是 GO 的 Claude。GO 只接收 Muse 來問任務的小請求。</li>
-              <li>Muse 搜到公開貼文並寫好回覆後，會出現在待審核。你核准後，再由 Muse 發出。</li>
-              <li>舊的 GO 關鍵字搜尋、AI 產回覆、連結直接回覆已關閉。</li>
-              <li>海巡時段到了，排程也會再派一次任務給 Muse。若 Muse 沒有定時檢查，任務會一直停在排隊。</li>
-              <li>海巡時段與 Muse 設定文在海巡設定。改完後再複製設定文貼給 Muse。</li>
+              <li>「立即海巡」由 GO 依關鍵字搜尋公開貼文並產候選回覆，送審核 bot 與待審佇列。</li>
+              <li>排程時段也會自動跑同一套；海巡專員 webhook 會收到掃描通知。</li>
+              <li>核准後由海巡專員／執行端依 MCP 發送（須帶 revision）。</li>
+            </>
+          ) : data?.canPatrol ? (
+            <>
+              <li>「立即海巡」會在 GO 建立任務並<strong>主動通知海巡專員</strong>，不會立刻搜尋。</li>
+              <li>請海巡執行端在海巡時段定時 <code>list_tasks</code> 領取並搜尋、寫回覆。</li>
+              <li>候選回覆進待審；核准後由執行端發送。設定與上限在海巡設定頁。</li>
             </>
           ) : (
             <>

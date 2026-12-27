@@ -148,8 +148,8 @@ export async function checkThreadsSafety(env: Env, params: SafetyCheckParams): P
       if (used >= budget) {
         return block('budget', `安全閘門:${label} 今日回覆已達預算 ${budget} 次(已用 ${used}),明天 00:00 重置。發文不受此限。`);
       }
-    } catch (e) {
-      console.warn('[social-safety] 計算今日回覆數失敗', e instanceof Error ? e.message : e);
+    } catch {
+      return block('budget', `安全閘門:${label} 無法讀取今日回覆次數，已停止發送`);
     }
   }
 

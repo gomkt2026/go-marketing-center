@@ -75,6 +75,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
     dailyCap: 12,
     hourlyCap: 5,
     searchDriver: 'agent' as 'go' | 'agent',
+    threadsAccount: '',
   });
 
   useEffect(() => {
@@ -87,6 +88,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
       dailyCap: data.replyDailyCap,
       hourlyCap: data.replyHourlyCap,
       searchDriver: data.patrolSearchDriver === 'go' ? 'go' : 'agent',
+      threadsAccount: data.threadsUsername ? `@${data.threadsUsername.replace(/^@/, '')}` : '',
     });
   }, [data, editing]);
 
@@ -109,6 +111,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
         replyDailyCap: draft.dailyCap,
         replyHourlyCap: draft.hourlyCap,
         patrolSearchDriver: draft.searchDriver,
+        threadsAccountName: draft.threadsAccount.replace(/^@/, '').trim() || undefined,
       });
       setNotice(res.detail ?? '已儲存海巡設定');
       setEditing(false);
@@ -166,6 +169,8 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           <dd style={{ margin: 0 }}>{(data.patrolTimes ?? ['10:00', '16:00']).join('、')}（台灣時間）</dd>
           <dt style={{ color: 'var(--color-text-muted)' }}>關鍵字</dt>
           <dd style={{ margin: 0 }}>{(data.patrolKeywords ?? []).join('、') || '尚未設定'}</dd>
+          <dt style={{ color: 'var(--color-text-muted)' }}>Threads 帳號</dt>
+          <dd style={{ margin: 0 }}>{data.threadsUsername ? `@${data.threadsUsername}` : '尚未填寫'}</dd>
           <dt style={{ color: 'var(--color-text-muted)' }}>公開搜尋</dt>
           <dd style={{ margin: 0 }}>{data.patrolSearchDriver === 'go' ? '由 GO 關鍵字搜尋' : '由海巡專員／執行端搜尋'}</dd>
           <dt style={{ color: 'var(--color-text-muted)' }}>回覆上限</dt>
@@ -188,6 +193,9 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
           </label>
           <label>關鍵字（頓號或逗號分隔）
             <input value={draft.keywords} onChange={(e) => setDraft((d) => ({ ...d, keywords: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
+          </label>
+          <label>Threads @帳號（海巡比對自家文用，可不填 OAuth）
+            <input value={draft.threadsAccount} placeholder="@brand" onChange={(e) => setDraft((d) => ({ ...d, threadsAccount: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
           </label>
           <fieldset style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 12px', margin: 0 }}>
             <legend style={{ fontSize: 13, padding: '0 4px' }}>誰負責搜尋公開貼文？</legend>

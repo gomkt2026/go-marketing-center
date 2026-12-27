@@ -214,6 +214,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     canPatrol?: boolean; patrolTimes?: string[]; patrolDailyCount?: number; patrolKeywords?: string[];
     replyDailyCap?: number; replyHourlyCap?: number;
     patrolSearchDriver?: 'go' | 'agent';
+    threadsAccountName?: string | null;
   };
 
   if (body.action === 'save-patrol') {
@@ -226,6 +227,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       replyDailyCap: body.replyDailyCap,
       replyHourlyCap: body.replyHourlyCap,
       patrolSearchDriver: body.patrolSearchDriver,
+      threadsAccountName: body.threadsAccountName,
     });
     return json({ ok: true, status: 'saved', detail: '已儲存 Threads 海巡設定' });
   }
@@ -241,10 +243,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const dispatched = await dispatchMuseThreadsScan(context.env, {
         brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,
       });
+      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
+      await notifyPatrolScanWork(context.env, brand.id, dispatched.detail).catch(() => undefined);
       return json({
         ok: dispatched.dispatched,
         status: 'muse_scan',
-        detail: `${dispatched.detail}。任務已排進 GO，要等目前執行端來領取後才會開始搜尋。`,
+        detail: `${dispatched.detail}。任務已排進 GO，要等海巡專員／執行端來領取後才會開始搜尋。`,
         queued: 0,
         published: 0,
       });
@@ -255,6 +259,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       brandName: brand.name,
       mode: 'manual',
     });
+    if (result.queued > 0 || result.status === 'queued') {
+      const { notifyPatrolScanWork } = await import('../../../_shared/bot-notify');
+      await notifyPatrolScanWork(context.env, brand.id, result.detail).catch(() => undefined);
+    }
     return json({
       ok: result.ok || result.queued > 0 || result.published > 0,
       status: result.status,

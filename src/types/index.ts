@@ -785,6 +785,7 @@ export interface ThreadsDeskData {
   pendingCount: number;
   scheduledCount: number;
   musePatrol?: boolean;
+  patrolSearchDriver?: 'go' | 'agent';
 }
 
 export type PublishingJobStatus = 'queued' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled' | 'pending_reconcile';

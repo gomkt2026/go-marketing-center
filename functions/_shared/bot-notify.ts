@@ -345,11 +345,20 @@ export async function notifyProduceWork(env: Env, brandId: string, item: {
 
 const headline = (brandName: string, kind: string) => `${brandName}｜${kind}`;
 
-export async function notifyReviewDraft(env: Env, item: PendingItem): Promise<void> {
+export async function notifyReviewDraft(env: Env, item: PendingItem, baseUrl?: string): Promise<void> {
   if (item.status !== 'pending' || (item.kind !== 'post' && item.kind !== 'seo_article')) return;
   const brand = await brandInfo(env, item.brandId);
   if (!brand) return;
-  const kind = item.kind === 'seo_article' ? '文章審核' : '文章審核';
+  const hasVideo = Boolean(item.videoKind) || (item.media ?? []).some((m) => m.kind === 'video');
+  const kind = hasVideo ? '影片審核' : (item.kind === 'seo_article' ? '文章審核' : '文章審核');
+  let mobileReviewUrl: string | null = null;
+  const publicBase = baseUrl ?? (await import('./mobile-review')).resolvePublicBase(env);
+  if (hasVideo) {
+    const { mobileReviewUrl: issueMobileReviewUrl } = await import('./mobile-review');
+    mobileReviewUrl = await issueMobileReviewUrl(env, {
+      brandId: item.brandId, entityType: 'pending', entityId: item.id, revision: item.revision, baseUrl: publicBase,
+    });
+  }
   const media = item.media.map((row, index) => ({
     order: index + 1,
     kind: row.kind === 'video' ? 'video' : 'image',
@@ -374,11 +383,114 @@ export async function notifyReviewDraft(env: Env, item: PendingItem): Promise<vo
       platforms: item.platforms.length ? item.platforms : (item.platform && item.platform !== 'all' ? [item.platform] : ['facebook', 'instagram', 'threads']),
       scheduledAt: item.scheduledAt,
       scheduledLabel: taipei(item.scheduledAt),
+      contentType: kind,
       media,
+      mobileReviewUrl,
       dryRun: Boolean(item.payload?.dryRun),
-      instruction: `${headline(brand.name, kind)}。請把品牌、文案、圖片或影片、平台和預定時間拿給使用者看。使用者決定後，帶這個 revision 呼叫核准、修改或退件。回覆使用者也要標示品牌。內容若已改過，舊 revision 不能核准。`,
+      instruction: `${headline(brand.name, kind)}。請把品牌、文案、圖片或影片、平台和預定時間拿給使用者看。${mobileReviewUrl ? `手機預覽：${mobileReviewUrl}` : ''} 使用者決定後，帶這個 revision 呼叫核准、修改或退件。回覆使用者也要標示品牌。內容若已改過，舊 revision 不能核准。`,
     },
   });
+}
+
+export async function notifyPodcastReadyForReview(env: Env, params: {
+  episodeId: string; title: string | null; listenUrl: string | null;
+}): Promise<void> {
+  const sql = getSql(env);
+  const rows = await sql`
+    SELECT b.id AS brand_id, b.slug, b.name, o.slug AS org_slug
+    FROM podcast_episodes e
+    JOIN brands b ON b.slug = CASE WHEN coalesce(e.show_slug, 'trio') = 'bbbox' THEN 'bbox' ELSE 'homigo' END
+    LEFT JOIN organizations o ON o.id = b.organization_id
+    WHERE e.id = ${params.episodeId}::uuid
+    LIMIT 1
+  `;
+  const brand = rows[0] as { brand_id: string; slug: string; name: string; org_slug: string | null } | undefined;
+  const brandId = brand?.brand_id;
+  if (!brandId) return;
+  const title = headline(brand!.name, 'Podcast 試聽');
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: params.episodeId,
+    versionKey: 'ready',
+    payload: {
+      event: 'podcast_listen',
+      headline: title,
+      brand: brand!.slug,
+      brandName: brand!.name,
+      organization: brand!.org_slug,
+      contentType: 'Podcast 試聽',
+      episodeId: params.episodeId,
+      episodeTitle: params.title,
+      listenUrl: params.listenUrl,
+      instruction: `${title}。請讓使用者試聽。核准後只會保存，不會自動對外上架。listenUrl：${params.listenUrl ?? '到 GO Podcast 頁播放'}`,
+    },
+  });
+}
+
+export async function notifySocialInboxReview(env: Env, brandId: string, item: {
+  id: string; channel: string; isPrivate: boolean; authorName: string | null; body: string | null;
+  permalink: string | null; revision: number;
+}): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const label = item.isPrivate ? '私訊審核' : '社群互動';
+  const title = headline(brand.name, label);
+  await queueNotice(env, {
+    brandId,
+    kind: 'review',
+    entityId: item.id,
+    versionKey: String(item.revision),
+    payload: {
+      event: 'social_inbox',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      contentType: label,
+      inboxId: item.id,
+      channel: item.channel,
+      isPrivate: item.isPrivate,
+      revision: item.revision,
+      authorName: item.authorName,
+      body: item.body,
+      permalink: item.permalink,
+      instruction: `${title}。請使用者決定回覆內容。私訊核准後由 Go 記錄已回覆，不會公開。`,
+    },
+  });
+}
+
+export async function notifyPatrolScanWork(env: Env, brandId: string, detail: string): Promise<void> {
+  const brand = await brandInfo(env, brandId);
+  if (!brand) return;
+  const title = headline(brand.name, '海巡掃描');
+  await queueNotice(env, {
+    brandId,
+    kind: 'patrol',
+    entityId: brandId,
+    versionKey: `scan:${Date.now()}`,
+    payload: {
+      event: 'patrol_scan',
+      headline: title,
+      brand: brand.slug,
+      brandName: brand.name,
+      organization: brand.org_slug,
+      detail,
+      instruction: `${title}。${detail}`,
+    },
+  });
+}
+
+export async function listBotNoticesForBrand(env: Env, brandId: string, limit = 40) {
+  await ensureBotNoticeSchema(env);
+  const rows = await getSql(env)`
+    SELECT id, kind, entity_id, version_key, status, last_error, attempts, sent_at, created_at, updated_at, payload
+    FROM bot_notices
+    WHERE brand_id = ${brandId}::uuid
+    ORDER BY created_at DESC
+    LIMIT ${limit}
+  `;
+  return rows as Array<Record<string, unknown>>;
 }
 
 export async function notifyReplyReview(env: Env, brandId: string, reply: {
@@ -524,10 +636,12 @@ export async function notifyContentRevise(env: Env, brandId: string, item: {
 
 export async function notifyPublishResult(env: Env, brandId: string, item: {
   id: string; ok: boolean; kind: string; permalink?: string | null; error?: string | null;
+  contentType?: string | null;
 }): Promise<void> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
-  const label = item.kind === 'video' ? '影片審核' : item.kind === 'reply' ? '留言審核' : '文章審核';
+  const label = item.contentType
+    ?? (item.kind === 'video' ? '影片審核' : item.kind === 'reply' ? '留言審核' : item.kind === 'inbox' ? '社群互動' : '文章審核');
   const title = headline(brand.name, label);
   await queueNotice(env, {
     brandId,
@@ -540,6 +654,7 @@ export async function notifyPublishResult(env: Env, brandId: string, item: {
       brand: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
+      contentType: label,
       ok: item.ok,
       permalink: item.permalink ?? null,
       error: item.error ?? null,
@@ -657,6 +772,7 @@ export async function notifyAccountPaused(env: Env, brandId: string, pause: {
 
 export async function notifyVideoReview(env: Env, brandId: string, video: {
   id: string; title: string; caption: string | null; videoUrl: string | null; revision: number;
+  mobileReviewUrl?: string | null;
 }): Promise<void> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
@@ -672,12 +788,14 @@ export async function notifyVideoReview(env: Env, brandId: string, video: {
       brand: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
+      contentType: '影片審核',
       videoId: video.id,
       revision: video.revision,
       title: video.title,
       caption: video.caption,
       videoUrl: video.videoUrl,
-      instruction: `${title}。請把影片拿給使用者看。使用者決定後呼叫 approve_video_output 或 return_video_output，並帶 revision。回覆使用者也要標示品牌。`,
+      mobileReviewUrl: video.mobileReviewUrl ?? null,
+      instruction: `${title}。請把影片拿給使用者看。${video.mobileReviewUrl ? `手機預覽：${video.mobileReviewUrl}` : ''} 使用者決定後呼叫 approve_video_output 或 return_video_output，並帶 revision。回覆使用者也要標示品牌。`,
     },
   });
 }

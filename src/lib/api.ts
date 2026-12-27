@@ -1146,6 +1146,7 @@ export const api = {
     replyDailyCap?: number;
     replyHourlyCap?: number;
     patrolSearchDriver?: 'go' | 'agent';
+    threadsAccountName?: string;
     postId?: string;
     permalink?: string | null;
     username?: string | null;
@@ -2125,6 +2126,12 @@ export const brandSettingsApi = {
   connectorAction: (slug: string, connectorId: string, action: 'pause' | 'resume' | 'delete') =>
     request<{ ok?: boolean; connector?: AgentConnector }>(`/api/brands/${slug}/connectors`, {
       method: 'POST', body: JSON.stringify({ action, connectorId }),
+    }),
+  botNotices: (slug: string) =>
+    request<{ notices: unknown[]; failedProduce: unknown[]; missedPlan: unknown[] }>(`/api/brands/${slug}/bot-notices`),
+  resendBotNotice: (slug: string, noticeId: string) =>
+    request<{ ok: boolean }>(`/api/brands/${slug}/bot-notices`, {
+      method: 'POST', body: JSON.stringify({ noticeId }),
     }),
 };
 

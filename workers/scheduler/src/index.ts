@@ -568,6 +568,12 @@ async function publishDueJobs(env: Env): Promise<void> {
       `;
       if (!claimed.length) continue;
       if (!row.body) throw new Error('內容缺少貼文全文(content_versions.body 為空)');
+      if (row.brand_id && row.platform !== 'x') {
+        const { isBrandPlatformPaused } = await import('../../../functions/_shared/platform-pause');
+        if (await isBrandPlatformPaused(env, row.brand_id, row.platform)) {
+          throw new Error(`${row.platform} 帳號已暫停，無法發送`);
+        }
+      }
 
       const gallery = row.platform === 'x' ? null : await loadGallery(env, row.content_version_id, row.platform);
       if (gallery?.problem) throw new Error(gallery.problem);
@@ -645,6 +651,12 @@ async function publishDueJobs(env: Env): Promise<void> {
         VALUES (${row.job_id}::uuid, 'published', ${published.permalink ?? published.postId})
       `;
       console.log(`[publish] ${label}/${row.platform} 已發布:${published.permalink ?? published.postId}`);
+      if (row.brand_id) {
+        const { notifyPublishResult } = await import('../../../functions/_shared/bot-notify');
+        await notifyPublishResult(env, row.brand_id, {
+          id: row.job_id, ok: true, kind: 'post', contentType: row.platform, permalink: published.permalink, error: null,
+        }).catch(() => undefined);
+      }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       if (isThreadsSafetyBlocked(e)) {
@@ -689,6 +701,12 @@ async function publishDueJobs(env: Env): Promise<void> {
         await notePublisherBlocked(env, `${label} ${row.platform} 權杖失效，先停發`);
       }
       console.error(`[publish] ${label}/${row.platform} 發布失敗`, e);
+      if (row.brand_id) {
+        const { notifyPublishResult } = await import('../../../functions/_shared/bot-notify');
+        await notifyPublishResult(env, row.brand_id, {
+          id: row.job_id, ok: false, kind: 'post', contentType: row.platform, permalink: null, error: msg,
+        }).catch(() => undefined);
+      }
       await notifyPublishFailed(env, {
         brandId: row.brand_id,
         brandSlug: row.brand_slug,

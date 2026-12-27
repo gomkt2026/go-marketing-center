@@ -917,6 +917,12 @@ export async function synthesizeNextSegment(env: Env, episodeId: string): Promis
       UPDATE podcast_episodes SET status = 'ready_for_review', error_message = NULL, updated_at = now()
       WHERE id = ${episodeId}::uuid
     `;
+    const ep = await sql`SELECT title FROM podcast_episodes WHERE id = ${episodeId}::uuid LIMIT 1`;
+    const title = (ep[0] as { title?: string } | undefined)?.title ?? null;
+    const { notifyPodcastReadyForReview } = await import('./bot-notify');
+    const { resolvePublicBase } = await import('./mobile-review');
+    const listenUrl = `${resolvePublicBase(env)}/podcast?episode=${episodeId}`;
+    await notifyPodcastReadyForReview(env, { episodeId, title, listenUrl }).catch(() => undefined);
     return { done: true, completed: chunks.length, total: chunks.length, label: null, audioUrl: null };
   }
 
@@ -951,6 +957,12 @@ export async function synthesizeNextSegment(env: Env, episodeId: string): Promis
         UPDATE podcast_episodes SET status = 'ready_for_review', error_message = NULL, updated_at = now()
         WHERE id = ${episodeId}::uuid
       `;
+      const ep = await sql`SELECT title FROM podcast_episodes WHERE id = ${episodeId}::uuid LIMIT 1`;
+      const title = (ep[0] as { title?: string } | undefined)?.title ?? null;
+      const { notifyPodcastReadyForReview } = await import('./bot-notify');
+      const { resolvePublicBase } = await import('./mobile-review');
+      const listenUrl = `${resolvePublicBase(env)}/podcast?episode=${episodeId}`;
+      await notifyPodcastReadyForReview(env, { episodeId, title, listenUrl }).catch(() => undefined);
     }
     return { done: completed >= chunks.length, completed, total: chunks.length, label: next.label, audioUrl };
   } catch (e) {

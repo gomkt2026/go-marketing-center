@@ -110,6 +110,9 @@ export async function enqueueApprovedPost(
     throw new Error('這個品牌還沒接好 Buffer，請先到「社群發文設定」貼上 Personal API Key');
   }
   const platforms = resolvePlatforms(params.platforms);
+  const { assertBrandPlatformsActive } = await import('./platform-pause');
+  const pauseIssue = await assertBrandPlatformsActive(env, params.brandId, platforms);
+  if (pauseIssue) throw new Error(pauseIssue);
   const media = cleanMedia(params.media);
   const problems = mediaProblems(platforms, media, 'buffer');
   if (problems.length) throw new Error(problems.join('；'));
@@ -184,6 +187,16 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
   const uploads = new Map<string, UploadedAsset>();
   for (const row of rows as Array<Record<string, unknown>>) {
     const currentBrandId = String(row.brand_id);
+    const platform = String(row.platform);
+    const { isBrandPlatformPaused } = await import('./platform-pause');
+    if (await isBrandPlatformPaused(env, currentBrandId, platform)) {
+      await sql`
+        UPDATE buffer_publish_queue
+        SET last_error = '平台帳號已暫停', updated_at = now()
+        WHERE id = ${String(row.id)}::uuid AND status = 'queued'
+      `;
+      continue;
+    }
     const apiKey = await loadBufferApiKey(env, currentBrandId);
     const settings = await getBufferSettingsPublic(env, currentBrandId);
     if (!apiKey || !settings.organizationId) continue;
@@ -197,7 +210,26 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
         RETURNING id
       `;
       if (!claimed[0]) continue; // 另一個程序正在送這篇
-      const scheduledCount = await countScheduledPosts(apiKey, settings.organizationId, channelId);
+      let scheduledCount = 0;
+      try {
+        scheduledCount = await countScheduledPosts(apiKey, settings.organizationId, channelId);
+      } catch (e) {
+        const message = e instanceof Error ? e.message : '無法讀取 Buffer 排程數';
+        await sql`
+          UPDATE buffer_publish_queue
+          SET last_error = ${message.slice(0, 300)}, status = 'failed', updated_at = now()
+          WHERE id = ${String(row.id)}::uuid AND status = 'queued'
+        `;
+        const { notifyPublishResult } = await import('./bot-notify');
+        await notifyPublishResult(env, currentBrandId, {
+          id: String(row.pending_id ?? row.id),
+          ok: false,
+          kind: 'post',
+          contentType: row.video_kind ? '影片審核' : '文章審核',
+          error: message,
+        }).catch(() => undefined);
+        continue;
+      }
       if (scheduledCount >= FREE_QUEUE_LIMIT) {
         await sql`
           UPDATE buffer_publish_queue

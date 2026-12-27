@@ -1101,7 +1101,8 @@ export async function callMcpTool(
       return { ok: true, brandSlug: brandSlug ?? null, payload: { items } };
     }
     if (name === 'list_pending_videos') {
-      const { toPublicMediaUrl } = await import('./media');
+      const { mobileReviewUrl, resolvePublicBase } = await import('./mobile-review');
+      const base = resolvePublicBase(env);
       const items = [];
       for (const brand of brands) {
         if (!brand || !canAccessBrandSlug(user, brand.slug)) continue;
@@ -1111,7 +1112,10 @@ export async function callMcpTool(
           ORDER BY created_at DESC LIMIT 20
         `;
         for (const row of rows as Array<Record<string, string | null>>) {
-          const videoUrl = row.video_key ? toPublicMediaUrl(env, row.video_key) : null;
+          const revision = Number(row.revision ?? 1);
+          const mobileUrl = await mobileReviewUrl(env, {
+            brandId: brand.id, entityType: 'video_output', entityId: row.id!, revision, baseUrl: base,
+          }).catch(() => null);
           items.push({
             video_id: row.id,
             brand_slug: brand.slug,
@@ -1119,8 +1123,9 @@ export async function callMcpTool(
             headline: `${brand.name}｜影片審核`,
             title: row.title,
             caption: row.caption,
-            revision: Number(row.revision ?? 1),
-            video_url: videoUrl,
+            revision,
+            video_url: mobileUrl,
+            mobile_review_url: mobileUrl,
           });
         }
       }

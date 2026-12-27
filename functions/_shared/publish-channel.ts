@@ -277,6 +277,11 @@ export async function applyBufferStatus(
   status: string,
 ): Promise<void> {
   const sql = getSql(env);
+  const meta = await sql`
+    SELECT brand_id, platform, pending_id, video_kind, last_error
+    FROM buffer_publish_queue WHERE id = ${row.id}::uuid LIMIT 1
+  `;
+  const m = meta[0] as { brand_id: string; platform: string; pending_id: string | null; video_kind: string | null; last_error: string | null } | undefined;
   if (status === 'sent' || status === 'published') {
     await sql`
       UPDATE buffer_publish_queue
@@ -286,12 +291,33 @@ export async function applyBufferStatus(
     if (row.content_id) {
       await sql`UPDATE contents SET status = 'published', updated_at = now() WHERE id = ${row.content_id}::uuid AND status = 'scheduled'`;
     }
+    if (m) {
+      const { notifyPublishResult } = await import('./bot-notify');
+      await notifyPublishResult(env, m.brand_id, {
+        id: m.pending_id ?? row.id,
+        ok: true,
+        kind: 'post',
+        contentType: m.video_kind ? '影片審核' : '文章審核',
+        permalink: null,
+      }).catch(() => undefined);
+    }
   } else if (status === 'error') {
+    const err = m?.last_error ?? 'Buffer 發布失敗，請到 Buffer 後台看原因';
     await sql`
       UPDATE buffer_publish_queue
-      SET status = 'failed', last_error = 'Buffer 發布失敗，請到 Buffer 後台看原因', updated_at = now()
+      SET status = 'failed', last_error = ${err}, updated_at = now()
       WHERE id = ${row.id}::uuid AND status = 'pushed_to_buffer'
     `;
+    if (m) {
+      const { notifyPublishResult } = await import('./bot-notify');
+      await notifyPublishResult(env, m.brand_id, {
+        id: m.pending_id ?? row.id,
+        ok: false,
+        kind: 'post',
+        contentType: m.video_kind ? '影片審核' : '文章審核',
+        error: err,
+      }).catch(() => undefined);
+    }
   }
 }
 

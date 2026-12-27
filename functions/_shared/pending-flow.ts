@@ -317,6 +317,9 @@ async function promotePost(env: Env, item: PendingItem): Promise<{ contentId: st
   const { platforms: readiness } = await getPlatformReadiness(env, item.brandId, 'go');
   const problems = platforms.flatMap((platform) => readiness[platform].reason ?? []);
   if (problems.length) throw new Error(problems.join('；'));
+  const { assertBrandPlatformsActive } = await import('./platform-pause');
+  const pauseMsg = await assertBrandPlatformsActive(env, item.brandId, [...platforms]);
+  if (pauseMsg) throw new Error(pauseMsg);
   const files = cleanMedia(item.media);
   const tooMany = mediaProblems([...platforms], files, 'go');
   if (tooMany.length) throw new Error(tooMany.join('；'));

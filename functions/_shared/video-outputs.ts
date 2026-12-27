@@ -257,9 +257,19 @@ export async function putOutputFile(env: Env, row: OutputRow, kind: 'video' | 'c
   const next = saved[0] as { id: string; brand_id: string; title: string; edit_pack: { revision?: number; caption?: string; videoKey?: string } };
   if (next.edit_pack?.videoKey) {
     const { notifyVideoReview } = await import('./bot-notify');
+    const { mobileReviewUrl, resolvePublicBase } = await import('./mobile-review');
+    const revision = Number(next.edit_pack.revision ?? 1);
+    const previewUrl = await mobileReviewUrl(env, {
+      brandId: next.brand_id,
+      entityType: 'video_output',
+      entityId: next.id,
+      revision,
+      baseUrl: resolvePublicBase(env),
+    }).catch(() => null);
     await notifyVideoReview(env, next.brand_id, {
       id: next.id, title: next.title, caption: next.edit_pack.caption ?? null,
-      videoUrl: null, revision: Number(next.edit_pack.revision ?? 1),
+      videoUrl: previewUrl, revision,
+      mobileReviewUrl: previewUrl,
     }).catch((e) => console.error('[review] 影片通知失敗', e));
   }
 }

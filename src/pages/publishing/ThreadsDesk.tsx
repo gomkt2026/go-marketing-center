@@ -219,7 +219,7 @@ export function ThreadsDesk({
               return bits.filter(Boolean).join(' · ') || '掃描完成';
             })}
           >
-            {busyKey === 'scan' ? '派單中…' : data.musePatrol ? '請 Muse 海巡' : '立即掃文'}
+            {busyKey === 'scan' ? '派單中…' : (data.patrolSearchDriver === 'go' || data.musePatrol) ? '立即海巡' : '立即掃文'}
           </Button>
           <Link to={`/${slug}/thread-replies`} style={{ fontSize: 13 }}>看歷史佇列</Link>
         </div>
@@ -228,9 +228,11 @@ export function ThreadsDesk({
       {pendingReplies.length === 0 && (
         <Card>
           <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
-            {data.musePatrol
-              ? '目前沒有待回覆。按「請 Muse 海巡」會建立任務。Muse 要定時來領取，才會搜尋並寫回覆。這用的是 Muse 自己的資源，不是 GO 的模型。'
-              : '目前沒有待回覆。按「立即掃文」抓熱門公開文;若關鍵字搜尋還沒過審,這裡會一直是空的。'}
+            {data.patrolSearchDriver === 'go'
+              ? '目前沒有待回覆。按「立即海巡」由 GO 關鍵字搜尋並產候選，已核准的會通知海巡專員。'
+              : data.musePatrol
+                ? '目前沒有待回覆。按「立即海巡」會派任務並通知海巡專員；執行端領取後才會搜尋並寫回覆。'
+                : '目前沒有待回覆。按「立即掃文」抓熱門公開文;若關鍵字搜尋還沒過審,這裡會一直是空的。'}
           </p>
         </Card>
       )}

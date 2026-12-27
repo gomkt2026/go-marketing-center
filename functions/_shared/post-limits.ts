@@ -12,7 +12,8 @@ export async function postLimitIssue(env: Env, brandId: string, at: string, exce
   const sql = getSql(env);
   const limits = await sql`
     SELECT coalesce(daily_post_cap, 2) AS daily_post_cap FROM brands WHERE id = ${brandId}::uuid
-  `.catch(() => [{ daily_post_cap: 2 }]);
+  `.catch(() => null);
+  if (!limits?.length) return '無法讀取品牌發文上限，已停止排程。請稍後再試或聯絡管理員';
   const cap = Math.max(1, Math.min(5, Number((limits[0] as { daily_post_cap?: number })?.daily_post_cap ?? 2)));
   const day = taipeiDay(at);
   const from = `${day}T00:00:00+08:00`;
@@ -22,7 +23,8 @@ export async function postLimitIssue(env: Env, brandId: string, at: string, exce
     WHERE brand_id = ${brandId}::uuid AND kind = 'post' AND status = 'approved'
       AND scheduled_at >= ${from}::timestamptz AND scheduled_at < ${to}::timestamptz
       AND (${exceptPendingId ?? null}::uuid IS NULL OR id <> ${exceptPendingId ?? null}::uuid)
-  `.catch(() => []);
+  `.catch(() => null);
+  if (!approved) return '無法讀取今日已核准篇數，已停止排程。請稍後再試';
   const queued = await sql`
     SELECT DISTINCT ON (coalesce(pending_id::text, id::text)) coalesce(pending_id::text, id::text) AS id, scheduled_at
     FROM buffer_publish_queue
@@ -30,7 +32,8 @@ export async function postLimitIssue(env: Env, brandId: string, at: string, exce
       AND scheduled_at >= ${from}::timestamptz AND scheduled_at < ${to}::timestamptz
       AND (${exceptPendingId ?? null}::uuid IS NULL OR pending_id IS DISTINCT FROM ${exceptPendingId ?? null}::uuid)
     ORDER BY coalesce(pending_id::text, id::text), scheduled_at
-  `.catch(() => []);
+  `.catch(() => null);
+  if (!queued) return '無法讀取 Buffer 佇列狀態，已停止排程。請稍後再試';
   const seen = new Set((approved as Array<{ id: string }>).map((row) => row.id));
   const times = [
     ...(approved as Array<{ scheduled_at: string }>),

@@ -301,6 +301,7 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
   replyDailyCap?: number;
   replyHourlyCap?: number;
   patrolSearchDriver?: 'go' | 'agent';
+  threadsAccountName?: string | null;
 }): Promise<void> {
   await ensureMusePatrolSchema(env);
   const sql = getSql(env);
@@ -335,6 +336,21 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
       UPDATE brands SET patrol_search_driver = ${input.patrolSearchDriver}, updated_at = now()
       WHERE id = ${brandId}::uuid
     `;
+  }
+  const threadsName = input.threadsAccountName?.trim().replace(/^@/, '') || null;
+  if (threadsName) {
+    const existing = await sql`
+      SELECT id FROM brand_social_accounts
+      WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary LIMIT 1
+    `;
+    if (existing.length) {
+      await sql`UPDATE brand_social_accounts SET account_name = ${threadsName}, updated_at = now() WHERE id = ${(existing[0] as { id: string }).id}::uuid`;
+    } else {
+      await sql`
+        INSERT INTO brand_social_accounts (brand_id, platform, account_name, is_primary, status)
+        VALUES (${brandId}::uuid, 'threads', ${threadsName}, true, 'pending')
+      `;
+    }
   }
 }
 
@@ -483,6 +499,8 @@ export async function dispatchMuseThreadsScan(
     VALUES (${params.brandId}::uuid, ${muse.id}::uuid, ${agent}, 'reply', 'Threads 海巡回覆',
             ${instruction}, ${creator}::uuid)
   `;
+  const { notifyPatrolScanWork } = await import('./bot-notify');
+  await notifyPatrolScanWork(env, params.brandId, '已建立海巡任務，請海巡專員依時段執行搜尋').catch(() => undefined);
   return { dispatched: true, detail: '已請目前執行端去 Threads 搜尋相關貼文，完成後會出現在待審核' };
 }
 

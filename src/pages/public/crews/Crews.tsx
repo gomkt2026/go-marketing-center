@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { PublicFrame } from '@/pages/public/Landing';
 import { LocalLink, useCopy, useLocale } from '@/pages/public/locale';
@@ -95,9 +95,38 @@ export function CrewProfile() {
               <CrewLeadForm crew={crew} />
             </div>
           </div>
+          <CrewVideos slug={crew.slug} title={page.moreVideos} />
         </div>
       </section>
     </PublicFrame>
+  );
+}
+
+/** 後台核准並打開公開的影片。沒有就整區不顯示。 */
+function CrewVideos({ slug, title }: { slug: string; title: string }) {
+  const [videos, setVideos] = useState<{ id: string; title: string; videoUrl: string; coverUrl: string | null }[]>([]);
+  useEffect(() => {
+    let live = true;
+    setVideos([]);
+    fetch(`/api/public/crew-videos?crew=${encodeURIComponent(slug)}`)
+      .then((r) => (r.ok ? r.json() : { videos: [] }))
+      .then((d: { videos?: typeof videos }) => { if (live) setVideos(d.videos ?? []); })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [slug]);
+  if (!videos.length) return null;
+  return (
+    <section style={{ marginTop: 32 }}>
+      <h2 style={{ fontSize: 22, marginBottom: 12 }}>{title}</h2>
+      <div className="crew-grid">
+        {videos.map((v) => (
+          <figure key={v.id} style={{ margin: 0 }}>
+            <div className="crew-video"><video src={v.videoUrl} poster={v.coverUrl ?? undefined} controls playsInline preload="none" style={{ width: '100%', height: '100%' }} /></div>
+            <figcaption style={{ marginTop: 8, fontWeight: 700 }}>{v.title}</figcaption>
+          </figure>
+        ))}
+      </div>
+    </section>
   );
 }
 

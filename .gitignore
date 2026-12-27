@@ -38,3 +38,10 @@ dist/
 .wrangler/
 .dev.vars
 
+
+# 剪輯 Skill 本機安裝的套件、模型、字型、品牌樣式
+tools/brand-shorts/.venv/
+tools/brand-shorts/models/
+tools/brand-shorts/fonts/
+tools/brand-shorts/brand/
+tools/brand-shorts/__pycache__/

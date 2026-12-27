@@ -2389,3 +2389,91 @@ export const aiModelsApi = {
   test: (model: string) =>
     request<{ ok: boolean; detail: string }>('/api/settings/ai-models', { method: 'POST', body: JSON.stringify({ test: true, model }) }),
 };
+
+// ---------------------------------------------------------------- 剪好的成品
+
+export type OutputPlatform = 'facebook' | 'instagram' | 'threads';
+
+export interface VideoOutput {
+  id: string;
+  brandSlug: string;
+  title: string;
+  status: 'uploading' | 'pending' | 'changes' | 'declined' | 'approved';
+  revision: number;
+  videoUrl: string | null;
+  coverUrl: string | null;
+  videoSize: number;
+  caption: string;
+  hashtags: string[];
+  crewName: string;
+  crewSlug: string | null;
+  editLog: string;
+  via: 'web' | 'skill';
+  uploader: string;
+  reviewer: string | null;
+  reviewedAt: string | null;
+  reason: string | null;
+  social: OutputPlatform[];
+  crewPage: boolean;
+  downloadPath: string | null;
+  createdAt: string;
+}
+
+export interface VideoOutputInput {
+  title: string;
+  caption: string;
+  hashtags: string;
+  crewName: string;
+  crewSlug: string;
+}
+
+export interface ShortsStyle {
+  showLogo: boolean;
+  seriesTitle: string;
+  mainColor: string;
+  accentColor: string;
+  endLines: string[];
+  endSub: string;
+  endCta: string;
+}
+
+export type OutputAction =
+  | { action: 'approve'; revision: number }
+  | { action: 'changes' | 'declined'; reason: string }
+  | { action: 'social'; platforms: OutputPlatform[] }
+  | { action: 'crew_page'; on: boolean; crewSlug?: string }
+  | { action: 'download'; on: boolean };
+
+const outputPath = '/api/video-outputs';
+
+export const videoOutputsApi = {
+  list: (brand: string) => request<{ outputs: VideoOutput[] }>(`${outputPath}?brand=${encodeURIComponent(brand)}`),
+  create: (brand: string, body: VideoOutputInput) =>
+    request<{ id: string }>(outputPath, { method: 'POST', body: JSON.stringify({ brand, ...body }) }),
+  edit: (id: string, body: Partial<VideoOutputInput>) =>
+    request<{ output: VideoOutput }>(`${outputPath}/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  act: (id: string, body: OutputAction) =>
+    request<{ output: VideoOutput }>(`${outputPath}/${id}`, { method: 'POST', body: JSON.stringify(body), timeoutMs: 90_000 }),
+  remove: (id: string) => request<{ ok: boolean }>(`${outputPath}/${id}`, { method: 'DELETE' }),
+  style: (brand: string) =>
+    request<{ logoUrl: string | null; style: ShortsStyle }>(`${outputPath}/style?brand=${encodeURIComponent(brand)}`),
+  saveStyle: (brand: string, style: ShortsStyle) =>
+    request<{ style: ShortsStyle }>(`${outputPath}/style?brand=${encodeURIComponent(brand)}`, { method: 'PUT', body: JSON.stringify(style) }),
+  /** 用 XHR 才看得到上傳進度 */
+  putFile: (id: string, kind: 'video' | 'cover', file: File, onProgress?: (percent: number) => void) =>
+    new Promise<VideoOutput>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('PUT', `${outputPath}/${id}/${kind}`);
+      xhr.withCredentials = true;
+      xhr.responseType = 'json';
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress?.(Math.round((e.loaded / e.total) * 100)); };
+      xhr.onload = () => {
+        const data = (xhr.response ?? {}) as { output?: VideoOutput; error?: string };
+        if (xhr.status < 300 && data.output) resolve(data.output);
+        else reject(new ApiError(xhr.status, data.error ?? '上傳失敗，請再試一次'));
+      };
+      xhr.onerror = () => reject(new ApiError(0, '網路中斷，請再試一次'));
+      xhr.send(file);
+    }),
+};

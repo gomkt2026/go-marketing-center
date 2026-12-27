@@ -186,7 +186,7 @@ export async function listVideoJobs(
           LEFT JOIN podcast_episodes e ON e.id = v.podcast_episode_id
           LEFT JOIN brands b ON b.id = v.brand_id
           WHERE v.brand_id = ANY(${params.brandIds}::uuid[])
-            AND v.podcast_episode_id = ${params.episodeId}::uuid
+            AND v.edit_pack->>'kind' IS DISTINCT FROM 'finished_upload' AND v.podcast_episode_id = ${params.episodeId}::uuid
           ORDER BY v.created_at DESC LIMIT ${limit}
         `
       : await sql`
@@ -195,6 +195,7 @@ export async function listVideoJobs(
           LEFT JOIN podcast_episodes e ON e.id = v.podcast_episode_id
           LEFT JOIN brands b ON b.id = v.brand_id
           WHERE v.brand_id = ANY(${params.brandIds}::uuid[])
+            AND v.edit_pack->>'kind' IS DISTINCT FROM 'finished_upload'
           ORDER BY v.created_at DESC LIMIT ${limit}
         `;
     return (rows as Record<string, unknown>[]).map(mapVideoJob);
@@ -206,6 +207,7 @@ export async function listVideoJobs(
         LEFT JOIN podcast_episodes e ON e.id = v.podcast_episode_id
         LEFT JOIN brands b ON b.id = v.brand_id
         WHERE v.podcast_episode_id = ${params.episodeId}::uuid
+          AND v.edit_pack->>'kind' IS DISTINCT FROM 'finished_upload'
         ORDER BY v.created_at DESC LIMIT ${limit}
       `
     : params.brandId
@@ -215,6 +217,7 @@ export async function listVideoJobs(
           LEFT JOIN podcast_episodes e ON e.id = v.podcast_episode_id
           LEFT JOIN brands b ON b.id = v.brand_id
           WHERE v.brand_id = ${params.brandId}::uuid
+            AND v.edit_pack->>'kind' IS DISTINCT FROM 'finished_upload'
           ORDER BY v.created_at DESC LIMIT ${limit}
         `
       : await sql`
@@ -222,6 +225,7 @@ export async function listVideoJobs(
           FROM video_jobs v
           LEFT JOIN podcast_episodes e ON e.id = v.podcast_episode_id
           LEFT JOIN brands b ON b.id = v.brand_id
+          WHERE v.edit_pack->>'kind' IS DISTINCT FROM 'finished_upload'
           ORDER BY v.created_at DESC LIMIT ${limit}
         `;
   return (rows as Record<string, unknown>[]).map(mapVideoJob);

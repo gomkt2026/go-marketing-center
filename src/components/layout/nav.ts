@@ -120,6 +120,8 @@ export const navSections: NavSection[] = [
     label: '工班影片',
     group: 'more',
     tabs: [
+      b('剪輯與成品', '/crew-videos', { onlySlugs: ['fixercowork'] }),
+      { label: '剪輯與成品', path: '/fixercowork/crew-videos', onlyOrg: JIANGGUAN, adminOnly: true, hideFor: ['fixercowork'] },
       { label: '拍片需求', path: '/crew-video-requests', onlyOrg: JIANGGUAN, adminOnly: true },
       { label: '工班客源', path: '/crew-leads', onlyOrg: JIANGGUAN, adminOnly: true },
       { label: '公開工班頁', path: '/crews', onlyOrg: JIANGGUAN, adminOnly: true, external: true },

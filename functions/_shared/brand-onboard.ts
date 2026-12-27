@@ -253,6 +253,8 @@ export async function onboardBrand(env: Env, raw: OnboardBrandInput, actorUserId
     voiceGender,
     voiceId: voice.voiceId,
     nickname: input.editorNickname,
+    // 寫稿會用到這筆資料，所以照樣建立；對外的 AI 人物要由使用者自己決定要不要開
+    publicPersona: false,
   });
   await sql`
     INSERT INTO ai_agents (brand_id, role_id, display_name, avatar_color, is_active, persona)

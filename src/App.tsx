@@ -27,7 +27,7 @@ const CollaborationList = lazyPage(() => import('@/pages/collaboration/Collabora
 const EcosystemSchedule = lazyPage(() => import('@/pages/collaboration/EcosystemSchedule'), 'EcosystemSchedule');
 const Campaigns = lazyPage(() => import('@/pages/campaign/Campaigns'), 'Campaigns');
 const ReviewCenter = lazyPage(() => import('@/pages/content/ReviewCenter'), 'ReviewCenter');
-const Podcast = lazyPage(() => import('@/pages/podcast/Podcast'), 'Podcast');
+const Podcast = lazyPage(() => import('@/pages/podcast/Podcast'), 'PodcastHub');
 const BrandPodcast = lazyPage(() => import('@/pages/podcast/Podcast'), 'BrandPodcast');
 const Shorts = lazyPage(() => import('@/pages/shorts/Shorts'), 'Shorts');
 const HomigoTutorials = lazyPage(() => import('@/pages/shorts/HomigoTutorials'), 'HomigoTutorials');
@@ -41,7 +41,7 @@ const Settings = lazyPage(() => import('@/pages/settings/Settings'), 'Settings')
 const McpConnect = lazyPage(() => import('@/pages/settings/McpConnect'), 'McpConnect');
 const MetaThreadsPlaybook = lazyPage(() => import('@/pages/settings/MetaThreadsPlaybook'), 'MetaThreadsPlaybook');
 const SocialAccounts = lazyPage(() => import('@/pages/settings/SocialAccounts'), 'SocialAccounts');
-const AgentPersonas = lazyPage(() => import('@/pages/settings/AgentPersonas'), 'AgentPersonas');
+const AiPersona = lazyPage(() => import('@/pages/brand/AiPersona'), 'AiPersona');
 const EventList = lazyPage(() => import('@/pages/event/EventList'), 'EventList');
 const EventDetail = lazyPage(() => import('@/pages/event/EventDetail'), 'EventDetail');
 const EventRegister = lazyPage(() => import('@/pages/public/EventRegister'), 'EventRegister');
@@ -121,6 +121,12 @@ function McpRedirect() {
   return currentBrand ? <Navigate to={`/${currentBrand.slug}/ai-connect`} replace /> : <McpConnect />;
 }
 
+function PersonaRedirect() {
+  const { currentBrand, brandsLoading } = useBrand();
+  if (brandsLoading) return <LoadingState />;
+  return <Navigate to={currentBrand ? `/${currentBrand.slug}/personas` : '/home'} replace />;
+}
+
 function BrandQueueRedirect({ queue }: { queue: 'posts' | 'threads' | 'patrol' }) {
   const { brand } = useParams();
   return <Navigate to={brand ? `/${brand}/contents?queue=${queue}` : '/home'} replace />;
@@ -167,7 +173,8 @@ function AppRoutes() {
         <Route path="/:brand/social" element={<SocialAccounts />} />
         <Route path="/:brand/posting-times" element={<PostingTimes />} />
         <Route path="/:brand/briefings" element={<BrandBriefings />} />
-        <Route path="/personas" element={<AdminOnly><AgentPersonas /></AdminOnly>} />
+        <Route path="/personas" element={<PersonaRedirect />} />
+        <Route path="/:brand/personas" element={<AiPersona />} />
         <Route path="/:brand/chief" element={<BrandChief />} />
         <Route path="/:brand/analytics" element={<Analytics />} />
         <Route path="/:brand/learning" element={<Learning />} />

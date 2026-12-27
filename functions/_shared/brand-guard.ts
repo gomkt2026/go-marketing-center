@@ -9,6 +9,7 @@ import {
 } from './auth';
 import { getSql } from './db';
 import { error } from './response';
+import { canSeeMeeting, meetingBrands } from './meeting-access';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -65,8 +66,11 @@ export async function guardMeeting(request: Request, env: Env): Promise<Response
   if (auth instanceof Response) return auth;
   const sql = getSql(env);
   const rows = await sql`SELECT brand_id FROM meetings WHERE id = ${id}::uuid LIMIT 1`;
-  const brandId = (rows[0] as { brand_id: string | null } | undefined)?.brand_id ?? null;
-  return allowBrands(auth, [brandId], 'Meeting not found', rows.length > 0);
+  if (!rows.length) return error('找不到這場會議', 404);
+  if (isSuperAdmin(auth)) return null;
+  const brands = await meetingBrands(env, id);
+  const hostId = (rows[0] as { brand_id: string | null }).brand_id;
+  return canSeeMeeting(auth, hostId, brands.map((b) => b.brandId)) ? null : forbidden();
 }
 
 export async function guardAgent(request: Request, env: Env): Promise<Response | null> {

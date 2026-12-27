@@ -1,15 +1,18 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../_shared/env';
-import { requireAuth } from '../../_shared/auth';
+import { requireAuth, requireReviewRole } from '../../_shared/auth';
 import { getSql } from '../../_shared/db';
 import { json, error } from '../../_shared/response';
 import { logActivity } from '../../_shared/activity';
 import { writeAgentPersona } from '../../_shared/agent-persona';
+import { VOICE_PRESETS } from '../../_shared/brand-onboard';
 
 // 更新 Agent 人設(僅覆寫提供的欄位,avatarUrl 由頭像生成端點管理)
 export const onRequestPut: PagesFunction<Env> = async (context) => {
   const auth = await requireAuth(context.request, context.env);
   if (auth instanceof Response) return auth;
+  const allowed = requireReviewRole(auth);
+  if (allowed !== true) return allowed;
 
   const agentId = context.params.id as string;
   const body = await context.request.json().catch(() => ({})) as {
@@ -18,6 +21,10 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     temperament?: string;
     catchphrase?: string;
     focus?: string;
+    /** 換成系統提供的男聲或女聲 */
+    voice?: 'male' | 'female';
+    /** 對外人物的開關；關掉不影響寫稿 */
+    enabled?: boolean;
   };
 
   const sql = getSql(context.env);
@@ -27,7 +34,15 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
 
   const persona = { ...(agent.persona ?? {}) } as Record<string, unknown>;
   for (const key of ['nickname', 'characterTitle', 'temperament', 'catchphrase', 'focus'] as const) {
-    if (body[key] !== undefined) persona[key] = body[key];
+    if (body[key] !== undefined) persona[key] = String(body[key]).trim().slice(0, 500);
+  }
+  if (body.voice === 'male' || body.voice === 'female') {
+    persona.voiceGender = body.voice;
+    persona.voiceId = VOICE_PRESETS[body.voice].voiceId;
+  }
+  if (typeof body.enabled === 'boolean') {
+    if (body.enabled && !persona.nickname) return error('請先填名字', 400);
+    persona.publicPersona = body.enabled;
   }
 
   try {

@@ -57,6 +57,19 @@ async function request<T>(path: string, init?: RequestOpts): Promise<T> {
   }
 }
 
+/** 需要登入才能聽的聲音。合成可能要十幾秒，所以不套一般的逾時。 */
+async function requestAudio(path: string, body: unknown, signal?: AbortSignal): Promise<Blob> {
+  const res = await fetch(path, {
+    method: 'POST', credentials: 'include', signal,
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({})) as { error?: string };
+    throw new ApiError(res.status, data.error ?? '聲音播不出來');
+  }
+  return res.blob();
+}
+
 type SocialPlatform = 'facebook' | 'instagram' | 'threads';
 const SOCIAL_PLATFORMS: SocialPlatform[] = ['facebook', 'instagram', 'threads'];
 
@@ -806,11 +819,23 @@ export const api = {
       body: JSON.stringify({ content }),
     }),
 
-  createMeeting: (body: { title: string; topic?: string; brandSlug?: string; crossBrand?: boolean; kickoff?: boolean; mode?: 'standard' | 'live_editors' }) =>
+  createMeeting: (body: { title?: string; topic: string; agentIds: string[]; allowCrossOrg?: boolean; mode: 'standard' | 'live_editors' }) =>
     request<{ meeting: import('@/types').Meeting; aiError?: string | null }>('/api/meetings', {
       method: 'POST',
       body: JSON.stringify(body),
     }),
+
+  editMeetingMessage: (id: string, messageId: string, content: string) =>
+    request<{ ok: boolean; content: string }>(`/api/meetings/${id}/messages/${messageId}`, { method: 'PUT', body: JSON.stringify({ content }) }),
+
+  deleteMeetingMessage: (id: string, messageId: string) =>
+    request<{ ok: boolean }>(`/api/meetings/${id}/messages/${messageId}`, { method: 'DELETE' }),
+
+  meetingMessageAudio: (id: string, messageId: string, signal?: AbortSignal) =>
+    requestAudio(`/api/meetings/${id}/messages/${messageId}/audio`, {}, signal),
+
+  meetingToPodcast: (id: string) =>
+    request<{ episodeId: string; existed: boolean }>(`/api/meetings/${id}/podcast`, { method: 'POST' }),
 
   concludeMeeting: (id: string) =>
     request<{
@@ -885,8 +910,17 @@ export const api = {
       { method: 'POST', body: JSON.stringify(body) },
     ),
 
+  createAgent: (brandSlug: string) => request<{ id: string }>('/api/agents', { method: 'POST', body: JSON.stringify({ brandSlug }) }),
+
+  draftAgentPersona: (id: string) =>
+    request<{ draft: { nickname: string; characterTitle: string; temperament: string; catchphrase: string; focus: string } }>(`/api/agents/${id}/draft`, { method: 'POST' }),
+
+  agentVoicePreview: (id: string, body: { voice?: 'male' | 'female'; nickname?: string }, signal?: AbortSignal) =>
+    requestAudio(`/api/agents/${id}/voice`, body, signal),
+
   updateAgentPersona: (id: string, body: {
     nickname?: string; characterTitle?: string; temperament?: string; catchphrase?: string; focus?: string;
+    voice?: 'male' | 'female'; enabled?: boolean;
   }) =>
     request<{ agent: { id: string; displayName: string; persona: import('@/types').AgentPersona } }>(`/api/agents/${id}`, {
       method: 'PUT',
@@ -1295,7 +1329,7 @@ export const api = {
   eventExportUrl: (eventId: string) => `/api/events/${eventId}/export`,
 
   // -- Podcast(三小編熱門話題節目) ------------------------------------------
-  podcastEpisodes: (status?: string, show?: 'trio' | 'bbbox') => {
+  podcastEpisodes: (status?: string, show?: 'trio' | 'bbbox' | 'meeting') => {
     const query = new URLSearchParams();
     if (status) query.set('status', status);
     if (show) query.set('show', show);

@@ -59,7 +59,7 @@ export const navSections: NavSection[] = [
     group: 'create',
     tabs: [
       b('品牌智慧', '/intelligence'),
-      { label: 'AI 人物', path: '/personas', hideFor: ['bbbox'], adminOnly: true },
+      b('AI 人物', '/personas'),
       b('發文時段', '/posting-times'),
     ],
   },

@@ -6,6 +6,7 @@ import { json, error } from '../../../_shared/response';
 import { buildBrandContext, type BrandContext } from '../../../_shared/prompts';
 import { generatePlatformPost, saveGeneratedContent, findBrandAgent, type SocialPlatform } from '../../../_shared/generate';
 import { logActivity } from '../../../_shared/activity';
+import { meetingBrands } from '../../../_shared/meeting-access';
 import type { PostPlanItem } from '../../../_shared/meeting-ai';
 
 // 執行會議結論的發文計畫:依 postPlan 逐項生成貼文草稿進入發布佇列
@@ -23,8 +24,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!plan.length) return error('這場會議沒有發文計畫,請先產生會議結論', 400);
   if (meeting.metadata?.planExecuted) return error('發文計畫已執行過', 400);
 
-  const brandRows = await sql`SELECT id, slug FROM brands WHERE is_active = true`;
-  const brandBySlug = new Map((brandRows as { id: string; slug: string }[]).map((b) => [b.slug, b.id]));
+  // 只能寫進這場會議有參加的品牌
+  const brandBySlug = new Map((await meetingBrands(context.env, meetingId)).map((b) => [b.brandSlug, b.brandId]));
 
   const work = (async () => {
     // 同品牌共用 brandCtx,減少重複查詢
@@ -32,7 +33,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     async function getCtx(slug: string) {
       if (!ctxCache.has(slug)) {
         const brandId = brandBySlug.get(slug);
-        if (!brandId) throw new Error(`找不到品牌 ${slug}`);
+        if (!brandId) throw new Error(`${slug} 沒有參加這場會議`);
         const [ctx, agentId] = await Promise.all([
           buildBrandContext(context.env, brandId),
           findBrandAgent(context.env, brandId),

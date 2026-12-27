@@ -1955,6 +1955,8 @@ export interface BrandSettings {
   museReviewIntervalMin?: number;
   museReviewPrompt?: string;
   grokbotWebhook?: { hasUrl: boolean; hasAuth: boolean };
+  reviewBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
+  reviewBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
 }
 
 export interface AgentConnector {
@@ -2058,6 +2060,10 @@ export const brandSettingsApi = {
     museReviewIntervalMin?: number;
     grokbotWebhookUrl?: string;
     grokbotWebhookAuth?: string;
+    reviewBotId?: string | null;
+    reviewBotName?: string;
+    reviewBotWebhookUrl?: string;
+    reviewBotWebhookAuth?: string;
   }) =>
     request<BrandSettings>(`/api/brands/${slug}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
   connectors: (slug: string) => request<{ connectors: AgentConnector[] }>(`/api/brands/${slug}/connectors`),
@@ -2328,6 +2334,7 @@ export interface PendingConfirmation {
   submittedByAgent?: string | null;
   platforms?: string[];
   hashtags?: string[];
+  revision?: number;
   payload?: {
     dryRun?: boolean;
     /** 各平台不同的文案 */
@@ -2339,7 +2346,7 @@ export interface PendingConfirmation {
 
 export const pendingApi = {
   list: (slug: string) => request<{ items: PendingConfirmation[]; publish?: PublishOptions }>(`/api/brands/${slug}/pending`),
-  decide: (slug: string, pendingId: string, decision: 'approve' | 'reject' | 'revise', extra: { comment?: string; scheduledAt?: string } = {}) =>
+  decide: (slug: string, pendingId: string, decision: 'approve' | 'reject' | 'revise', extra: { comment?: string; scheduledAt?: string; revision?: number } = {}) =>
     request<{ ok: boolean; scheduledAt?: string }>(`/api/brands/${slug}/pending`, {
       method: 'POST', body: JSON.stringify({ pendingId, decision, ...extra }), timeoutMs: 60_000,
     }),

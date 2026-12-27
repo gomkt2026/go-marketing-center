@@ -701,32 +701,67 @@ export const AGENT_MCP_TOOLS = [
   },
   {
     name: 'approve_and_schedule_post',
-    description: '核准一篇待審貼文並交給 GO 排程。可改文案或排程時間。真正發文由 GO 呼叫 Buffer，不會回傳 Buffer Key。',
+    description: '使用者明確說核准時，才核准並排程。一定要帶看到的 revision。核准後依品牌設定由 Buffer 或 Go 發布。',
     inputSchema: {
       type: 'object',
       properties: {
         brand_slug: { type: 'string' },
         post_id: { type: 'string' },
-        body: { type: 'string' },
+        revision: { type: 'number' },
         scheduled_at: { type: 'string' },
       },
-      required: ['post_id'],
+      required: ['post_id', 'revision'],
       additionalProperties: false,
     },
   },
   {
     name: 'reject_or_revise_post',
-    description: '退件或要求重寫一篇待審貼文。若是品牌規則修正，把 as_rule 設為 true。',
+    description: '依使用者指示退件，或退回修改並寫回原因。一定要帶看到的 revision。',
     inputSchema: {
       type: 'object',
       properties: {
         brand_slug: { type: 'string' },
         post_id: { type: 'string' },
+        revision: { type: 'number' },
         decision: { type: 'string', enum: ['reject', 'revise'] },
         comment: { type: 'string' },
         as_rule: { type: 'boolean' },
       },
-      required: ['post_id', 'decision'],
+      required: ['post_id', 'decision', 'revision'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_pending_post',
+    description: '依使用者指示修改待審稿，改完仍維持待審。要帶看到的 revision。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        revision: { type: 'number' },
+        body: { type: 'string' },
+        title: { type: 'string' },
+        scheduled_at: { type: 'string' },
+      },
+      required: ['post_id', 'revision'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'replace_pending_post',
+    description: '一次替換同一篇待審稿的文案和全部圖片。仍維持待審，不新增、不核准、不排程。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        revision: { type: 'number' },
+        body: { type: 'string' },
+        title: { type: 'string' },
+        media: { type: 'array' },
+      },
+      required: ['post_id', 'revision', 'body', 'media'],
       additionalProperties: false,
     },
   },
@@ -973,8 +1008,8 @@ export async function callAgentTool(
     return { ok: true, brandSlug, payload: { summary: '已記錄成效' } };
   }
 
-  if (['list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post'].includes(name)) {
-    const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost } = await import('./review-publish-tools');
+  if (['list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post'].includes(name)) {
+    const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost, replacePendingPost, editPendingPost } = await import('./review-publish-tools');
     const requestedSlug = str(args.brand_slug, 40) || str(args.brand, 40) || brandSlug;
     if (requestedSlug !== brandSlug) {
       return { ok: false, brandSlug, payload: { error: '沒有這個品牌的權限', status: 403 } };
@@ -984,16 +1019,35 @@ export async function callAgentTool(
       if ('error' in listed) return { ok: false, brandSlug, payload: { error: listed.error, status: listed.status } };
       return { ok: true, brandSlug, payload: listed };
     }
+    const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+    if (!Number.isInteger(revision) || revision < 1) return { ok: false, brandSlug, payload: { error: '請帶上看到的 revision' } };
     if (name === 'approve_and_schedule_post') {
       const result = await approveAndSchedulePost(env, principal.user, {
         brandSlug,
         postId: str(args.post_id, 40),
-        body: str(args.body, 6000) || undefined,
         scheduledAt: str(args.scheduled_at, 40) || undefined,
         decidedBy: agent,
+        revision,
       });
       if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
-      return { ok: true, brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 由 GO 送 Buffer`, scheduledAt: result.scheduledAt } };
+      return { ok: true, brandSlug, payload: { summary: result.item?.payload?.dryRun ? '測試稿已核准，不會對外發布' : `已核准，預定 ${result.scheduledAt ?? '稍後'} 發布`, scheduledAt: result.scheduledAt } };
+    }
+    if (name === 'replace_pending_post') {
+      const result = await replacePendingPost(env, principal.user, {
+        brandSlug, postId: str(args.post_id, 40), revision, body: str(args.body, 6000), media: args.media,
+        title: str(args.title, 120) || undefined, decidedBy: agent,
+      });
+      if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+      return { ok: true, brandSlug, payload: { summary: '已替換，仍在待審', revision: result.item.revision, status: result.item.status } };
+    }
+    if (name === 'update_pending_post') {
+      const result = await editPendingPost(env, principal.user, {
+        brandSlug, postId: str(args.post_id, 40), revision,
+        body: str(args.body, 6000) || undefined, title: str(args.title, 120) || undefined,
+        scheduledAt: str(args.scheduled_at, 40) || undefined, decidedBy: agent,
+      });
+      if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error } };
+      return { ok: true, brandSlug, payload: { summary: '已修改，仍在待審', revision: result.item.revision, status: result.item.status } };
     }
     const decision = args.decision === 'reject' ? 'reject' : 'revise';
     const result = await rejectOrRevisePost(env, principal.user, {
@@ -1003,6 +1057,7 @@ export async function callAgentTool(
       comment: str(args.comment, 500) || undefined,
       asRule: Boolean(args.as_rule),
       decidedBy: agent,
+      revision,
     });
     if (!result.ok) return { ok: false, brandSlug, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
     return { ok: true, brandSlug, payload: { summary: decision === 'reject' ? '已退件' : '已退回重寫' } };

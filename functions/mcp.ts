@@ -17,9 +17,9 @@ const INSTRUCTIONS = [
   '你是 Go Marketing 的行銷連接器。用繁體中文，只根據工具回傳的資料回答，不要編造數字、媒體名或優惠。',
   '討論接下來發什麼、成效、想法時，先讀行程與成效。',
   '每個品牌只有一份行程，用 get_schedule 讀。要建議接下來發什麼，用 suggest_schedule_item 加到行程，等使用者採用；建議和待審都不會自動發布。',
-  '使用者採用並交給外部 AI 的工作，get_schedule 會標 canClaim=true：先 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇，做不了就 release_schedule_item。',
+  '使用者採用並交給外部 AI 的工作，get_schedule 會標 canClaim=true：先 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇，做不了就 release_schedule_item。待審中要重做圖和文案，用 replace_pending_post 換同一篇，不要另開新稿。',
   '使用者要你把寫好的貼文送審時，呼叫 submit_pending_post：一次帶齊 client_key、brand、platforms 和有順序的 media。圖片先用 save_image_asset、影片先用 create_video_upload 取得 asset id，再放進 media。送審不等於發布，要等人核准。',
-  '被退回的稿用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再送一次；行程上的工作被退回時，重新領取再交稿。使用者沒有明確說核准時，不可呼叫 approve_and_schedule_post。',
+  '被退回的稿用 list_pending_posts 且 status=revise 看意見，改好後用同一個 client_key 再送一次；行程上的工作被退回時，重新領取再交稿。審核時一定要帶看到的 revision。使用者說修改就用 update_pending_post，改完仍待審。使用者沒有明確說核准時，不可呼叫 approve_and_schedule_post。',
   '只有要把照片或影片補到一篇已經存在的貼文時，才呼叫 attach_post_media，帶 content_id 或貼文標題，以及 asset_id、image_base64 或 video_asset_id。新稿一律把素材依序放進 submit_pending_post 的 media。',
   '使用者沒有明確說要發或排程時，不可呼叫 schedule_post 的 mode=publish。',
   '三品牌總覽只用 get_portfolio，範圍是 TaskGo、Homigo、Washgo。寫入時必須指名品牌。',
@@ -159,7 +159,7 @@ export const onRequest: PagesFunction<Env> = async (context) => {
           }
         }
         // 個人金鑰和品牌金鑰都有的工具；個人金鑰走 callMcpTool，用 brand 指定品牌
-        const reviewTools = new Set<string>(['submit_pending_post', 'list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post', ...PLAN_TOOL_NAMES]);
+        const reviewTools = new Set<string>(['submit_pending_post', 'list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post', ...PLAN_TOOL_NAMES]);
         const outcome = AGENT_TOOL_NAMES.has(toolName) && (principal.connectorId || !reviewTools.has(toolName))
           ? await callAgentTool(env, principal, toolName, toolArgs)
           : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);

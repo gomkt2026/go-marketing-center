@@ -46,8 +46,8 @@ const VIDEO_MIME: Record<string, string> = {
   'video/quicktime': 'mov',
 };
 
-const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post', ...PLAN_WRITE_TOOLS]);
-const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_post']);
+const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post', ...PLAN_WRITE_TOOLS]);
+const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_post', 'update_pending_post']);
 
 export const MCP_TOOLS = [
   {
@@ -204,32 +204,68 @@ export const MCP_TOOLS = [
   },
   {
     name: 'approve_and_schedule_post',
-    description: '核准一篇待審貼文並交給 GO 排程。可改文案或排程時間。真正發文由 GO 呼叫 Buffer，不會回傳 Buffer Key。',
+    description: '使用者明確說核准時，才核准一篇待審貼文並排程。一定要帶 list_pending_posts 看到的 revision。內容改過後舊 revision 不能核准。可同時改排程時間。核准後依品牌設定由 Buffer 或 Go 在預定時間發布。',
     inputSchema: {
       type: 'object',
       properties: {
         brand_slug: { type: 'string' },
         post_id: { type: 'string' },
-        body: { type: 'string' },
+        revision: { type: 'number', description: 'list_pending_posts 或審核通知裡的 revision' },
         scheduled_at: { type: 'string' },
       },
-      required: ['post_id'],
+      required: ['post_id', 'revision'],
       additionalProperties: false,
     },
   },
   {
     name: 'reject_or_revise_post',
-    description: '退件或要求重寫一篇待審貼文。若是品牌規則修正，把 as_rule 設為 true。',
+    description: '依使用者指示退件，或退回修改並寫回原因。一定要帶看到的 revision。revise 會把原因留給重做的人。',
     inputSchema: {
       type: 'object',
       properties: {
         brand_slug: { type: 'string' },
         post_id: { type: 'string' },
+        revision: { type: 'number' },
         decision: { type: 'string', enum: ['reject', 'revise'] },
         comment: { type: 'string' },
         as_rule: { type: 'boolean' },
       },
-      required: ['post_id', 'decision'],
+      required: ['post_id', 'decision', 'revision'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'update_pending_post',
+    description: '依使用者指示修改待審稿的文案或預定時間。改完仍維持待審，不會核准也不會排程。要帶看到的 revision。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        revision: { type: 'number' },
+        body: { type: 'string' },
+        title: { type: 'string' },
+        scheduled_at: { type: 'string' },
+      },
+      required: ['post_id', 'revision'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'replace_pending_post',
+    description: '一次替換同一篇待審稿的文案和全部圖片或影片。替換後仍維持待審，不會新增稿件、不會核准、不會排程。要帶看到的 revision，media 依發布順序放完整清單。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        brand_slug: { type: 'string' },
+        post_id: { type: 'string' },
+        revision: { type: 'number' },
+        body: { type: 'string' },
+        title: { type: 'string' },
+        hashtags: { type: 'array', items: { type: 'string' } },
+        media: { type: 'array', description: '替換後的完整媒體，順序就是發布順序。每項填 asset_id，或 url 加 kind。' },
+      },
+      required: ['post_id', 'revision', 'body', 'media'],
       additionalProperties: false,
     },
   },
@@ -992,9 +1028,10 @@ export async function callMcpTool(
     };
   }
 
-  if (name === 'list_pending_posts' || name === 'approve_and_schedule_post' || name === 'reject_or_revise_post') {
-    const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost } = await import('./review-publish-tools');
+  if (name === 'list_pending_posts' || name === 'approve_and_schedule_post' || name === 'reject_or_revise_post' || name === 'replace_pending_post' || name === 'update_pending_post') {
+    const { listPendingPosts, approveAndSchedulePost, rejectOrRevisePost, replacePendingPost, editPendingPost } = await import('./review-publish-tools');
     const brandSlug = text(args.brand_slug, 40) || text(args.brand, 40) || undefined;
+    const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
     if (name === 'list_pending_posts') {
       const wanted = text(args.status, 20);
       const status = wanted === 'revise' || wanted === 'rejected' || wanted === 'approved' ? wanted : 'pending';
@@ -1002,16 +1039,36 @@ export async function callMcpTool(
       if ('error' in listed) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: listed.error, status: listed.status } };
       return { ok: true, brandSlug: brandSlug ?? null, payload: listed };
     }
+    if (!Number.isInteger(revision) || revision < 1) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '請帶上 list_pending_posts 看到的 revision' } };
     if (name === 'approve_and_schedule_post') {
       const result = await approveAndSchedulePost(env, user, {
         brandSlug,
         postId: text(args.post_id, 40),
-        body: text(args.body, 6000) || undefined,
         scheduledAt: text(args.scheduled_at, 40) || undefined,
         decidedBy: `mcp:${keyId}`,
+        revision,
       });
       if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
-      return { ok: true, brandSlug: result.brandSlug, payload: { summary: `已核准，預定 ${result.scheduledAt ?? '稍後'} 發布`, scheduledAt: result.scheduledAt } };
+      return { ok: true, brandSlug: result.brandSlug, payload: { summary: result.item?.payload?.dryRun ? '測試稿已核准，不會對外發布' : `已核准，預定 ${result.scheduledAt ?? '稍後'} 發布`, scheduledAt: result.scheduledAt } };
+    }
+    if (name === 'replace_pending_post') {
+      const result = await replacePendingPost(env, user, {
+        brandSlug, postId: text(args.post_id, 40), revision, body: text(args.body, 6000), media: args.media,
+        title: text(args.title, 120) || undefined,
+        hashtags: Array.isArray(args.hashtags) ? args.hashtags.map(String) : undefined,
+        decidedBy: `mcp:${keyId}`,
+      });
+      if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error } };
+      return { ok: true, brandSlug: result.brandSlug, payload: { summary: '已替換文案和圖片，仍在待審，沒有核准也沒有排程', post_id: result.item.id, revision: result.item.revision, status: result.item.status } };
+    }
+    if (name === 'update_pending_post') {
+      const result = await editPendingPost(env, user, {
+        brandSlug, postId: text(args.post_id, 40), revision,
+        body: text(args.body, 6000) || undefined, title: text(args.title, 120) || undefined,
+        scheduledAt: text(args.scheduled_at, 40) || undefined, decidedBy: `mcp:${keyId}`,
+      });
+      if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error } };
+      return { ok: true, brandSlug: result.brandSlug, payload: { summary: '已修改，仍在待審', post_id: result.item.id, revision: result.item.revision, status: result.item.status } };
     }
     const decision = args.decision === 'reject' ? 'reject' as const : 'revise' as const;
     const result = await rejectOrRevisePost(env, user, {
@@ -1021,6 +1078,7 @@ export async function callMcpTool(
       comment: text(args.comment, 500) || undefined,
       asRule: Boolean(args.as_rule),
       decidedBy: `mcp:${keyId}`,
+      revision,
     });
     if (!result.ok) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: result.error, status: 'status' in result ? result.status : undefined } };
     return { ok: true, brandSlug: result.brandSlug, payload: { summary: decision === 'reject' ? '已退件' : '已退回重寫' } };

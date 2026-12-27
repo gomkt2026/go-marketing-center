@@ -16,6 +16,7 @@ import {
   type ConnectorInput,
 } from '@/lib/api';
 import { ReviewAgentSettingsCard } from '@/pages/brand/ReviewAgentSettingsCard';
+import { ReviewBotCard } from '@/pages/settings/ReviewBotCard';
 import { McpConnect } from '@/pages/settings/McpConnect';
 import { ShortsSkillCard } from '@/pages/shorts/ShortsSkillCard';
 
@@ -425,11 +426,11 @@ function HomigoExecutorCard({
       />
       {executor === 'grokbot' ? (
         <div style={{ display: 'grid', gap: 8 }}>
-          <strong style={{ fontSize: 13 }}>Grokbot webhook</strong>
+          <strong style={{ fontSize: 13 }}>產稿通知 webhook</strong>
           <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
             {settings.grokbotWebhook?.hasUrl && settings.grokbotWebhook?.hasAuth
-              ? '已儲存 webhook。若要更換，再貼一次新的 URL 與 Authorization。'
-              : '到 Grokbot 例行任務複製 webhook URL 與 Authorization，貼在這裡。'}
+              ? '已儲存。行程交給外部 AI 時會通知這裡。審核通知在上面另外設定。'
+              : '行程交給外部 AI 時，用這個 webhook 通知來接單。審核通知請用上面的手機審核。'}
           </p>
           <input value={webhookUrl} disabled={!canManage} placeholder="Webhook URL" onChange={(e) => setWebhookUrl(e.target.value)} style={{ padding: '8px 10px' }} />
           <input value={webhookAuth} disabled={!canManage} placeholder="Authorization: Bearer ..." onChange={(e) => setWebhookAuth(e.target.value)} style={{ padding: '8px 10px' }} />
@@ -503,6 +504,8 @@ export function AiConnect() {
 
       {error && <ErrorState message={error} onRetry={() => void load()} />}
       {!settings && !error && <LoadingState />}
+      {settings && <ReviewBotCard key={`review-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
+
       {settings && (
         <details className="fold" key={slug}>
           <summary>

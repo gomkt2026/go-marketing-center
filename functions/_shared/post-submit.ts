@@ -24,7 +24,7 @@ function readPlatforms(args: Record<string, unknown>): SocialPlatformId[] | stri
   return SOCIAL_PLATFORMS.filter((p) => wanted.includes(p));
 }
 
-async function readMedia(env: Env, brandId: string, args: Record<string, unknown>): Promise<PostMedia[] | string> {
+export async function readMedia(env: Env, brandId: string, args: Record<string, unknown>): Promise<PostMedia[] | string> {
   if (args.media !== undefined && !Array.isArray(args.media)) return 'media 要是陣列';
   const given = (args.media as unknown[] | undefined) ?? [];
   if (given.length > 20) return `一篇最多 20 個圖片或影片，這篇有 ${given.length} 個`;

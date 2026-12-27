@@ -16,6 +16,7 @@ import { loadGallery, publishMetaGallery } from '../../../functions/_shared/post
 import { processBrandReplyRound } from '../../../functions/_shared/threads-reply-round';
 import { dispatchDueMusePatrols, ensureMusePatrolSchema } from '../../../functions/_shared/threads-muse-replies';
 import { dispatchPendingReviews } from '../../../functions/_shared/review-flow';
+import { retryBotNotices } from '../../../functions/_shared/bot-notify';
 import { encryptToken, decryptToken } from '../../../functions/_shared/crypto';
 import { logActivity } from '../../../functions/_shared/activity';
 import { fetchGoogleNews, fetchTaiwanNews } from '../../../functions/_shared/sources';
@@ -312,6 +313,11 @@ async function planDispatch(env: Env): Promise<void> {
     console.error('[plan] 讀取行程失敗，仍繼續發布到期貼文', e);
   }
   await runBrandJobs(env, jobs);
+  try {
+    await retryBotNotices(env);
+  } catch (e) {
+    console.error('[notice] 重送通知失敗', e);
+  }
 }
 
 /** 每 30 分鐘：發布前的整理、海巡、審核提醒。凌晨 2 到 6 點不回覆貼文。 */

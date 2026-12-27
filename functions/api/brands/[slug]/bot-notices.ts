@@ -17,12 +17,13 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const missedPlan = rowsToCamel(await sql`
     SELECT p.id, p.title, p.scheduled_at, p.status, p.revision, n.id AS notice_id, n.status AS notice_status, n.last_error
     FROM pending_confirmations p
-    JOIN bot_notices n ON n.entity_id = p.id AND n.brand_id = p.brand_id
-      AND n.kind IN ('produce', 'video_produce') AND n.status <> 'sent'
+    LEFT JOIN bot_notices n ON n.entity_id = p.id AND n.brand_id = p.brand_id
+      AND n.kind IN ('produce', 'video_produce')
     WHERE p.brand_id = ${brand.id}::uuid AND p.payload ? 'plan'
       AND p.status IN ('revise', 'pending')
       AND coalesce(p.payload->'plan'->>'stage', '') IN ('assigned', 'working', '')
       AND (p.expires_at IS NULL OR p.expires_at > now())
+      AND (n.id IS NULL OR n.status <> 'sent')
     ORDER BY p.scheduled_at ASC NULLS LAST
     LIMIT 20
   `.catch(() => []) as Record<string, unknown>[]);
@@ -54,10 +55,18 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       format: item.payload?.plan?.format ?? null, reason: '漏送重送', feedback: null,
       updatedAt: `${item.updated_at}:resend:${Date.now()}`,
     });
+    const latest = await sql`
+      SELECT status, last_error FROM bot_notices
+      WHERE brand_id = ${brand.id}::uuid AND entity_id = ${item.id}::uuid
+        AND kind IN ('produce', 'video_produce')
+      ORDER BY created_at DESC LIMIT 1
+    `;
+    const notice = latest[0] as { status?: string; last_error?: string | null } | undefined;
+    if (notice?.status !== 'sent') return error(notice?.last_error ?? '重送失敗', 502);
     return json({ ok: true });
   }
   if (!body.noticeId) return error('需要 noticeId 或 planItemId', 400);
   const ok = await resendBotNotice(context.env, body.noticeId, brand.id);
-  if (!ok) return error('找不到通知或已送出', 404);
+  if (!ok) return error('重送失敗，請看通知紀錄的失敗原因', 502);
   return json({ ok: true });
 };

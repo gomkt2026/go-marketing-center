@@ -308,7 +308,12 @@ function OutputDialog({ output: first, crew, canReview, canUpload, onClose, onCh
             ))}
             {canUpload && (
               <div className="chip-row" style={{ alignItems: 'center' }}>
-                <Button variant="secondary" disabled={locked} onClick={() => setForm({ title: output.title, caption: output.caption, hashtags: output.hashtags.join(' '), crewName: output.crewName, crewSlug: output.crewSlug ?? '' })}>改文字</Button>
+                <Button variant="secondary" disabled={locked} onClick={() => setForm({
+                    title: output.title, caption: output.caption, hashtags: output.hashtags.join(' '),
+                    crewName: output.crewName, crewSlug: output.crewSlug ?? '',
+                    platforms: output.platforms ?? [], scheduledAt: output.scheduledAt ? output.scheduledAt.slice(0, 16) : '',
+                    videoKind: output.videoKind ?? 'short_drama',
+                  })}>改文字與發布設定</Button>
                 <label className="chip">換影片<input type="file" hidden accept="video/mp4,.mp4" disabled={locked} onChange={(e) => void replace('video', e.target.files?.[0])} /></label>
                 <label className="chip">換封面<input type="file" hidden accept="image/jpeg,image/png" disabled={locked} onChange={(e) => void replace('cover', e.target.files?.[0])} /></label>
                 {canReview && <Button variant="ghost" disabled={locked} onClick={() => void remove()}>刪除</Button>}

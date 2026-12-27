@@ -151,11 +151,14 @@ async function destination(env: Env, brandId: string, kind: NoticeKind): Promise
 
 async function postWebhook(url: string, auth: string, payload: Record<string, unknown>): Promise<string | null> {
   try {
+    const { webhookAuthorizationHeader } = await import('./webhook-auth');
+    const header = webhookAuthorizationHeader(auth);
+    if (!header) return '驗證碼是空的';
     const res = await fetch(url, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: auth.startsWith('Bearer ') ? auth : `Bearer ${auth}`,
+        Authorization: header,
       },
       body: JSON.stringify(payload),
     });
@@ -398,20 +401,41 @@ export async function notifyPodcastReadyForReview(env: Env, params: {
   episodeId: string; title: string | null; listenUrl: string | null;
 }): Promise<void> {
   const sql = getSql(env);
-  const rows = await sql`
-    SELECT b.id AS brand_id, b.slug, b.name, o.slug AS org_slug
+  const epRows = await sql`
+    SELECT e.brand_id, e.show_slug, b.organization_id
     FROM podcast_episodes e
-    JOIN brands b ON b.id = coalesce(
-      e.brand_id,
-      (SELECT id FROM brands WHERE slug = CASE WHEN coalesce(e.show_slug, 'trio') = 'bbbox' THEN 'bbbox' ELSE 'homigo' END LIMIT 1)
-    )
-    LEFT JOIN organizations o ON o.id = b.organization_id
+    LEFT JOIN brands b ON b.id = e.brand_id
     WHERE e.id = ${params.episodeId}::uuid
     LIMIT 1
   `;
-  const brand = rows[0] as { brand_id: string; slug: string; name: string; org_slug: string | null } | undefined;
-  const brandId = brand?.brand_id;
+  const ep = epRows[0] as { brand_id: string | null; show_slug: string | null; organization_id: string | null } | undefined;
+  if (!ep) return;
+  const singleBrand = ep.show_slug === 'bbbox' && ep.brand_id;
+  let brandId = singleBrand ? ep.brand_id : null;
+  if (!brandId) {
+    const orgId = ep.organization_id;
+    const orgBrand = orgId
+      ? await sql`
+          SELECT b.id FROM brands b
+          WHERE b.organization_id = ${orgId}::uuid AND b.review_bot_id IS NOT NULL AND b.is_active = true
+          ORDER BY b.name LIMIT 1
+        `
+      : await sql`
+          SELECT b.id FROM brands b
+          JOIN organizations o ON o.id = b.organization_id
+          WHERE b.review_bot_id IS NOT NULL AND b.is_active = true
+          ORDER BY b.name LIMIT 1
+        `;
+    brandId = (orgBrand[0] as { id: string } | undefined)?.id ?? ep.brand_id;
+  }
   if (!brandId) return;
+  const brandInfoRows = await sql`
+    SELECT b.id AS brand_id, b.slug, b.name, o.slug AS org_slug
+    FROM brands b LEFT JOIN organizations o ON o.id = b.organization_id
+    WHERE b.id = ${brandId}::uuid LIMIT 1
+  `;
+  const brand = brandInfoRows[0] as { brand_id: string; slug: string; name: string; org_slug: string | null } | undefined;
+  if (!brand) return;
   const title = headline(brand!.name, 'Podcast 試聽');
   await queueNotice(env, {
     brandId,
@@ -465,15 +489,18 @@ export async function notifySocialInboxReview(env: Env, brandId: string, item: {
   });
 }
 
-export async function notifyPatrolScanWork(env: Env, brandId: string, detail: string): Promise<void> {
+export async function notifyPatrolScanWork(env: Env, brandId: string, detail: string): Promise<boolean> {
   const brand = await brandInfo(env, brandId);
-  if (!brand) return;
+  if (!brand) return false;
+  const { getPatrolSearchDriver } = await import('./threads-muse-replies');
+  const patrolSearchDriver = await getPatrolSearchDriver(env, brandId);
   const title = headline(brand.name, '海巡掃描');
+  const versionKey = `scan:${Date.now()}`;
   await queueNotice(env, {
     brandId,
     kind: 'patrol',
     entityId: brandId,
-    versionKey: `scan:${Date.now()}`,
+    versionKey,
     payload: {
       event: 'patrol_scan',
       headline: title,
@@ -481,10 +508,20 @@ export async function notifyPatrolScanWork(env: Env, brandId: string, detail: st
       brand_slug: brand.slug,
       brandName: brand.name,
       organization: brand.org_slug,
+      patrolSearchDriver,
+      patrol_search_driver: patrolSearchDriver,
       detail,
-      instruction: `${title}。${detail}。請先 list_patrol_brands，再對這個品牌 get_threads_reply_brief，搜尋後 submit_threads_reply_candidates。不要自己核准或發布。`,
+      instruction: patrolSearchDriver === 'go'
+        ? `${title}。這個品牌由 GO 搜尋，你不必再搜尋。`
+        : `${title}。${detail}。請先 list_patrol_brands，再對這個品牌 get_threads_reply_brief，搜尋後 submit_threads_reply_candidates。不要自己核准或發布。`,
     },
   });
+  const rows = await getSql(env)`
+    SELECT status FROM bot_notices
+    WHERE brand_id = ${brandId}::uuid AND kind = 'patrol' AND entity_id = ${brandId}::uuid AND version_key = ${versionKey}
+    LIMIT 1
+  `;
+  return (rows[0] as { status?: string } | undefined)?.status === 'sent';
 }
 
 export async function notifyAgentTask(env: Env, brandId: string, item: {
@@ -584,7 +621,9 @@ export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
         approvedAt: reply.approvedAt ?? null,
         permalink: reply.permalink,
         replyText: reply.replyText,
-        instruction: `${title}。請用這個品牌的 Threads 帳號回覆原文，不要改內容。完成後 report_threads_reply，帶 reply_id、連結與時間；失敗寫原因。同一則只發一次。`,
+        retry: Boolean(reply.forceNew),
+        noticeKey: versionKey,
+        instruction: `${title}。${reply.forceNew ? '這是重試通知。' : ''}請用這個品牌的 Threads 帳號回覆原文，不要改內容。完成後 report_threads_reply，帶 reply_id、連結與時間；失敗寫原因。同一則只發一次。`,
       })}::jsonb)
     ON CONFLICT (kind, entity_id, version_key) DO NOTHING
     RETURNING id
@@ -601,6 +640,10 @@ export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
     if (ex.status === 'sent') return true;
     noticeId = ex.id;
   }
+  await getSql(env)`
+    UPDATE bot_notices SET payload = payload || ${JSON.stringify({ noticeId })}::jsonb
+    WHERE id = ${noticeId}::uuid
+  `.catch(() => undefined);
   await deliver(env, noticeId);
   const check = await getSql(env)`SELECT status FROM bot_notices WHERE id = ${noticeId}::uuid`;
   const st = check[0] as { status?: string } | undefined;
@@ -753,7 +796,8 @@ export async function resendBotNotice(env: Env, noticeId: string, brandId: strin
   `;
   if (!rows.length) return false;
   await deliver(env, noticeId);
-  return true;
+  const check = await getSql(env)`SELECT status FROM bot_notices WHERE id = ${noticeId}::uuid`;
+  return (check[0] as { status?: string } | undefined)?.status === 'sent';
 }
 
 export async function notifyPatrolHandoff(env: Env, brandId: string, reply: {
@@ -894,7 +938,7 @@ export async function saveReviewBot(
   } else if (input.name?.trim()) {
     const created = await sql`
       INSERT INTO review_bots (organization_id, name, webhook_url, webhook_auth)
-      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${input.webhookAuth?.trim() || null})
+      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${(await import('./webhook-auth')).normalizeWebhookAuth(input.webhookAuth) || null})
       RETURNING id
     `;
     botId = (created[0] as { id: string }).id;
@@ -903,7 +947,7 @@ export async function saveReviewBot(
     await sql`
       UPDATE review_bots
       SET webhook_url = coalesce(${input.webhookUrl?.trim() || null}, webhook_url),
-          webhook_auth = coalesce(${input.webhookAuth?.trim() || null}, webhook_auth),
+          webhook_auth = coalesce(${(await import('./webhook-auth')).normalizeWebhookAuth(input.webhookAuth) || null}, webhook_auth),
           name = coalesce(${input.name?.trim() || null}, name),
           updated_at = now()
       WHERE id = ${botId}::uuid
@@ -957,7 +1001,7 @@ export async function savePatrolBot(
   } else if (input.name?.trim()) {
     const created = await sql`
       INSERT INTO patrol_bots (organization_id, name, webhook_url, webhook_auth)
-      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${input.webhookAuth?.trim() || null})
+      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${(await import('./webhook-auth')).normalizeWebhookAuth(input.webhookAuth) || null})
       RETURNING id
     `;
     botId = (created[0] as { id: string }).id;
@@ -966,7 +1010,7 @@ export async function savePatrolBot(
     await sql`
       UPDATE patrol_bots
       SET webhook_url = coalesce(${input.webhookUrl?.trim() || null}, webhook_url),
-          webhook_auth = coalesce(${input.webhookAuth?.trim() || null}, webhook_auth),
+          webhook_auth = coalesce(${(await import('./webhook-auth')).normalizeWebhookAuth(input.webhookAuth) || null}, webhook_auth),
           name = coalesce(${input.name?.trim() || null}, name), updated_at = now()
       WHERE id = ${botId}::uuid
     `;
@@ -1019,7 +1063,7 @@ export async function saveVideoProduceBot(
   } else if (input.name?.trim()) {
     const created = await sql`
       INSERT INTO video_produce_bots (organization_id, name, webhook_url, webhook_auth)
-      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${input.webhookAuth?.trim() || null})
+      VALUES (${brand.organizationId}::uuid, ${input.name.trim().slice(0, 40)}, ${input.webhookUrl?.trim() || null}, ${(await import('./webhook-auth')).normalizeWebhookAuth(input.webhookAuth) || null})
       RETURNING id
     `;
     botId = (created[0] as { id: string }).id;
@@ -1028,7 +1072,7 @@ export async function saveVideoProduceBot(
     await sql`
       UPDATE video_produce_bots
       SET webhook_url = coalesce(${input.webhookUrl?.trim() || null}, webhook_url),
-          webhook_auth = coalesce(${input.webhookAuth?.trim() || null}, webhook_auth),
+          webhook_auth = coalesce(${(await import('./webhook-auth')).normalizeWebhookAuth(input.webhookAuth) || null}, webhook_auth),
           name = coalesce(${input.name?.trim() || null}, name), updated_at = now()
       WHERE id = ${botId}::uuid
     `;

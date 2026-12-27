@@ -9,6 +9,7 @@ import { useAuth } from '@/context/AuthContext';
 import { LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import {
   ApiError,
+  api,
   brandSettingsApi,
   type AgentConnector,
   type AgentKind,
@@ -25,7 +26,7 @@ import { BotNoticesCard } from '@/pages/settings/BotNoticesCard';
 import { ContentProduceSkillCard } from '@/pages/settings/ContentProduceSkillCard';
 
 const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: 'Muse', hint: '負責 Threads 海巡與起草回覆。審過後由 Muse 送出，24 小時最多 15 則。接上後請在 Muse 裡說：「請呼叫 GO 的 ping_go。」' },
+  muse: { label: 'Muse', hint: '負責圖文與影片製作。海巡請用上面的海巡專員。接上後請在 Muse 裡說：「請呼叫 GO 的 ping_go。」' },
   grokbot: { label: 'Grokbot', hint: '負責審核推播，也可做圖和影片。接上後請在 Grokbot 裡說：「請呼叫 GO 的 ping_go。」' },
 };
 
@@ -437,11 +438,16 @@ function HomigoExecutorCard({
               : '行程交給外部 AI 時，用這個 webhook 通知來接單。審核通知請用上面的手機審核。'}
           </p>
           <input value={webhookUrl} disabled={!canManage} placeholder="Webhook URL" onChange={(e) => setWebhookUrl(e.target.value)} style={{ padding: '8px 10px' }} />
-          <input value={webhookAuth} disabled={!canManage} placeholder="Authorization: Bearer ..." onChange={(e) => setWebhookAuth(e.target.value)} style={{ padding: '8px 10px' }} />
+          <input value={webhookAuth} disabled={!canManage} placeholder="只貼 token，不要加 Authorization 或 Bearer" onChange={(e) => setWebhookAuth(e.target.value)} style={{ padding: '8px 10px' }} />
+          {canManage && (
+            <Button variant="secondary" onClick={() => void api.testBotWebhook(slug, 'produce').then(() => setNotice('產稿測試通知已送出，不會觸發製作')).catch((e) => setNotice(e instanceof Error ? e.message : '測試失敗'))}>
+              測試產稿通知
+            </Button>
+          )}
         </div>
       ) : (
         <label style={{ fontSize: 14 }}>
-          Muse 領任務間隔
+          領任務間隔
           <select
             value={intervalMin}
             disabled={!canManage}
@@ -517,7 +523,7 @@ export function AiConnect() {
       {settings && (
         <details className="fold" key={slug}>
           <summary>
-            進階：Muse／Grokbot 品牌接線
+            進階：品牌執行端接線
             <span>{connected.length ? `${brand.name} 已接 ${connected.join('、')}` : `${brand.name} 還沒接`}</span>
           </summary>
           <div className="fold-body">

@@ -262,6 +262,7 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
         auto_reply = EXCLUDED.auto_reply,
         reply_daily_cap = EXCLUDED.reply_daily_cap,
         reply_hourly_cap = EXCLUDED.reply_hourly_cap,
+        paused = ${paused},
         connected_at = EXCLUDED.connected_at
       RETURNING *
     `;
@@ -277,9 +278,14 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     entityId: saved.id as string,
     afterState: {
       platform: body.platform, status,
-      ...(isThreads ? { paused, dailyActionBudget, tokenReplaced: !!newToken } : {}),
+      paused, dailyActionBudget, tokenReplaced: !!newToken,
     },
   });
+
+  if (body.replyDailyCap != null) {
+    const daily = Math.max(0, Math.min(50, Math.round(body.replyDailyCap)));
+    await sql`UPDATE brands SET reply_daily_limit = ${daily}, updated_at = now() WHERE id = ${brand.id}::uuid`;
+  }
 
   const acc = sanitize(saved);
   return json({ account: { ...acc, hasToken: !!tokenEnc } });

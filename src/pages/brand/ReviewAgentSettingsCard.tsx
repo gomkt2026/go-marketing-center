@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { brandSettingsApi, type BrandSettings } from '@/lib/api';
+import { api, brandSettingsApi, type BrandSettings } from '@/lib/api';
 
 export function ReviewAgentSettingsCard({
   slug,
@@ -71,8 +71,8 @@ export function ReviewAgentSettingsCard({
       <h3 style={{ fontSize: 16, margin: 0 }}>審核與圖影</h3>
       <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0, lineHeight: 1.7 }}>
         {slug === 'homigo'
-          ? '確認可在執行端或 GO 總覽完成，同一篇只確認一次。圖和影片由目前執行端製作。Grokbot 用 webhook 叫醒；Muse 依間隔來領任務。'
-          : '審核固定由 Grokbot 推給品牌主。圖和影片可選 Grokbot 或 Muse 來做。Grokbot 用 webhook 叫醒；Muse 依間隔來領任務。'}
+          ? '確認可在執行端或 GO 總覽完成，同一篇只確認一次。圖和影片由目前執行端製作。Grokbot 用 webhook 叫醒；另一執行端依間隔來領任務。'
+          : '審核固定由 Grokbot 推給品牌主。圖和影片可選目前可用的執行端來做。'}
       </p>
       {slug === 'homigo' && (
         <label style={{ fontSize: 14 }}>
@@ -102,7 +102,7 @@ export function ReviewAgentSettingsCard({
       </label>
       {mediaAgent === 'muse' && (
         <label style={{ fontSize: 14 }}>
-          Muse 領圖影任務間隔
+          領圖影任務間隔
           <select
             value={intervalMin}
             disabled={!canManage}
@@ -132,10 +132,15 @@ export function ReviewAgentSettingsCard({
         <input
           value={webhookAuth}
           disabled={!canManage}
-          placeholder="Authorization: Bearer ..."
+          placeholder="只貼 token，不要加 Authorization 或 Bearer"
           onChange={(e) => setWebhookAuth(e.target.value)}
           style={{ padding: '8px 10px' }}
         />
+        {canManage && (
+          <Button variant="secondary" onClick={() => void api.testBotWebhook(slug, 'produce').then(() => setNotice('產稿測試通知已送出，不會觸發製作')).catch((e) => setNotice(e instanceof Error ? e.message : '測試失敗'))}>
+            測試產稿通知
+          </Button>
+        )}
       </div>
       {mediaAgent === 'muse' && (
         <div style={{ padding: 12, borderRadius: 10, background: 'var(--color-bg-soft)' }}>

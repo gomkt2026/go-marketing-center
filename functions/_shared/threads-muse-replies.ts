@@ -27,6 +27,7 @@ export interface MuseReplyBrief {
   autoReply: boolean;
   patrolTimes: string[];
   patrolDailyCount: number;
+  patrolSearchDriver: 'go' | 'agent';
   instructions: string[];
 }
 
@@ -105,6 +106,7 @@ export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: 
   const keywords = normalizePatrolKeywords(acc?.patrol_keywords, brandSlug, brandName);
   const guide = getThreadsReplyGuide(brandSlug);
   const slotsRemaining24h = dailyCap === 0 ? 0 : Math.max(0, dailyCap - today.repliedToday);
+  const patrolSearchDriver = await getPatrolSearchDriver(env, brandId);
   return {
     brandSlug,
     brandName,
@@ -119,7 +121,11 @@ export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: 
     autoReply: false,
     patrolTimes: normalizePatrolTimes(acc?.patrol_times, patrolDailyCount),
     patrolDailyCount,
+    patrolSearchDriver,
     instructions: [
+      patrolSearchDriver === 'go'
+        ? '這個品牌由 GO 負責搜尋公開貼文。你不要再自己搜尋，等候選回覆進待審即可。'
+        : '這個品牌由海巡專員負責搜尋公開貼文。',
       '用你在 Threads 上的能力搜尋關鍵字相關的公開貼文（GO 官方 keyword_search 沒過審時由你代勞）。',
       '不要回覆 @' + (acc?.account_name ?? '自家帳號') + ' 自己的文、不要回超過 7 天的舊文。',
       '覺得值得互動就 decision=reply 並寫 reply_text（30–90 字、品牌口吻）；不值得就 decision=skip。',
@@ -330,10 +336,14 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
       patrol_daily_count = COALESCE(${input.patrolDailyCount != null ? count : null}, patrol_daily_count),
       patrol_times = COALESCE(${times}::text[], patrol_times),
       patrol_keywords = COALESCE(${keywords}::text[], patrol_keywords),
-      reply_daily_cap = COALESCE(${input.replyDailyCap != null ? Math.max(0, Math.min(999, Math.round(input.replyDailyCap))) : null}, reply_daily_cap),
+      reply_daily_cap = COALESCE(${input.replyDailyCap != null ? Math.max(0, Math.min(50, Math.round(input.replyDailyCap))) : null}, reply_daily_cap),
       reply_hourly_cap = COALESCE(${input.replyHourlyCap != null ? Math.max(0, Math.min(999, Math.round(input.replyHourlyCap))) : null}, reply_hourly_cap)
     WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary
   `;
+  if (input.replyDailyCap != null) {
+    const daily = Math.max(0, Math.min(50, Math.round(input.replyDailyCap)));
+    await sql`UPDATE brands SET reply_daily_limit = ${daily}, updated_at = now() WHERE id = ${brandId}::uuid`;
+  }
   if (input.patrolSearchDriver === 'go' || input.patrolSearchDriver === 'agent') {
     await sql`
       UPDATE brands SET patrol_search_driver = ${input.patrolSearchDriver}, updated_at = now()
@@ -492,31 +502,9 @@ export async function dispatchMuseThreadsScan(
   if (active.length) {
     return { dispatched: true, detail: '海巡專員剛收到掃描通知，請稍後刷新' };
   }
-  const muse = await getMuseReplyConnector(env, params.brandId);
-  if (muse) {
-    const executorRows = await sql`
-      SELECT CASE WHEN executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END AS agent
-      FROM brands WHERE id = ${params.brandId}::uuid LIMIT 1
-    `;
-    const agent = ((executorRows[0] as { agent?: string } | undefined)?.agent === 'muse' ? 'muse' : 'grokbot');
-    const running = await sql`
-      SELECT id FROM agent_tasks
-      WHERE brand_id = ${params.brandId}::uuid AND agent = ${agent}
-        AND kind = 'reply' AND status IN ('queued', 'claimed', 'in_progress')
-        AND instruction LIKE '%Threads 熱門回覆%'
-      LIMIT 1
-    `;
-    if (!running.length) {
-      const creator = params.createdBy && /^[0-9a-f-]{36}$/i.test(params.createdBy) ? params.createdBy : null;
-      await sql`
-        INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, created_by)
-        VALUES (${params.brandId}::uuid, ${muse.id}::uuid, ${agent}, 'reply', 'Threads 海巡回覆',
-                ${PATROL_SCAN_INSTRUCTION}, ${creator}::uuid)
-      `;
-    }
-  }
   const { notifyPatrolScanWork } = await import('./bot-notify');
-  await notifyPatrolScanWork(env, params.brandId, '已建立海巡任務，請海巡專員搜尋公開貼文並提交候選回覆').catch(() => undefined);
+  const sent = await notifyPatrolScanWork(env, params.brandId, '請海巡專員搜尋公開貼文並提交候選回覆');
+  if (!sent) return { dispatched: false, detail: '海巡掃描通知沒有送出，請檢查海巡專員 webhook' };
   return { dispatched: true, detail: '已通知海巡專員去 Threads 搜尋相關貼文，完成後會出現在待審核' };
 }
 

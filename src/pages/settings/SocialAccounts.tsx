@@ -327,6 +327,7 @@ export function SocialAccounts() {
                         </div>
                       )}
                       {acc.autoPublish && <div>允許連接的 AI 直接發布：已開啟</div>}
+                      {acc.paused && <div>這個平台已暫停發布</div>}
                       {acc.notes && (
                         <div style={{ color: status === 'error' ? 'var(--color-danger, #b42318)' : 'var(--color-text-muted)', fontSize: 12 }}>
                           {acc.notes}
@@ -339,6 +340,15 @@ export function SocialAccounts() {
                   <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
                     {acc?.hasToken && (
                       <Button variant="secondary" disabled={busy} onClick={() => void test(p.id)}>測試連線</Button>
+                    )}
+                    {acc && (
+                      <Button
+                        variant="ghost"
+                        disabled={busy}
+                        onClick={() => void api.saveSocialAccount(brand.slug, { platform: p.id, paused: !acc.paused }).then(() => reload()).catch((e) => setMessage(e instanceof Error ? e.message : '無法更新暫停狀態'))}
+                      >
+                        {acc.paused ? '恢復發布' : '暫停發布'}
+                      </Button>
                     )}
                     <Button variant="ghost" onClick={() => startEdit(p.id)}>{acc ? '編輯' : '設定'}</Button>
                   </div>

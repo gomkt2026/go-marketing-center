@@ -182,7 +182,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     replied1h: quota.replied1h,
     replied24h: quota.replied24h,
     replyHourlyCap: clampReplyHourlyCap(acc.reply_hourly_cap),
-    replyDailyCap: clampReplyDailyCap(acc.reply_daily_cap),
+    replyDailyCap: await (await import('../../../_shared/reply-limits')).getBrandReplyDailyLimit(context.env, brand.id),
     autoReply,
     hasThreadsAccount,
     threadsUsername: acc.account_name ?? null,

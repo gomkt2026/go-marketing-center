@@ -46,7 +46,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     const created: { brandSlug: string; platform: string; contentId: string; title: string }[] = [];
     const failures: { brandSlug: string; platform: string; error: string }[] = [];
 
-    for (const item of plan) {
+    for (const [index, item] of plan.entries()) {
       const platform = item.platform as SocialPlatform;
       if (!['facebook', 'instagram', 'threads'].includes(platform)) continue;
       try {
@@ -61,7 +61,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         const pending = await submitPending(context.env, {
           brandId: brandBySlug.get(item.brandSlug)!,
           kind: 'post',
-          clientKey: `meeting:${meetingId}:${item.brandSlug}:${platform}`,
+          clientKey: `meeting:${meetingId}:${item.brandSlug}:${platform}:${index}`,
           platform,
           platforms: [platform],
           title: result.post.title,

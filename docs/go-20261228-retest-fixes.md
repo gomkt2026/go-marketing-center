@@ -1,26 +1,26 @@
-# Go 行銷中心：最終修正（對照 c8e82b6 之後）
+# Go 行銷中心：上線前剩餘修正（對照 80a5b7b）
 
 ## 正式資料庫
 
 | 檔案 | 狀態 |
 |------|------|
-| 094 `video_produce` | 已在正式庫確認 |
-| 095 revision 欄位 | 已在正式庫確認 |
-| 096 手機審核／收件匣 | 已在正式庫確認 |
-| **097** 任務通知 kind、Podcast `brand_id` | 本輪已套用 |
+| 094–097 | 已確認 |
+| **098** Buffer permalink、清掉 webhook `Authorization:` 前綴 | 本輪已套用 |
 
-## 本輪修正
+Homigo 產稿 401 原因：驗證值存成整段 `Authorization: Bearer ...`，Go 又加了一次 Bearer。已修正送出格式，並清掉庫裡的前綴。
 
-1. 立即海巡交給「連接我的 AI」海巡專員；手動搜尋只通知一次；Go 搜尋不通知海巡專員；海巡頁移除 Muse 字樣
-2. Buffer-only 品牌也能寫入各平台暫停；自動暫停僅警告／限流／驗證
-3. 手動派工改 `agent_task`，審核／海巡任務不通知產稿 bot
-4. 手機審核不登入播放；換版／審核結束連結失效；指定平台核准一次發布；教學片只歸檔
-5. 確認未發送並重試會送新的海巡通知
-6. 組織海巡 `list_patrol_brands` 不需品牌代號
-7. 新增組織＋第一品牌；連接我的 AI 可下載通用製作 Skill
-8. threads-desk 核准／略過檢查 revision；候選回覆保存原文發布時間
-9. 獨立草稿退回走 `content_revise`；行程稿仍通知原製作方式
-10. Buffer 成功通知附各平台連結
-11. 漏送只列通知未送達且仍有效的行程，可逐筆重送
-12. 海巡上限 0 表示停止回覆
-13. 會議室貼文進統一待審並通知審核 bot；Podcast 依實際品牌（bbbox／會議 brand_id）
+## 本輪
+
+1. 海巡設定每日上限寫入 `brands.reply_daily_limit`，發送也用這個數字；0 停止
+2. 暫停寫入失敗會丟錯，不通知已暫停；FB／IG／Threads 可恢復
+3. `get_threads_reply_brief` 與 `patrol_scan` 附 `patrol_search_driver`
+4. 產稿通知驗證格式修正；可送不觸發製作的測試通知
+5. 跨品牌／訪談 Podcast 通知組織審核 bot；組織管理者可管理成員
+6. 重試通知帶 `retry` 與 `noticeId`／`noticeKey`
+7. 退回修改通知原製作 AI
+8. Buffer 各平台連結寫回 `buffer_publish_queue.permalink`
+9. 漏送含從未建立通知的行程；重送失敗會回錯誤
+10. 影片核准後排程失敗會顯示原因；編輯帶入平台與時間；完整網址可手機預覽
+11. 會議同品牌同平台多篇用不同 client_key
+12. 海巡不再建立舊式 agent_tasks；通知失敗畫面顯示
+13. 設定頁拿掉 24 小時 15 則等舊說明

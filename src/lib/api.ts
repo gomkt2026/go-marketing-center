@@ -2475,7 +2475,10 @@ export const orgApi = {
   create: (body: { name: string; slug?: string }) =>
     request<{ organization: Organization }>('/api/organizations', { method: 'POST', body: JSON.stringify(body) }),
   members: (organizationId: string) =>
-    request<{ members: Array<{ userId: string; role: string; displayName: string; username: string | null; email: string }> }>(
+    request<{
+      members: Array<{ userId: string; role: string; displayName: string; username: string | null; email: string }>;
+      candidates?: Array<{ id: string; displayName: string; username: string | null }>;
+    }>(
       `/api/organizations/${organizationId}/members`,
     ),
   saveMember: (organizationId: string, userId: string, role: string) =>
@@ -2522,6 +2525,9 @@ export interface VideoOutput {
   reviewedAt: string | null;
   reason: string | null;
   social: OutputPlatform[];
+  platforms?: OutputPlatform[];
+  scheduledAt?: string | null;
+  videoKind?: string | null;
   crewPage: boolean;
   downloadPath: string | null;
   createdAt: string;

@@ -306,6 +306,22 @@ export async function applyBufferStatus(
           url = post?.externalLink ?? null;
         }
         permalinks.push({ platform: sib.platform, url });
+        if (url) {
+          await sql`
+            UPDATE buffer_publish_queue SET permalink = ${url}, updated_at = now()
+            WHERE brand_id = ${m.brand_id}::uuid AND platform = ${sib.platform}
+              AND (${m.pending_id}::uuid IS NULL AND id = ${row.id}::uuid OR pending_id = ${m.pending_id}::uuid)
+          `.catch(() => undefined);
+        }
+      }
+      if (row.content_id) {
+        const first = permalinks.find((p) => p.url)?.url ?? null;
+        if (first) {
+          await sql`
+            UPDATE publishing_jobs SET external_url = ${first}, updated_at = now()
+            WHERE content_id = ${row.content_id}::uuid
+          `.catch(() => undefined);
+        }
       }
       const { notifyPublishResult } = await import('./bot-notify');
       await notifyPublishResult(env, m.brand_id, {

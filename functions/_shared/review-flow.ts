@@ -76,10 +76,12 @@ export async function saveGrokbotWebhook(
 ): Promise<void> {
   await ensureReviewSchema(env);
   const sql = getSql(env);
+  const { normalizeWebhookAuth } = await import('./webhook-auth');
+  const auth = normalizeWebhookAuth(webhookAuth) || null;
   await sql`
     UPDATE brand_agent_connectors
     SET webhook_url = ${webhookUrl.trim() || null},
-        webhook_auth = ${webhookAuth.trim() || null},
+        webhook_auth = ${auth},
         updated_at = now()
     WHERE brand_id = ${brandId}::uuid AND agent = 'grokbot'
   `;
@@ -116,7 +118,7 @@ export async function notifyGrokbotWebhook(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: row.webhook_auth.startsWith('Bearer ') ? row.webhook_auth : `Bearer ${row.webhook_auth}`,
+        Authorization: (await import('./webhook-auth')).webhookAuthorizationHeader(row.webhook_auth),
       },
       body: JSON.stringify(payload),
     });

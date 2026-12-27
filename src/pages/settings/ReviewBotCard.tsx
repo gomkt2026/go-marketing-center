@@ -57,7 +57,7 @@ export function ReviewBotCard({ slug, settings, canManage, onChanged }: {
         <input value={name} disabled={!canManage} placeholder="名稱，例如品牌秘書" onChange={(e) => setName(e.target.value)} style={{ padding: '8px 10px' }} />
       )}
       <input value={url} disabled={!canManage} placeholder="審核 bot 的 Webhook URL" onChange={(e) => setUrl(e.target.value)} style={{ padding: '8px 10px' }} />
-      <input value={auth} disabled={!canManage} placeholder="Authorization: Bearer ..." onChange={(e) => setAuth(e.target.value)} style={{ padding: '8px 10px' }} />
+      <input value={auth} disabled={!canManage} placeholder="只貼 token，不要加 Authorization 或 Bearer" onChange={(e) => setAuth(e.target.value)} style={{ padding: '8px 10px' }} />
       {canManage && <div><Button disabled={saving || (!botId && (!name.trim() || !url.trim() || !auth.trim()))} onClick={() => void save()}>{saving ? '儲存中…' : '儲存審核通知'}</Button></div>}
       {canManage && current?.id && (
         <div style={{ display: 'grid', gap: 6 }}>

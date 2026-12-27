@@ -51,7 +51,8 @@ export function Settings() {
     { id: 'agents', label: 'AI 成員' },
     { id: 'permissions', label: '權限說明' },
     ...(canOnboard ? [{ id: 'brands', label: '品牌' }] : []),
-    ...(isAdmin ? [{ id: 'accounts', label: '品牌帳號' }, { id: 'orgs', label: '組織成員' }] : []),
+    ...(isAdmin ? [{ id: 'accounts', label: '品牌帳號' }] : []),
+    ...(canOnboard ? [{ id: 'orgs', label: '組織成員' }] : []),
   ];
   const requestedTab = new URLSearchParams(window.location.search).get('tab');
   const [tab, setTab] = useState(requestedTab && tabs.some((t) => t.id === requestedTab) ? requestedTab : 'agents');
@@ -134,7 +135,7 @@ export function Settings() {
 
       {tab === 'brands' && canOnboard && <BrandsOnboardPanel />}
       {tab === 'accounts' && isAdmin && <BrandAccountsPanel />}
-      {tab === 'orgs' && isAdmin && <OrgMembersPanel />}
+      {tab === 'orgs' && canOnboard && <OrgMembersPanel />}
     </div>
   );
 }
@@ -943,7 +944,10 @@ function OrgMembersPanel() {
 
   useEffect(() => {
     if (!orgId) return;
-    void orgApi.members(orgId).then((r) => setMembers(r.members)).catch((e) => setError(e instanceof Error ? e.message : '載入成員失敗'));
+    void orgApi.members(orgId).then((r) => {
+      setMembers(r.members);
+      if (r.candidates?.length) setUsers(r.candidates);
+    }).catch((e) => setError(e instanceof Error ? e.message : '載入成員失敗'));
   }, [orgId]);
 
   return (

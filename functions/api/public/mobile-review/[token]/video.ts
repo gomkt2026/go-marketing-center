@@ -20,7 +20,17 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     }
     const key = job.edit_pack?.videoKey;
     if (!key) return new Response('找不到影片', { status: 404 });
-    const file = await serveObject(context.request as unknown as Request, context.env, key, { 'Cache-Control': 'private, max-age=60' });
+    if (/^https?:\/\//i.test(key)) {
+      const remote = await fetch(key);
+      if (!remote.ok || !remote.body) return new Response('找不到影片', { status: 404 });
+      return new Response(remote.body, {
+        headers: {
+          'Content-Type': remote.headers.get('content-type') || 'video/mp4',
+          'Cache-Control': 'private, max-age=60',
+        },
+      });
+    }
+    const file = await serveObject(context.request as unknown as Request, context.env, key.replace(/^\/api\/media\//, ''), { 'Cache-Control': 'private, max-age=60' });
     return file ?? new Response('找不到影片', { status: 404 });
   }
   if (row.entity_type === 'pending') {
@@ -35,7 +45,17 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     const media = Array.isArray(item.media) ? item.media as Array<{ url: string; kind?: string }> : [];
     const video = media.find((m) => m.kind === 'video');
     if (!video?.url) return new Response('找不到影片', { status: 404 });
-    const key = video.url.replace(/^\/api\/media\//, '');
+    if (/^https?:\/\//i.test(video.url)) {
+      const remote = await fetch(video.url);
+      if (!remote.ok || !remote.body) return new Response('找不到影片', { status: 404 });
+      return new Response(remote.body, {
+        headers: {
+          'Content-Type': remote.headers.get('content-type') || 'video/mp4',
+          'Cache-Control': 'private, max-age=60',
+        },
+      });
+    }
+    const key = video.url.replace(/^\/api\/media\//, '').replace(/^\/+/, '');
     const file = await serveObject(context.request as unknown as Request, context.env, key, { 'Cache-Control': 'private, max-age=60' });
     return file ?? new Response('找不到影片', { status: 404 });
   }

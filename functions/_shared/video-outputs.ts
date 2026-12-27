@@ -323,7 +323,13 @@ export async function approveOutput(env: Env, row: OutputRow, user: AuthUser, re
   const { revokeMobileReviewToken } = await import('./mobile-review');
   await revokeMobileReviewToken(env, 'video_output', row.id).catch(() => undefined);
   const approved = await readRow(env, row.id);
-  if (approved) await publishApprovedOutput(env, approved, user).catch((e) => console.error('[video] 核准後發布失敗', e));
+  if (approved) {
+    try {
+      await publishApprovedOutput(env, approved, user);
+    } catch (e) {
+      throw new Error(`影片已核准，但無法排程：${e instanceof Error ? e.message : '未知原因'}`);
+    }
+  }
 }
 
 async function publishApprovedOutput(env: Env, row: OutputRow, user: AuthUser): Promise<void> {
@@ -346,7 +352,7 @@ async function publishApprovedOutput(env: Env, row: OutputRow, user: AuthUser): 
     payload: { source: 'video_output', videoJobId: row.id },
     silent: true,
   });
-  await decidePending(env, {
+  const decided = await decidePending(env, {
     brandId: row.brand_id,
     pendingId: item.id,
     decision: 'approve',
@@ -354,6 +360,7 @@ async function publishApprovedOutput(env: Env, row: OutputRow, user: AuthUser): 
     revision: item.revision,
     scheduledAt: pack.scheduledAt ?? undefined,
   });
+  if (!decided.ok) throw new Error(decided.error ?? '排程失敗');
 }
 
 export async function returnOutput(

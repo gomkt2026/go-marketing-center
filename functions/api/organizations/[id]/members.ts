@@ -28,6 +28,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     WHERE om.organization_id = ${organizationId}::uuid
     ORDER BY u.display_name
   `;
+  const candidates = (await canManageOrg(context.env, auth, organizationId))
+    ? await sql`
+        SELECT id, display_name, username FROM users WHERE is_active = true ORDER BY display_name
+      `
+    : [];
   return json({
     members: (rows as Record<string, unknown>[]).map((r) => ({
       userId: r.user_id,
@@ -35,6 +40,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       displayName: r.display_name,
       username: r.username,
       email: r.email,
+    })),
+    candidates: (candidates as Record<string, unknown>[]).map((r) => ({
+      id: r.id, displayName: r.display_name, username: r.username,
     })),
   });
 };

@@ -8,7 +8,7 @@ import {
   touchMcpKey,
 } from './_shared/mcp-auth';
 import { MCP_TOOLS, callMcpTool } from './_shared/mcp-tools';
-import { AGENT_MCP_TOOLS, AGENT_TOOL_NAMES, callAgentTool } from './_shared/agent-hub';
+import { AGENT_MCP_TOOLS, AGENT_TOOL_NAMES, PATROL_ORG_TOOL_NAMES, callAgentTool, callPatrolOrgTool } from './_shared/agent-hub';
 import { PLAN_TOOL_NAMES } from './_shared/plan-tools';
 
 const PROTOCOL_VERSIONS = new Set(['2024-11-05', '2025-03-26', '2025-06-18']);
@@ -117,9 +117,14 @@ export const onRequest: PagesFunction<Env> = async (context) => {
       }
       if (method === 'tools/list') {
         // 兩邊同名的工具，品牌金鑰用自己那一份
-        const tools = principal.connectorId
+        let tools = principal.connectorId
           ? [...MCP_TOOLS.filter((tool) => !AGENT_TOOL_NAMES.has(tool.name)), ...AGENT_MCP_TOOLS]
           : MCP_TOOLS;
+        if (principal.keyRole === 'patrol') {
+          tools = AGENT_MCP_TOOLS.filter((tool) => PATROL_ORG_TOOL_NAMES.has(tool.name));
+        } else if (principal.keyRole === 'review') {
+          tools = MCP_TOOLS;
+        }
         if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: { tools } });
         continue;
       }
@@ -162,9 +167,11 @@ export const onRequest: PagesFunction<Env> = async (context) => {
         }
         // 個人金鑰和品牌金鑰都有的工具；個人金鑰走 callMcpTool，用 brand 指定品牌
         const reviewTools = new Set<string>(['submit_pending_post', 'list_pending_posts', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post', 'list_pending_replies', 'approve_threads_reply', 'send_threads_reply', 'skip_threads_reply', 'list_pending_videos', 'approve_video_output', 'return_video_output', ...PLAN_TOOL_NAMES]);
-        const outcome = AGENT_TOOL_NAMES.has(toolName) && (principal.connectorId || !reviewTools.has(toolName))
-          ? await callAgentTool(env, principal, toolName, toolArgs)
-          : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);
+        const outcome = principal.keyRole === 'patrol' && PATROL_ORG_TOOL_NAMES.has(toolName)
+          ? await callPatrolOrgTool(env, principal, toolName, toolArgs)
+          : AGENT_TOOL_NAMES.has(toolName) && (principal.connectorId || !reviewTools.has(toolName))
+            ? await callAgentTool(env, principal, toolName, toolArgs)
+            : await callMcpTool(env, principal.user, principal.keyId, toolName, toolArgs, origin);
         await logMcpCall(env, principal.keyId, toolName, outcome.brandSlug, outcome.ok);
         if (!isNotification) responses.push({ jsonrpc: '2.0', id, result: toolResponse(outcome.payload, !outcome.ok) });
         continue;

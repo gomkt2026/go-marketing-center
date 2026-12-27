@@ -17,6 +17,12 @@ import { processBrandReplyRound } from '../../../functions/_shared/threads-reply
 import { dispatchDueMusePatrols, ensureMusePatrolSchema } from '../../../functions/_shared/threads-muse-replies';
 import { dispatchPendingReviews } from '../../../functions/_shared/review-flow';
 import { retryBotNotices } from '../../../functions/_shared/bot-notify';
+import {
+  dispatchDueApprovedReplies,
+  expireOldApprovedReplies,
+  expireStuckReplyHandoffs,
+  recoverStuckPatrolTasks,
+} from '../../../functions/_shared/reply-patrol-jobs';
 import { encryptToken, decryptToken } from '../../../functions/_shared/crypto';
 import { logActivity } from '../../../functions/_shared/activity';
 import { fetchGoogleNews, fetchTaiwanNews } from '../../../functions/_shared/sources';
@@ -314,6 +320,12 @@ async function planDispatch(env: Env): Promise<void> {
   }
   await runBrandJobs(env, jobs);
   try {
+    await dispatchDueApprovedReplies(env);
+    await expireOldApprovedReplies(env);
+  } catch (e) {
+    console.error('[reply-handoff] 48h 自動通知或過期失敗', e);
+  }
+  try {
     await retryBotNotices(env);
   } catch (e) {
     console.error('[notice] 重送通知失敗', e);
@@ -341,6 +353,13 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
     await dispatchPendingReviews(env);
   } catch (e) {
     console.error('[review] 待審派單失敗', e);
+  }
+
+  try {
+    await recoverStuckPatrolTasks(env);
+    await expireStuckReplyHandoffs(env);
+  } catch (e) {
+    console.error('[patrol] 卡任務或逾時回覆釋放失敗', e);
   }
 
   if (!(twHour >= 2 && twHour < 6) && !isTopOfHour) {

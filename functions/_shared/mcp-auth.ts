@@ -20,6 +20,7 @@ export interface McpPrincipal {
   brandSlug: string | null;
   /** 審核金鑰只綁一個組織；其他金鑰為 null。 */
   organizationId: string | null;
+  keyRole: 'review' | 'patrol' | null;
   agent: 'muse' | 'grokbot' | null;
   connectorId: string | null;
 }
@@ -62,6 +63,7 @@ export async function ensureMcpTables(env: Env): Promise<void> {
     ON mcp_api_keys (user_id, created_at DESC)
   `;
   await sql`ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE`;
+  await sql`ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS key_role TEXT`;
   await sql`
     CREATE TABLE IF NOT EXISTS mcp_tool_calls (
       id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -162,11 +164,41 @@ export async function createOrgReviewKey(
   const keyHash = await hashToken(token);
   const sql = getSql(env);
   const rows = await sql`
-    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id)
-    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || '審核'}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid)
+    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id, key_role)
+    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || '審核'}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid, 'review')
     RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
   `;
   return { token, key: mapKey(rows[0] as Record<string, unknown>) };
+}
+
+export async function createOrgPatrolKey(
+  env: Env,
+  userId: string,
+  organizationId: string,
+  name: string,
+): Promise<{ token: string; key: McpKeyRow }> {
+  await ensureMcpTables(env);
+  const token = generateMcpToken();
+  const keyHash = await hashToken(token);
+  const sql = getSql(env);
+  const rows = await sql`
+    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id, key_role)
+    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || '海巡'}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid, 'patrol')
+    RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
+  `;
+  return { token, key: mapKey(rows[0] as Record<string, unknown>) };
+}
+
+export async function listOrgPatrolKeys(env: Env, userId: string, organizationId: string): Promise<McpKeyRow[]> {
+  await ensureMcpTables(env);
+  const rows = await getSql(env)`
+    SELECT id, name, key_prefix, last_used_at, revoked_at, created_at
+    FROM mcp_api_keys
+    WHERE user_id = ${userId}::uuid AND organization_id = ${organizationId}::uuid
+      AND key_role = 'patrol' AND revoked_at IS NULL
+    ORDER BY created_at DESC LIMIT 10
+  `;
+  return (rows as Record<string, unknown>[]).map(mapKey);
 }
 
 export async function listOrgReviewKeys(env: Env, userId: string, organizationId: string): Promise<McpKeyRow[]> {
@@ -174,7 +206,7 @@ export async function listOrgReviewKeys(env: Env, userId: string, organizationId
   const rows = await getSql(env)`
     SELECT id, name, key_prefix, last_used_at, revoked_at, created_at
     FROM mcp_api_keys
-    WHERE user_id = ${userId}::uuid AND organization_id = ${organizationId}::uuid AND revoked_at IS NULL
+    WHERE user_id = ${userId}::uuid AND organization_id = ${organizationId}::uuid AND coalesce(key_role, 'review') = 'review' AND revoked_at IS NULL
     ORDER BY created_at DESC
     LIMIT 10
   `;
@@ -209,7 +241,7 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
   await ensureMcpTables(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT k.id, k.user_id, k.brand_id, k.agent, k.organization_id, b.slug AS brand_slug, c.id AS connector_id
+    SELECT k.id, k.user_id, k.brand_id, k.agent, k.organization_id, k.key_role, b.slug AS brand_slug, c.id AS connector_id
     FROM mcp_api_keys k
     LEFT JOIN brands b ON b.id = k.brand_id
     LEFT JOIN brand_agent_connectors c ON c.mcp_key_id = k.id
@@ -218,9 +250,10 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
   `;
   const row = rows[0] as {
     id: string; user_id: string; brand_id: string | null; agent: string | null;
-    organization_id: string | null; brand_slug: string | null; connector_id: string | null;
+    organization_id: string | null; key_role: string | null; brand_slug: string | null; connector_id: string | null;
   } | undefined;
   if (!row) return null;
+  const keyRole = row.key_role === 'patrol' ? 'patrol' : row.key_role === 'review' ? 'review' : null;
   const user = await getAuthUserById(env, row.user_id);
   if (!user) return null;
   const agent = row.agent === 'muse' || row.agent === 'grokbot' ? row.agent : null;
@@ -231,7 +264,7 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
       brandIds: [row.brand_id],
       brandSlugs: [row.brand_slug],
     };
-    return { keyId: row.id, user: scoped, brandId: row.brand_id, brandSlug: row.brand_slug, organizationId: null, agent, connectorId: row.connector_id };
+    return { keyId: row.id, user: scoped, brandId: row.brand_id, brandSlug: row.brand_slug, organizationId: null, keyRole, agent, connectorId: row.connector_id };
   }
   if (row.organization_id) {
     // 審核金鑰不當成集團管理者，否則會看到其他組織
@@ -245,9 +278,9 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
       brandIds: (brands as Array<{ id: string }>).map((brand) => brand.id),
       brandSlugs: (brands as Array<{ slug: string }>).map((brand) => brand.slug),
     };
-    return { keyId: row.id, user: scoped, brandId: null, brandSlug: null, organizationId: row.organization_id, agent: null, connectorId: null };
+    return { keyId: row.id, user: scoped, brandId: null, brandSlug: null, organizationId: row.organization_id, keyRole, agent: null, connectorId: null };
   }
-  return { keyId: row.id, user, brandId: null, brandSlug: null, organizationId: null, agent, connectorId: null };
+  return { keyId: row.id, user, brandId: null, brandSlug: null, organizationId: null, keyRole, agent, connectorId: null };
 }
 
 export async function touchMcpKey(env: Env, keyId: string): Promise<void> {

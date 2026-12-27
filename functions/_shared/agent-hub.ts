@@ -1494,8 +1494,9 @@ export async function callAgentTool(
     const targetId = str(args.target_id, 40);
     if (!targetId) return { ok: false, brandSlug, payload: { error: '需要 target_id' } };
     const { claimReplyForPatrol } = await import('./reply-handoff');
-    if (!(await claimReplyForPatrol(env, brandId, targetId))) {
-      return { ok: false, brandSlug, payload: { error: '這則不是待發送，或已經有人在發' } };
+    const claimed = await claimReplyForPatrol(env, brandId, targetId, principal.keyId);
+    if (!claimed.ok) {
+      return { ok: false, brandSlug, payload: { error: claimed.error ?? '這則不是待發送，或已經有人在發' } };
     }
     return { ok: true, brandSlug, payload: { summary: '已領取。請用這個品牌的 Threads 帳號回覆，完成後呼叫 report_threads_reply', targetId } };
   }
@@ -1874,4 +1875,81 @@ export async function updateTaskStatus(env: Env, brandIds: string[], taskId: str
     RETURNING id
   `;
   return rows.length > 0;
+}
+
+/** 組織海巡金鑰：只能列已核准、領取發送、回報結果。 */
+export const PATROL_ORG_TOOL_NAMES = new Set([
+  'list_approved_threads_replies',
+  'publish_threads_reply',
+  'report_threads_reply',
+]);
+
+export async function callPatrolOrgTool(
+  env: Env,
+  principal: McpPrincipal,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<AgentToolOutcome> {
+  if (!principal.organizationId || principal.keyRole !== 'patrol') {
+    return { ok: false, brandSlug: null, payload: { error: '這支工具要用組織海巡金鑰。' } };
+  }
+  if (!PATROL_ORG_TOOL_NAMES.has(name)) {
+    return { ok: false, brandSlug: null, payload: { error: '海巡金鑰不能呼叫這個工具。' } };
+  }
+  const brandSlug = str(args.brand_slug, 40) || str(args.brand, 40);
+  if (!brandSlug) return { ok: false, brandSlug: null, payload: { error: '請帶 brand_slug' } };
+  if (!principal.user.brandSlugs.includes(brandSlug)) {
+    return { ok: false, brandSlug, payload: { error: '沒有這個品牌的權限' } };
+  }
+  const sql = getSql(env);
+  const brands = await sql`
+    SELECT id FROM brands
+    WHERE slug = ${brandSlug} AND organization_id = ${principal.organizationId}::uuid AND is_active = true
+    LIMIT 1
+  `;
+  const brandId = (brands[0] as { id: string } | undefined)?.id;
+  if (!brandId) return { ok: false, brandSlug, payload: { error: '找不到品牌' } };
+
+  if (name === 'list_approved_threads_replies') {
+    const replies = await listApprovedMuseReplies(env, brandId);
+    return {
+      ok: true,
+      brandSlug,
+      payload: {
+        summary: replies.length ? `有 ${replies.length} 則待發或發送中` : '目前沒有待發回覆',
+        replies: replies.map((r) => ({
+          targetId: r.id,
+          postId: r.target_post_id,
+          permalink: r.target_permalink,
+          username: r.target_username,
+          text: r.target_text,
+          replyText: r.reply_text,
+          keyword: r.source_keyword,
+        })),
+      },
+    };
+  }
+
+  if (name === 'publish_threads_reply') {
+    const targetId = str(args.target_id, 40);
+    if (!targetId) return { ok: false, brandSlug, payload: { error: '需要 target_id' } };
+    const { claimReplyForPatrol } = await import('./reply-handoff');
+    const claimed = await claimReplyForPatrol(env, brandId, targetId, principal.keyId);
+    if (!claimed.ok) return { ok: false, brandSlug, payload: { error: claimed.error ?? '無法領取' } };
+    return { ok: true, brandSlug, payload: { summary: '已領取。請用該品牌 Threads 回覆，完成後呼叫 report_threads_reply', targetId } };
+  }
+
+  if (name === 'report_threads_reply') {
+    const { reportPatrolReply } = await import('./reply-handoff');
+    const reported = await reportPatrolReply(env, brandId, {
+      targetId: str(args.reply_id, 40) || str(args.target_id, 40),
+      ok: args.ok === true,
+      permalink: str(args.permalink, 500) || null,
+      error: str(args.error, 500) || null,
+    });
+    if (!reported.ok) return { ok: false, brandSlug, payload: { error: reported.error ?? '沒有記錄成功' } };
+    return { ok: true, brandSlug, payload: { summary: args.ok === true ? '已記錄回覆連結和時間' : '已記錄失敗原因' } };
+  }
+
+  return { ok: false, brandSlug, payload: { error: '不支援的工具' } };
 }

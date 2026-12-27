@@ -725,6 +725,14 @@ export const api = {
       method: 'POST', body: JSON.stringify({ name }),
     }),
 
+  createPatrolKey: (slug: string, name: string) =>
+    request<{ token: string; organization: { slug: string | null; name: string | null } }>(`/api/brands/${slug}/patrol-key`, {
+      method: 'POST', body: JSON.stringify({ name }),
+    }),
+
+  testBotWebhook: (slug: string, kind: 'review' | 'patrol' | 'produce') =>
+    request<{ ok: boolean }>(`/api/brands/${slug}/bot-test`, { method: 'POST', body: JSON.stringify({ kind }) }),
+
   revokeMcpKey: (id: string) =>
     request<{ ok: boolean }>(`/api/settings/mcp-keys/${id}`, { method: 'DELETE' }),
 
@@ -1976,6 +1984,8 @@ export interface BrandSettings {
   grokbotWebhook?: { hasUrl: boolean; hasAuth: boolean };
   reviewBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
   reviewBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
+  patrolBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
+  patrolBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
 }
 
 export interface AgentConnector {
@@ -2083,6 +2093,10 @@ export const brandSettingsApi = {
     reviewBotName?: string;
     reviewBotWebhookUrl?: string;
     reviewBotWebhookAuth?: string;
+    patrolBotId?: string | null;
+    patrolBotName?: string;
+    patrolBotWebhookUrl?: string;
+    patrolBotWebhookAuth?: string;
   }) =>
     request<BrandSettings>(`/api/brands/${slug}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
   connectors: (slug: string) => request<{ connectors: AgentConnector[] }>(`/api/brands/${slug}/connectors`),

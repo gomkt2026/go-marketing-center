@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode, type CSSProperties } from 'react';
-import { useParams, Navigate, useSearchParams } from 'react-router-dom';
+import { Link, useParams, Navigate, useSearchParams } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -1568,7 +1568,8 @@ export function BrandIntelligence() {
               {tab === 'collateral' && (
                 <div style={{ display: 'grid', gap: 16 }}>
                   <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>
-                    每個品牌各自上傳 EDM 與產品簡報(PDF／PPT／PPTX)。抽出的賣點會寫進品牌智慧;客戶要資料時,可產出一則包含檔案連結與官方網站的 LINE 訊息。
+                    每個品牌各自上傳 EDM 與產品簡報(PDF／PPT／PPTX)。抽出的賣點會寫進品牌智慧;客戶要資料時,可產出一則包含檔案連結與官方網站的 LINE 訊息。{' '}
+                    {brand && <Link to={`/${brand.slug}/briefings`}>看簡報清單</Link>}
                   </p>
                   {docMessage && <p style={{ fontSize: 13, color: 'var(--color-primary-dark)' }}>{docMessage}</p>}
                   <div style={{ ...cardBoxStyle, display: 'grid', gap: 8 }}>

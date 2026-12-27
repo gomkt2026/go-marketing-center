@@ -8,10 +8,13 @@ import { getSql } from './db';
 import { logActivity } from './activity';
 import { cacheDelete, cacheKeys } from './cache';
 
-function previewItem(env: Env, brandSlug: string, item: PendingItem) {
+function previewItem(env: Env, brand: { slug: string; organizationSlug?: string | null; organizationName?: string | null }, item: PendingItem) {
   return {
     post_id: item.id,
-    brand_slug: brandSlug,
+    brand_slug: brand.slug,
+    organization: brand.organizationSlug || brand.organizationName
+      ? { slug: brand.organizationSlug ?? null, name: brand.organizationName ?? null }
+      : null,
     kind: item.kind,
     platforms: item.platforms.length ? item.platforms : ['facebook', 'instagram', 'threads'],
     status: item.status,
@@ -49,7 +52,7 @@ export async function listPendingPosts(
     if ('error' in access) return access;
     const pending = await listPending(env, access.brand.id, status);
     return {
-      items: pending.filter((row) => row.kind === 'post').map((item) => previewItem(env, access.brand.slug, item)),
+      items: pending.filter((row) => row.kind === 'post').map((item) => previewItem(env, access.brand, item)),
     };
   }
   const brands = await getBrandsForUser(env, user);
@@ -58,7 +61,7 @@ export async function listPendingPosts(
     if (!canAccessBrandSlug(user, brand.slug)) continue;
     const pending = await listPending(env, brand.id, status);
     for (const item of pending.filter((row) => row.kind === 'post')) {
-      items.push(previewItem(env, brand.slug, item));
+      items.push(previewItem(env, brand, item));
     }
   }
   return { items };

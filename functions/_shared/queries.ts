@@ -19,6 +19,7 @@ export interface DbBrand {
   hasIngestKey?: boolean;
   currentVersionId: string | null;
   versionNumber?: number | null;
+  organizationId?: string | null;
   organizationName?: string | null;
   organizationSlug?: string | null;
 }
@@ -54,7 +55,7 @@ async function selectActiveBrands(env: Env) {
            b.website_url, b.website_note, b.current_version_id, v.version_number,
            b.blog_base_url, b.ingest_base_url,
            (b.ingest_key_enc IS NOT NULL AND b.ingest_key_enc <> '') AS has_ingest_key,
-           o.name AS organization_name, o.slug AS organization_slug
+           b.organization_id, o.name AS organization_name, o.slug AS organization_slug
     FROM brands b
     LEFT JOIN brand_versions v ON v.id = b.current_version_id
     LEFT JOIN organizations o ON o.id = b.organization_id
@@ -108,11 +109,14 @@ export async function getBrandBySlug(env: Env, slug: string, opts?: { fresh?: bo
 
   const sql = getSql(env);
   const run = () => sql`
-    SELECT id, slug, name, tagline, primary_color, logo_url, website_url, website_note,
-           blog_base_url, ingest_base_url,
-           (ingest_key_enc IS NOT NULL AND ingest_key_enc <> '') AS has_ingest_key,
-           current_version_id
-    FROM brands WHERE slug = ${slug} AND is_active = true LIMIT 1
+    SELECT b.id, b.slug, b.name, b.tagline, b.primary_color, b.logo_url, b.website_url, b.website_note,
+           b.blog_base_url, b.ingest_base_url,
+           (b.ingest_key_enc IS NOT NULL AND b.ingest_key_enc <> '') AS has_ingest_key,
+           b.current_version_id, b.organization_id,
+           o.name AS organization_name, o.slug AS organization_slug
+    FROM brands b
+    LEFT JOIN organizations o ON o.id = b.organization_id
+    WHERE b.slug = ${slug} AND b.is_active = true LIMIT 1
   `;
   let rows;
   try {

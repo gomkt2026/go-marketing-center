@@ -52,7 +52,7 @@ const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_pos
 export const MCP_TOOLS = [
   {
     name: 'list_brands',
-    description: '列出這把金鑰看得到的品牌。回傳 slug 與名稱，不含帳號密鑰。',
+    description: '列出這把金鑰看得到的品牌。回傳 slug、名稱，以及目前所屬組織。不含帳號密鑰。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -926,7 +926,12 @@ export async function callMcpTool(
       brandSlug: null,
       payload: {
         summary: `看得到 ${brands.length} 個品牌。`,
-        brands: brands.map((brand) => ({ slug: brand.slug, name: brand.name, tagline: brand.tagline ?? null })),
+        brands: brands.map((brand) => ({
+          slug: brand.slug, name: brand.name, tagline: brand.tagline ?? null,
+          organization: brand.organizationSlug || brand.organizationName
+            ? { slug: brand.organizationSlug ?? null, name: brand.organizationName ?? null }
+            : null,
+        })),
       },
     };
   }
@@ -1131,7 +1136,12 @@ export async function callMcpTool(
         brand_slug: brand.slug,
         current_version_id: brand.currentVersionId,
         compiled_markdown: compiled,
-        brand: { id: brand.id, slug: brand.slug, name: brand.name, tagline: brand.tagline ?? null },
+        brand: {
+          id: brand.id, slug: brand.slug, name: brand.name, tagline: brand.tagline ?? null,
+          organization: brand.organizationSlug || brand.organizationName
+            ? { slug: brand.organizationSlug ?? null, name: brand.organizationName ?? null }
+            : null,
+        },
         voice: {
           persona: clip(voice.frontlinePersona, 400),
           concerns: clip(voice.dailyConcerns, 400),

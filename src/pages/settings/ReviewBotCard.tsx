@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { brandSettingsApi, type BrandSettings } from '@/lib/api';
+import { api, brandSettingsApi, type BrandSettings } from '@/lib/api';
 
 /** 審核通知和產稿通知分開。同一個組織的品牌可以送到同一個審核 bot。 */
 export function ReviewBotCard({ slug, settings, canManage, onChanged }: {
@@ -15,6 +15,7 @@ export function ReviewBotCard({ slug, settings, canManage, onChanged }: {
   const [auth, setAuth] = useState('');
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [token, setToken] = useState<string | null>(null);
 
   async function save() {
     setSaving(true);
@@ -58,8 +59,14 @@ export function ReviewBotCard({ slug, settings, canManage, onChanged }: {
       <input value={url} disabled={!canManage} placeholder="審核 bot 的 Webhook URL" onChange={(e) => setUrl(e.target.value)} style={{ padding: '8px 10px' }} />
       <input value={auth} disabled={!canManage} placeholder="Authorization: Bearer ..." onChange={(e) => setAuth(e.target.value)} style={{ padding: '8px 10px' }} />
       {canManage && <div><Button disabled={saving || (!botId && (!name.trim() || !url.trim() || !auth.trim()))} onClick={() => void save()}>{saving ? '儲存中…' : '儲存審核通知'}</Button></div>}
+      {canManage && current?.id && (
+        <div style={{ display: 'grid', gap: 6 }}>
+          <Button variant="secondary" disabled={saving} onClick={() => void api.createReviewKey(slug, current.name || '品牌秘書').then((res) => { setToken(res.token); setNotice(`這把金鑰只負責${res.organization.name ?? '這個組織'}，只顯示這一次。`); }).catch((e) => setNotice(e instanceof Error ? e.message : '金鑰產生失敗'))}>產生審核金鑰</Button>
+          {token && <code style={{ fontSize: 12, wordBreak: 'break-all' }}>{token}</code>}
+          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>審核 bot 請用這把金鑰連 Go。它只能讀取和審核這個組織的品牌，看不到其他組織。</p>
+        </div>
+      )}
       {notice && <p style={{ fontSize: 13, margin: 0 }}>{notice}</p>}
-      <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>品牌：{slug}</p>
     </Card>
   );
 }

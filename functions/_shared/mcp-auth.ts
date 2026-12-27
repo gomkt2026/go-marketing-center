@@ -18,6 +18,8 @@ export interface McpPrincipal {
   /** 品牌 Agent 金鑰只綁一個品牌；個人金鑰為 null。 */
   brandId: string | null;
   brandSlug: string | null;
+  /** 審核金鑰只綁一個組織；其他金鑰為 null。 */
+  organizationId: string | null;
   agent: 'muse' | 'grokbot' | null;
   connectorId: string | null;
 }
@@ -59,6 +61,7 @@ export async function ensureMcpTables(env: Env): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_mcp_api_keys_user
     ON mcp_api_keys (user_id, created_at DESC)
   `;
+  await sql`ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE`;
   await sql`
     CREATE TABLE IF NOT EXISTS mcp_tool_calls (
       id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -106,7 +109,7 @@ export async function listMcpKeys(env: Env, userId: string): Promise<McpKeyRow[]
   const rows = await sql`
     SELECT id, name, key_prefix, last_used_at, revoked_at, created_at
     FROM mcp_api_keys
-    WHERE user_id = ${userId}::uuid AND brand_id IS NULL
+    WHERE user_id = ${userId}::uuid AND brand_id IS NULL AND organization_id IS NULL
     ORDER BY created_at DESC
     LIMIT 30
   `;
@@ -147,6 +150,37 @@ export async function createBrandAgentKey(
   return { token, key: mapKey(rows[0] as Record<string, unknown>) };
 }
 
+/** 審核 bot 用的金鑰。只能讀取和審核這一個組織底下的品牌。 */
+export async function createOrgReviewKey(
+  env: Env,
+  userId: string,
+  organizationId: string,
+  name: string,
+): Promise<{ token: string; key: McpKeyRow }> {
+  await ensureMcpTables(env);
+  const token = generateMcpToken();
+  const keyHash = await hashToken(token);
+  const sql = getSql(env);
+  const rows = await sql`
+    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id)
+    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || '審核'}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid)
+    RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
+  `;
+  return { token, key: mapKey(rows[0] as Record<string, unknown>) };
+}
+
+export async function listOrgReviewKeys(env: Env, userId: string, organizationId: string): Promise<McpKeyRow[]> {
+  await ensureMcpTables(env);
+  const rows = await getSql(env)`
+    SELECT id, name, key_prefix, last_used_at, revoked_at, created_at
+    FROM mcp_api_keys
+    WHERE user_id = ${userId}::uuid AND organization_id = ${organizationId}::uuid AND revoked_at IS NULL
+    ORDER BY created_at DESC
+    LIMIT 10
+  `;
+  return (rows as Record<string, unknown>[]).map(mapKey);
+}
+
 export async function revokeMcpKey(env: Env, userId: string, keyId: string): Promise<boolean> {
   await ensureMcpTables(env);
   const sql = getSql(env);
@@ -175,7 +209,7 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
   await ensureMcpTables(env);
   const sql = getSql(env);
   const rows = await sql`
-    SELECT k.id, k.user_id, k.brand_id, k.agent, b.slug AS brand_slug, c.id AS connector_id
+    SELECT k.id, k.user_id, k.brand_id, k.agent, k.organization_id, b.slug AS brand_slug, c.id AS connector_id
     FROM mcp_api_keys k
     LEFT JOIN brands b ON b.id = k.brand_id
     LEFT JOIN brand_agent_connectors c ON c.mcp_key_id = k.id
@@ -184,7 +218,7 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
   `;
   const row = rows[0] as {
     id: string; user_id: string; brand_id: string | null; agent: string | null;
-    brand_slug: string | null; connector_id: string | null;
+    organization_id: string | null; brand_slug: string | null; connector_id: string | null;
   } | undefined;
   if (!row) return null;
   const user = await getAuthUserById(env, row.user_id);
@@ -197,9 +231,23 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
       brandIds: [row.brand_id],
       brandSlugs: [row.brand_slug],
     };
-    return { keyId: row.id, user: scoped, brandId: row.brand_id, brandSlug: row.brand_slug, agent, connectorId: row.connector_id };
+    return { keyId: row.id, user: scoped, brandId: row.brand_id, brandSlug: row.brand_slug, organizationId: null, agent, connectorId: row.connector_id };
   }
-  return { keyId: row.id, user, brandId: null, brandSlug: null, agent, connectorId: null };
+  if (row.organization_id) {
+    // 審核金鑰不當成集團管理者，否則會看到其他組織
+    const brands = await sql`
+      SELECT id, slug FROM brands
+      WHERE organization_id = ${row.organization_id}::uuid AND is_active = true
+    `;
+    const scoped: AuthUser = {
+      ...user,
+      role: user.role === 'viewer' ? 'viewer' : 'brand_manager',
+      brandIds: (brands as Array<{ id: string }>).map((brand) => brand.id),
+      brandSlugs: (brands as Array<{ slug: string }>).map((brand) => brand.slug),
+    };
+    return { keyId: row.id, user: scoped, brandId: null, brandSlug: null, organizationId: row.organization_id, agent: null, connectorId: null };
+  }
+  return { keyId: row.id, user, brandId: null, brandSlug: null, organizationId: null, agent, connectorId: null };
 }
 
 export async function touchMcpKey(env: Env, keyId: string): Promise<void> {

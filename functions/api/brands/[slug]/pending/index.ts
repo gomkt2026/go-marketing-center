@@ -18,7 +18,13 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     listPending(context.env, brand.id),
     getPublishOptions(context.env, brand.id),
   ]);
-  return json({ items, publish });
+  return json({
+    items,
+    publish,
+    organization: brand.organizationSlug || brand.organizationName
+      ? { slug: brand.organizationSlug ?? null, name: brand.organizationName ?? null }
+      : null,
+  });
 };
 
 export const onRequestPost: PagesFunction<Env> = async (context) => {

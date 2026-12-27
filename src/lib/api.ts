@@ -719,6 +719,11 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ name }) },
     ),
 
+  createReviewKey: (slug: string, name: string) =>
+    request<{ token: string; organization: { slug: string | null; name: string | null } }>(`/api/brands/${slug}/review-key`, {
+      method: 'POST', body: JSON.stringify({ name }),
+    }),
+
   revokeMcpKey: (id: string) =>
     request<{ ok: boolean }>(`/api/settings/mcp-keys/${id}`, { method: 'DELETE' }),
 

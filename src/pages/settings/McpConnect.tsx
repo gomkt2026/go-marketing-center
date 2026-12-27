@@ -79,7 +79,7 @@ function singleBrandPrompt(brand: { name: string; slug: string } | null) {
     focus,
     '可查接下來要發的行程、發文成效、市場情報，也可以討論想法。行程用 get_schedule 讀；你有想法時用 suggest_schedule_item 加成建議，等我採用。',
     '行程上標 canClaim 的，是我交給你做的工作：先用 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇。待審中要重做，用 replace_pending_post 換同一篇的文案和全部圖片，不要另開新稿。',
-    '我是審核時：先 list_pending_posts，把品牌、文案、圖片、平台和時間給我看。我說核准才 approve_and_schedule_post，說修改就 update_pending_post，說退件就 reject_or_revise_post。每次都要帶看到的 revision。',
+    '我是審核時：先 list_pending_posts，把品牌、組織、文案、圖片、平台和時間給我看。我說核准才 approve_and_schedule_post，說修改就 update_pending_post，說退件就 reject_or_revise_post。每次都要帶看到的 revision。審核金鑰只負責一個組織。',
     `我說「送審」時，呼叫 submit_pending_post${brand ? `，brand 填 ${brand.slug}` : ''}。platforms 可以一次選 facebook、instagram、threads；多張圖片和影片照順序放進 media。送出後把 pendingId 和 notes 告訴我。被退回時用同一個 client_key 重送。`,
     '圖片用公開網址，或先呼叫 save_image_asset 拿 asset id；影片先呼叫 create_video_upload。新稿把 asset id 照順序放進 submit_pending_post 的 media。只有要補到已經存在的貼文時，才用 attach_post_media。',
     '只有我明確說要直接發或排程時，才可以呼叫 schedule_post 且 mode 設為 publish。沒說之前，一律送審。',

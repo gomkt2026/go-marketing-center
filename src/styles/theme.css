@@ -1027,8 +1027,21 @@ a {
 .notice-danger p, .notice-warn p { color: var(--color-text); }
 
 /* ---------- 待審 ---------- */
-.schedule-limits { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; margin: 0 0 14px; }
-.schedule-limits input { width: 4.5rem; margin-left: 6px; }
+.schedule-limits { display: grid; gap: 14px; margin: 0 0 16px; padding: 16px 18px; border: 1px solid var(--color-border); border-radius: var(--radius-lg); background: var(--color-bg); }
+.schedule-limits-head { display: grid; gap: 4px; }
+.schedule-limits-head strong { font-size: 15px; }
+.schedule-limits-head span { font-size: 13px; line-height: 1.6; color: var(--color-text-muted); }
+.schedule-limits-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.schedule-limit { display: grid; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-bg-soft); }
+.schedule-limit > span { font-size: 13px; font-weight: 700; }
+.schedule-limit small { font-size: 12px; line-height: 1.5; color: var(--color-text-muted); }
+.schedule-limit-box { display: flex; align-items: center; gap: 8px; }
+.schedule-limit-box input { width: 100%; min-width: 0; height: 40px; padding: 0 12px; border: 1px solid var(--color-border); border-radius: 10px; background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 18px; font-weight: 700; }
+.schedule-limit-box em { flex-shrink: 0; font-style: normal; font-size: 13px; font-weight: 600; color: var(--color-text-muted); }
+@media (max-width: 720px) {
+  .schedule-limits { padding: 14px; }
+  .schedule-limits-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .review-filters { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip { padding: 8px 14px; border: 1px solid var(--color-border); border-radius: 999px; background: var(--color-bg); color: var(--color-text); font: inherit; font-size: 14px; text-decoration: none; cursor: pointer; }

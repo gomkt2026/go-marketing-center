@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useParams, Navigate, Link, useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
@@ -52,6 +52,7 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [limits, setLimits] = useState({ weekly: '14', daily: '2', replies: '5' });
   const { user } = useAuth();
   const navigate = useNavigate();
   const canEdit = user?.role !== 'viewer';
@@ -65,6 +66,15 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
     () => api.schedule(slug, rangeOf(startOf(days[0]))),
     [slug, days[0]],
   );
+
+  useEffect(() => {
+    if (!data) return;
+    setLimits({
+      weekly: String(data.weeklyPlanCount ?? 14),
+      daily: String(data.dailyPostCap ?? 2),
+      replies: String(data.replyDailyLimit ?? 5),
+    });
+  }, [data?.weeklyPlanCount, data?.dailyPostCap, data?.replyDailyLimit]);
 
   const goWeek = (offset: number) => {
     setWeekOffset(offset);
@@ -90,16 +100,22 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
     }
   }
 
-  async function saveLimits(patch: { weeklyPlanCount?: number; dailyPostCap?: number; replyDailyLimit?: number }) {
+  async function saveLimits() {
+    const weeklyPlanCount = Math.round(Number(limits.weekly));
+    const dailyPostCap = Math.round(Number(limits.daily));
+    const replyDailyLimit = Math.round(Number(limits.replies));
+    if (weeklyPlanCount === (data?.weeklyPlanCount ?? 14) && dailyPostCap === (data?.dailyPostCap ?? 2) && replyDailyLimit === (data?.replyDailyLimit ?? 5)) return;
     try {
-      await planApi.saveLimits(slug, {
-        weeklyPlanCount: patch.weeklyPlanCount ?? data?.weeklyPlanCount ?? 14,
-        dailyPostCap: patch.dailyPostCap ?? data?.dailyPostCap ?? 2,
-        replyDailyLimit: patch.replyDailyLimit ?? data?.replyDailyLimit ?? 5,
-      });
+      await planApi.saveLimits(slug, { weeklyPlanCount, dailyPostCap, replyDailyLimit });
+      setNotice('上限已更新');
       reload();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : '設定沒有存上');
+      setLimits({
+        weekly: String(data?.weeklyPlanCount ?? 14),
+        daily: String(data?.dailyPostCap ?? 2),
+        replies: String(data?.replyDailyLimit ?? 5),
+      });
     }
   }
 
@@ -185,12 +201,38 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
       />
 
       {canEdit && data && (
-        <div className="schedule-limits">
-          <label>每週建議篇數 <input type="number" min={1} max={35} value={data.weeklyPlanCount ?? 14} onChange={(e) => void saveLimits({ weeklyPlanCount: Number(e.target.value) })} /></label>
-          <label>每天最多 <input type="number" min={1} max={5} value={data.dailyPostCap ?? 2} onChange={(e) => void saveLimits({ dailyPostCap: Number(e.target.value) })} /> 篇</label>
-          <label>每天海巡 <input type="number" min={0} max={50} value={data.replyDailyLimit ?? 5} onChange={(e) => void saveLimits({ replyDailyLimit: Number(e.target.value) })} /> 則</label>
-          <span className="text-muted">所有平台合計，一篇多平台算一篇。減少篇數不會刪掉現有行程。</span>
-        </div>
+        <section className="schedule-limits" aria-label="發文與海巡上限">
+          <div className="schedule-limits-head">
+            <strong>發文與海巡上限</strong>
+            <span>所有平台合計，一篇多平台算一篇。減少篇數不會刪掉現有行程。</span>
+          </div>
+          <div className="schedule-limits-grid">
+            <label className="schedule-limit">
+              <span>每週建議篇數</span>
+              <span className="schedule-limit-box">
+                <input type="number" min={1} max={35} inputMode="numeric" value={limits.weekly} onChange={(e) => setLimits((cur) => ({ ...cur, weekly: e.target.value }))} onBlur={() => void saveLimits()} />
+                <em>篇</em>
+              </span>
+              <small>自動和手動產生都用這個數字</small>
+            </label>
+            <label className="schedule-limit">
+              <span>每天最多</span>
+              <span className="schedule-limit-box">
+                <input type="number" min={1} max={5} inputMode="numeric" value={limits.daily} onChange={(e) => setLimits((cur) => ({ ...cur, daily: e.target.value }))} onBlur={() => void saveLimits()} />
+                <em>篇</em>
+              </span>
+              <small>文章和影片合計，最高 5 篇</small>
+            </label>
+            <label className="schedule-limit">
+              <span>每天海巡</span>
+              <span className="schedule-limit-box">
+                <input type="number" min={0} max={50} inputMode="numeric" value={limits.replies} onChange={(e) => setLimits((cur) => ({ ...cur, replies: e.target.value }))} onBlur={() => void saveLimits()} />
+                <em>則</em>
+              </span>
+              <small>核准後才會通知海巡專員</small>
+            </label>
+          </div>
+        </section>
       )}
 
       <div className="review-filters">

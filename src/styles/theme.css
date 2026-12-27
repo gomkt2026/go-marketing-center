@@ -1215,3 +1215,13 @@ label.pick-card { cursor: pointer; }
   .meet-past { max-height: none; }
   .persona { flex-direction: column; }
 }
+
+/* 簡報 */
+.brief-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 16px; }
+.brief-cover { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; margin-bottom: 12px; border: 1px solid var(--color-border); border-radius: 8px; }
+.brief-list { margin: 0; padding: 0; list-style: none; }
+.brief-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding: 12px 0; border-top: 1px solid var(--color-border); }
+.brief-list li:first-child { border-top: 0; }
+.brief-list li > div:first-child { flex: 1 1 220px; min-width: 0; display: grid; gap: 2px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.brief-list small { font-size: 13px; font-weight: 400; color: var(--color-text-muted); }
+a.chip { text-decoration: none; }

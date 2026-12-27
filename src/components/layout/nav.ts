@@ -129,10 +129,7 @@ export const navSections: NavSection[] = [
     id: 'briefings',
     label: '簡報',
     group: 'more',
-    tabs: [
-      b('品牌簡報', '/briefings', { onlySlugs: ['bbbox'] }),
-      { label: '組織簡報', path: '/briefings', onlyOrg: JIANGGUAN, adminOnly: true, external: true },
-    ],
+    tabs: [b('簡報', '/briefings')],
   },
   {
     id: 'customers',

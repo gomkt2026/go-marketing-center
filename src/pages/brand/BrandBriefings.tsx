@@ -1,211 +1,180 @@
-import { useState } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { useState, type FormEvent } from 'react';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
-import { api, ApiError } from '@/lib/api';
+import { useBrand } from '@/context/BrandContext';
+import { api } from '@/lib/api';
+import { briefingCatalog, slideImage } from '@/data/briefings';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { BrandDocument } from '@/types';
+import { CompanyProfileCard } from './CompanyProfileCard';
 
-interface CompanyProfile {
-  companyName: string;
-  showroom: string;
-  phone: string;
-  mobile: string;
-  line: string;
-  website: string;
-  note: string;
-}
-
-const FIELDS: Array<{ key: keyof CompanyProfile; label: string; wide?: boolean }> = [
-  { key: 'companyName', label: '公司名稱' },
-  { key: 'showroom', label: '展示中心' },
-  { key: 'phone', label: '電話' },
-  { key: 'mobile', label: '手機' },
-  { key: 'line', label: 'LINE' },
-  { key: 'website', label: '官網' },
-];
-
-function isUploadedBriefing(doc: BrandDocument): boolean {
-  if (!doc.fileName && !doc.fileUrl?.startsWith('/api/media/')) return false;
-  return doc.sourceType === 'presentation' || doc.sourceType === 'pdf'
-    || doc.sourceType === 'dm' || doc.sourceType === 'image';
-}
-
-function sourceLabel(sourceType: string): string {
-  if (sourceType === 'presentation') return '簡報';
-  if (sourceType === 'pdf') return 'PDF';
-  if (sourceType === 'dm' || sourceType === 'image') return '圖檔';
-  return sourceType;
-}
-
+/** 簡報：組織共用的，和這個品牌自己上傳的。 */
 export function BrandBriefings() {
-  const { brand = 'bbbox' } = useParams();
-  const docs = useAsyncData(() => api.listBrandDocuments(brand), [brand]);
-  const profile = useAsyncData(() => api.companyProfile(brand), [brand]);
-  const [draft, setDraft] = useState<CompanyProfile | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [saveError, setSaveError] = useState('');
+  const { brand: slug = '' } = useParams();
+  const [params, setParams] = useSearchParams();
+  const { brandBySlug, brandsLoading } = useBrand();
+  const brand = brandBySlug(slug);
+  if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/home" replace />;
+  const view = params.get('view') === 'org' ? 'org' : 'brand';
+  const orgName = brand.organizationName ?? '組織';
+
+  return (
+    <div className="stack">
+      <PageHeader title="簡報" subtitle={view === 'org' ? `${orgName} 底下的品牌共用這些簡報和影片。` : `${brand.name} 自己的公司介紹、產品簡報和傳單。`} />
+      <div className="chip-row">
+        <button type="button" className="chip" aria-pressed={view === 'brand'} onClick={() => setParams({}, { replace: true })}>品牌簡報</button>
+        <button type="button" className="chip" aria-pressed={view === 'org'} onClick={() => setParams({ view: 'org' }, { replace: true })}>組織簡報</button>
+      </div>
+      {view === 'org'
+        ? <OrgBriefings has={brand.organizationSlug === 'jiangguan'} orgName={orgName} />
+        : <BrandFiles key={slug} slug={slug} name={brand.name} />}
+    </div>
+  );
+}
+
+function CopyLink({ path }: { path: string }) {
+  const [state, setState] = useState<'idle' | 'done' | 'fail'>('idle');
+  return (
+    <Button
+      variant="ghost"
+      onClick={() => {
+        void navigator.clipboard.writeText(new URL(path, window.location.origin).href).then(() => setState('done'), () => setState('fail'));
+        window.setTimeout(() => setState('idle'), 2000);
+      }}
+    >
+      {state === 'done' ? '已複製' : state === 'fail' ? '複製失敗' : '複製連結'}
+    </Button>
+  );
+}
+
+function OrgBriefings({ has, orgName }: { has: boolean; orgName: string }) {
+  if (!has) return <Card><p>{orgName} 目前沒有共用的簡報。自己品牌的簡報可以放在「品牌簡報」。</p></Card>;
+  const { decks, films, shorts } = briefingCatalog('zh');
+  const videos = [...films, ...shorts];
+  return (
+    <>
+      <p style={{ fontSize: 14 }}>這些都是公開的，不用登入，有連結就能看。<a href="/briefings" target="_blank" rel="noreferrer">看公開頁</a></p>
+      <div className="brief-grid">
+        {decks.map((deck) => (
+          <Card key={deck.slug}>
+            <img className="brief-cover" src={slideImage(deck.slug, 0)} alt="" loading="lazy" />
+            <div className="chip-row">
+              <Badge tone="success">公開</Badge>
+              {deck.slug === 'fixercowork' && <Badge tone="accent">待確認是否繼續公開</Badge>}
+            </div>
+            <h2 style={{ fontSize: 17, margin: '8px 0 4px' }}>{deck.title}</h2>
+            <p style={{ fontSize: 14 }}>{deck.summary}</p>
+            <p style={{ fontSize: 13, marginTop: 4 }}>{deck.slides.length} 頁，更新 {deck.updated}</p>
+            <div className="chip-row" style={{ marginTop: 12 }}>
+              <a className="chip" href={`/briefings/${deck.slug}/play`} target="_blank" rel="noreferrer">打開簡報</a>
+              <CopyLink path={`/briefings/${deck.slug}/play`} />
+            </div>
+          </Card>
+        ))}
+      </div>
+      <Card>
+        <h2 style={{ fontSize: 17, marginBottom: 10 }}>影片</h2>
+        <ul className="brief-list">
+          {videos.map((film) => (
+            <li key={film.slug}>
+              <div>
+                <a href={`/briefings/watch/${film.slug}`} target="_blank" rel="noreferrer">{film.title}</a>
+                <small>{film.duration}　{film.summary}</small>
+              </div>
+              <CopyLink path={`/briefings/watch/${film.slug}`} />
+            </li>
+          ))}
+        </ul>
+      </Card>
+    </>
+  );
+}
+
+function isBriefing(doc: BrandDocument): boolean {
+  if (!doc.fileUrl?.startsWith('/api/media/') && !doc.fileName) return false;
+  return ['presentation', 'pdf', 'dm', 'image'].includes(doc.sourceType);
+}
+
+function BrandFiles({ slug, name }: { slug: string; name: string }) {
+  const docs = useAsyncData(() => api.listBrandDocuments(slug), [slug]);
   const [title, setTitle] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [fileKey, setFileKey] = useState(0);
-  const [uploading, setUploading] = useState(false);
-  const [uploadError, setUploadError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const files = (docs.data?.documents ?? []).filter(isBriefing);
 
-  if (brand !== 'bbbox') return <Navigate to="/briefings" replace />;
-
-  const form = draft ?? profile.data?.profile ?? null;
-  const files = (docs.data?.documents ?? []).filter(isUploadedBriefing);
-
-  async function saveProfile() {
-    if (!form) return;
-    setSaving(true);
-    setSaveError('');
-    try {
-      const saved = await api.saveCompanyProfile(brand, form);
-      setDraft(saved.profile);
-      profile.reload();
-    } catch (err) {
-      setSaveError(err instanceof ApiError ? err.message : '公司資料沒有存進去');
-    } finally {
-      setSaving(false);
-    }
+  async function run(fn: () => Promise<string>) {
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try { setNotice(await fn()); docs.reload(); } catch (e) { setError(e instanceof Error ? e.message : '沒有成功，請再試一次'); } finally { setBusy(false); }
   }
-
-  async function upload() {
+  function upload(e: FormEvent) {
+    e.preventDefault();
     if (!file) return;
-    setUploading(true);
-    setUploadError('');
-    try {
-      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-      const sourceType = ext === 'ppt' || ext === 'pptx' || ext === 'pdf' ? 'presentation' : 'dm';
-      await api.uploadBrandDocument(brand, {
+    if (file.size > 40 * 1024 * 1024) { setError('檔案超過 40MB，請先壓縮再上傳'); return; }
+    void run(async () => {
+      await api.uploadBrandDocument(slug, {
         file,
-        sourceType,
+        sourceType: /\.(pdf|pptx?)$/i.test(file.name) ? 'presentation' : 'dm',
         title: title.trim() || file.name.replace(/\.[^.]+$/, ''),
       });
       setTitle('');
       setFile(null);
       setFileKey((n) => n + 1);
-      docs.reload();
-    } catch (err) {
-      setUploadError(err instanceof ApiError ? err.message : '檔案沒有傳上去');
-    } finally {
-      setUploading(false);
-    }
+      return '已上傳';
+    });
   }
-
-  async function remove(doc: BrandDocument) {
-    if (!window.confirm(`刪除「${doc.title}」？`)) return;
-    await api.deleteBrandDocument(brand, doc.id);
-    docs.reload();
-  }
+  const remove = (doc: BrandDocument) => {
+    if (!window.confirm(`要刪除「${doc.title}」嗎？分享出去的連結也會失效。`)) return;
+    void run(async () => { await api.deleteBrandDocument(slug, doc.id); return '已刪除'; });
+  };
 
   return (
-    <div>
-      <PageHeader
-        title="和居家居簡報"
-        subtitle="這裡只放和居家居的公司資料與簡報。三個品牌的聯盟簡報頁不會出現在這一頁。"
-      />
-
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 16 }}>
-        <Card>
-          <div style={{ fontWeight: 800, marginBottom: 12 }}>公司資料</div>
-          {profile.loading && !form && <LoadingState />}
-          {profile.error && <ErrorState message={profile.error} onRetry={profile.reload} />}
-          {form && (
-            <div style={{ display: 'grid', gap: 10 }}>
-              {FIELDS.map((field) => (
-                <label key={field.key} style={{ display: 'grid', gap: 4, fontSize: 13 }}>
-                  <span style={{ color: 'var(--color-text-muted)' }}>{field.label}</span>
-                  <input
-                    value={form[field.key]}
-                    onChange={(e) => setDraft({ ...form, [field.key]: e.target.value })}
-                    style={{
-                      border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 10px',
-                      background: 'var(--color-surface)', color: 'inherit',
-                    }}
-                  />
-                </label>
-              ))}
-              <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
-                <span style={{ color: 'var(--color-text-muted)' }}>補充說明</span>
-                <textarea
-                  value={form.note}
-                  rows={5}
-                  onChange={(e) => setDraft({ ...form, note: e.target.value })}
-                  placeholder="營業時間、賞屋方式、這次簡報要強調的事。不寫價格、回本或合法保證。"
-                  style={{
-                    border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 10px',
-                    background: 'var(--color-surface)', color: 'inherit', resize: 'vertical',
-                  }}
-                />
-              </label>
-              {saveError && <div style={{ color: 'var(--color-danger)', fontSize: 13 }}>{saveError}</div>}
-              <div>
-                <Button onClick={saveProfile} disabled={saving}>{saving ? '儲存中' : '儲存公司資料'}</Button>
-              </div>
-            </div>
-          )}
-        </Card>
-
-        <Card>
-          <div style={{ fontWeight: 800, marginBottom: 12 }}>上傳簡報</div>
-          <div style={{ display: 'grid', gap: 10 }}>
-            <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
-              <span style={{ color: 'var(--color-text-muted)' }}>標題</span>
-              <input
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
-                placeholder="例如：2026 產品簡報"
-                style={{
-                  border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 10px',
-                  background: 'var(--color-surface)', color: 'inherit',
-                }}
-              />
-            </label>
-            <input
-              key={fileKey}
-              type="file"
-              accept=".pdf,.ppt,.pptx,.jpg,.jpeg,.png,.webp"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-            <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>
-              PDF、PPT、PPTX 或圖片，單檔 40MB 以內。傳上去之後會整理重點，給這個品牌的文案用。
-            </div>
-            {uploadError && <div style={{ color: 'var(--color-danger)', fontSize: 13 }}>{uploadError}</div>}
-            <div>
-              <Button onClick={upload} disabled={!file || uploading}>{uploading ? '上傳中' : '上傳'}</Button>
-            </div>
-          </div>
-        </Card>
-      </div>
-
-      <Card style={{ marginTop: 16 }}>
-        <div style={{ fontWeight: 800, marginBottom: 12 }}>已上傳的簡報</div>
-        {docs.loading && <LoadingState />}
+    <>
+      {notice && <p role="status" className="review-notice">{notice}</p>}
+      {error && <p role="alert" className="notice-danger">{error}</p>}
+      <Card>
+        <h2 style={{ fontSize: 17, marginBottom: 6 }}>{name} 的簡報</h2>
+        <p style={{ fontSize: 14, marginBottom: 12 }}>有連結的人都看得到檔案，不用登入。不適合外流的資料先不要放。</p>
+        {docs.loading && !docs.data && <LoadingState />}
         {docs.error && <ErrorState message={docs.error} onRetry={docs.reload} />}
-        {!docs.loading && files.length === 0 && (
-          <div style={{ color: 'var(--color-text-muted)', fontSize: 14 }}>還沒有簡報。上傳之後會列在這裡。</div>
-        )}
-        <div style={{ display: 'grid', gap: 8 }}>
+        {docs.data && !files.length && <p>還沒有簡報，從下面上傳第一份。</p>}
+        <ul className="brief-list">
           {files.map((doc) => (
-            <div key={doc.id} style={{ display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'space-between' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-                <Badge>{sourceLabel(doc.sourceType)}</Badge>
-                {doc.fileUrl ? (
-                  <a href={doc.fileUrl} target="_blank" rel="noreferrer" style={{ fontWeight: 700 }}>{doc.title}</a>
-                ) : (
-                  <span style={{ fontWeight: 700 }}>{doc.title}</span>
-                )}
-                {doc.fileName && <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>{doc.fileName}</span>}
+            <li key={doc.id}>
+              <div>
+                {doc.fileUrl ? <a href={doc.fileUrl} target="_blank" rel="noreferrer">{doc.title}</a> : <strong>{doc.title}</strong>}
+                <small>{doc.sourceType === 'presentation' || doc.sourceType === 'pdf' ? '簡報' : '傳單／圖檔'}{doc.fileName ? `　${doc.fileName}` : ''}</small>
               </div>
-              <Button variant="ghost" onClick={() => remove(doc)}>刪除</Button>
-            </div>
+              <div className="chip-row">
+                {doc.fileUrl && <CopyLink path={doc.fileUrl} />}
+                <Button variant="ghost" disabled={busy} onClick={() => remove(doc)}>刪除</Button>
+              </div>
+            </li>
           ))}
-        </div>
+        </ul>
+        <p style={{ fontSize: 14, marginTop: 12 }}>要用簡報寫貼文或產出 LINE 訊息，到 <Link to={`/${slug}/intelligence?tab=collateral`}>品牌智慧 › EDM／簡報</Link>。</p>
       </Card>
-    </div>
+      <Card>
+        <form className="stack" onSubmit={upload}>
+          <h2 style={{ fontSize: 17 }}>上傳簡報</h2>
+          <label className="field">檔案
+            <input key={fileKey} type="file" accept=".pdf,.ppt,.pptx,.jpg,.jpeg,.png,.webp" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+            <small>PDF、PPT、PPTX 或圖片，40MB 以內。AI 會整理重點，寫這個品牌的文案時會參考。</small>
+          </label>
+          <label className="field">標題（可不填）
+            <input value={title} maxLength={120} placeholder="例如：2026 產品簡報" onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <div><Button type="submit" disabled={!file || busy}>{busy ? '處理中…' : '上傳'}</Button></div>
+        </form>
+      </Card>
+      {slug === 'bbbox' && <CompanyProfileCard slug={slug} />}
+    </>
   );
 }

@@ -3,9 +3,10 @@ import type { AuthUser } from './auth';
 import { canAccessBrandSlug } from './auth';
 import { getBrandBySlug, getBrandsForUser } from './queries';
 import { toPublicMediaUrl } from './media';
-import { decidePending, listPending, type PendingItem } from './pending-flow';
+import { decidePending, listPending, type PendingItem, type PendingStatus } from './pending-flow';
 import { getSql } from './db';
 import { logActivity } from './activity';
+import { cacheDelete, cacheKeys } from './cache';
 
 function previewItem(env: Env, brandSlug: string, item: PendingItem) {
   return {
@@ -13,6 +14,9 @@ function previewItem(env: Env, brandSlug: string, item: PendingItem) {
     brand_slug: brandSlug,
     kind: item.kind,
     platforms: item.platforms.length ? item.platforms : ['facebook', 'instagram', 'threads'],
+    status: item.status,
+    client_key: item.clientKey,
+    comment: item.decisionComment,
     title: item.title,
     body: item.body,
     hashtags: item.hashtags,
@@ -36,11 +40,12 @@ export async function listPendingPosts(
   env: Env,
   user: AuthUser,
   brandSlug?: string,
+  status: PendingStatus = 'pending',
 ) {
   if (brandSlug) {
     const access = await assertBrandAccess(env, user, brandSlug);
     if ('error' in access) return access;
-    const pending = await listPending(env, access.brand.id);
+    const pending = await listPending(env, access.brand.id, status);
     return {
       items: pending.filter((row) => row.kind === 'post').map((item) => previewItem(env, access.brand.slug, item)),
     };
@@ -49,7 +54,7 @@ export async function listPendingPosts(
   const items = [];
   for (const brand of brands) {
     if (!canAccessBrandSlug(user, brand.slug)) continue;
-    const pending = await listPending(env, brand.id);
+    const pending = await listPending(env, brand.id, status);
     for (const item of pending.filter((row) => row.kind === 'post')) {
       items.push(previewItem(env, brand.slug, item));
     }
@@ -85,6 +90,7 @@ export async function approveAndSchedulePost(
     await sql`
       UPDATE pending_confirmations
       SET body = coalesce(${params.body ?? null}, body),
+          payload = CASE WHEN ${params.body ?? null}::text IS NULL THEN payload ELSE payload - 'variants' END,
           scheduled_at = coalesce(${params.scheduledAt ?? null}::timestamptz, scheduled_at),
           updated_at = now()
       WHERE id = ${params.postId}::uuid AND status = 'pending'
@@ -96,6 +102,7 @@ export async function approveAndSchedulePost(
     decision: 'approve',
     decidedBy: params.decidedBy,
   });
+  await cacheDelete(env, cacheKeys.workspace(resolved.brandSlug));
   if (!result.ok) return { ok: false as const, error: result.error ?? '核准失敗' };
   return { ok: true as const, brandSlug: resolved.brandSlug, scheduledAt: result.scheduledAt, item: result.item };
 }
@@ -121,6 +128,7 @@ export async function rejectOrRevisePost(
     decidedBy: params.decidedBy,
     comment: params.comment,
   });
+  await cacheDelete(env, cacheKeys.workspace(resolved.brandSlug));
   if (!result.ok) return { ok: false as const, error: result.error ?? '退件失敗' };
   if (params.asRule && params.comment) {
     await logActivity(env, {

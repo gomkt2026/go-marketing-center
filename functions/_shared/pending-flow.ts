@@ -3,6 +3,7 @@ import { getSql } from './db';
 import { logActivity } from './activity';
 import { notifyGrokbotWebhook } from './review-flow';
 import { brandPublishChannel } from './buffer-schema';
+import { cleanMedia, mediaProblems, withPosition } from './post-media';
 import { cancelBufferQueueItem, enqueueApprovedPost, type PlatformVariant } from './buffer-publish';
 
 export type PendingKind = 'post' | 'seo_article' | 'reply';
@@ -74,6 +75,9 @@ export async function ensurePendingSchema(env: Env): Promise<void> {
   schemaReady = true;
 }
 
+/** 影片成品送來的稿也要能審，不算舊稿。 */
+export const HOMIGO_LIVE_SOURCES = ['approved_flow', 'video_output', 'video_job'];
+
 async function stopHomigoLegacySocial(env: Env): Promise<void> {
   const sql = getSql(env);
   await sql`
@@ -89,7 +93,7 @@ async function stopHomigoLegacySocial(env: Env): Promise<void> {
       AND b.slug = 'homigo'
       AND c.status IN ('draft', 'pending_review', 'approved', 'scheduled', 'needs_revision')
       AND c.target_platform IN ('facebook', 'instagram', 'threads')
-      AND coalesce(c.generation_prompt_meta->>'source', '') <> 'approved_flow'
+      AND NOT (coalesce(c.generation_prompt_meta->>'source', '') = ANY(${HOMIGO_LIVE_SOURCES}::text[]))
     RETURNING c.id
   `.catch(() => []);
   const ids = (archived as Array<{ id: string }>).map((row) => row.id);
@@ -217,7 +221,7 @@ export async function submitPending(
   const sql = getSql(env);
   const videoKind = params.videoKind ?? (typeof params.payload?.videoKind === 'string' ? params.payload.videoKind : null);
   const hasVideo = (params.media ?? []).some((item) => item.kind === 'video');
-  if (params.kind === 'post' && hasVideo && !videoKind) {
+  if (params.kind === 'post' && hasVideo && !videoKind && await brandUsesApprovedFlow(env, params.brandId)) {
     throw new Error('影片工單必須標註類型：short_drama、pain_point_video、repair_weekly 或 tutorial');
   }
   if (params.kind === 'post' && videoKind === 'tutorial') {
@@ -228,7 +232,25 @@ export async function submitPending(
     WHERE brand_id = ${params.brandId}::uuid AND client_key = ${params.clientKey}
     LIMIT 1
   `;
-  if (existing[0]) return mapPending(existing[0] as Record<string, unknown>);
+  if (existing[0]) {
+    const old = mapPending(existing[0] as Record<string, unknown>);
+    // 退回修改或過期的稿用同一個 client_key 再送，就是改好的新版，回到待審。
+    if (params.kind !== 'post' || (old.status !== 'revise' && old.status !== 'expired')) return old;
+    const again = await sql`
+      UPDATE pending_confirmations SET
+        status = 'pending', platform = ${params.platform ?? 'all'}, title = ${params.title ?? null}, body = ${params.body},
+        hashtags = ${JSON.stringify(params.hashtags ?? [])}::jsonb, media = ${JSON.stringify(params.media ?? [])}::jsonb,
+        scheduled_at = ${params.scheduledAt ?? null}, source_urls = ${JSON.stringify(params.sourceUrls ?? [])}::jsonb,
+        payload = ${JSON.stringify({ ...(params.payload ?? {}), videoKind, lastComment: old.decisionComment })}::jsonb,
+        submitted_by_agent = ${params.submittedByAgent ?? null}, video_kind = ${videoKind},
+        platforms = ${JSON.stringify(params.platforms?.length ? params.platforms : ['facebook', 'instagram', 'threads'])}::jsonb,
+        decided_by = NULL, decided_at = NULL, decision_comment = NULL,
+        expires_at = now() + interval '7 days', created_at = now(), updated_at = now()
+      WHERE id = ${old.id}::uuid AND status IN ('revise', 'expired')
+      RETURNING *
+    `;
+    return again[0] ? mapPending(again[0] as Record<string, unknown>) : old;
+  }
 
   const rows = await sql`
     INSERT INTO pending_confirmations (
@@ -271,15 +293,15 @@ async function promotePost(env: Env, item: PendingItem): Promise<{ contentId: st
   const { platforms: readiness } = await getPlatformReadiness(env, item.brandId, 'go');
   const problems = platforms.flatMap((platform) => readiness[platform].reason ?? []);
   if (problems.length) throw new Error(problems.join('；'));
-  if (platforms.includes('instagram') && !item.media.some((media) => media.url)) throw new Error('Instagram 貼文需要圖片或影片');
+  const files = cleanMedia(item.media);
+  const tooMany = mediaProblems([...platforms], files, 'go');
+  if (tooMany.length) throw new Error(tooMany.join('；'));
 
   const title = item.title || item.body.split('\n')[0].slice(0, 40);
   const scheduledAt = publishAt(item.scheduledAt);
   const variants = Array.isArray(item.payload.variants) ? item.payload.variants as PlatformVariant[] : [];
   const meta = JSON.stringify({ source: 'approved_flow', pendingId: item.id, clientKey: item.clientKey });
-  const media = JSON.stringify(item.media.filter((row) => row.url).map((row) => ({
-    url: row.url, kind: row.kind === 'video' ? 'video' : 'image',
-  })));
+  const media = withPosition(files);
   let firstId = '';
   for (const platform of platforms) {
     const variant = variants.find((row) => row.platform === platform);
@@ -297,7 +319,7 @@ async function promotePost(env: Env, item: PendingItem): Promise<{ contentId: st
         RETURNING id, content_id
       ), a AS (
         INSERT INTO content_assets (content_version_id, asset_type, file_url, metadata)
-        SELECT v.id, (m->>'kind')::asset_type, m->>'url', '{"source":"approved_flow"}'::jsonb
+        SELECT v.id, (m->>'kind')::asset_type, m->>'url', jsonb_build_object('source', 'approved_flow', 'position', m->'position')
         FROM v, jsonb_array_elements(${media}::jsonb) m
       )
       INSERT INTO publishing_jobs (content_id, content_version_id, platform, status, scheduled_at)

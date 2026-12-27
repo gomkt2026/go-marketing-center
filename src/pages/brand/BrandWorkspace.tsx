@@ -6,9 +6,9 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { StatCard } from '@/components/ui/StatCard';
 import { useBrand } from '@/context/BrandContext';
-import { api, brandSettingsApi, pendingApi, type PendingConfirmation } from '@/lib/api';
+import { api, brandSettingsApi } from '@/lib/api';
 import { CHANNEL_LABEL, CONNECTION_LABEL } from '@/lib/connection';
-import { fromPending, PLATFORM_LABEL } from '@/pages/content/review-items';
+import { kindLabel, PLATFORM_LABEL } from '@/pages/content/review-items';
 import { formatTaipei } from '@/lib/time';
 import type { BrandUsage } from '@/types';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
@@ -27,10 +27,6 @@ export function BrandWorkspace() {
 
   const workspaceQuery = useAsyncData(() => slug ? api.brandWorkspace(slug) : Promise.reject(new Error('no slug')), [slug]);
   const usageQuery = useAsyncData(() => slug ? api.brandUsage(slug) : Promise.reject(new Error('no slug')), [slug]);
-  const pendingQuery = useAsyncData(
-    () => slug === 'homigo' ? pendingApi.list(slug) : Promise.resolve({ items: [] as PendingConfirmation[] }),
-    [slug],
-  );
   const settingsQuery = useAsyncData(() => slug ? brandSettingsApi.get(slug) : Promise.reject(new Error('no slug')), [slug]);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
@@ -49,13 +45,9 @@ export function BrandWorkspace() {
   const connection = settingsQuery.data?.connection;
   const data = workspaceQuery.data;
   const { stats, histories, pressCoverages = [] } = data;
-  // Homigo 的稿由執行端送來，資料來源不同，畫面一樣
-  const pendingItems = brand.slug === 'homigo'
-    ? (pendingQuery.data?.items ?? []).map(fromPending)
-      .map((item) => ({ id: item.id, title: item.title, kind: item.website ? '官網文章' : item.platforms.map((p) => PLATFORM_LABEL[p]).join('、') }))
-    : (data.pendingItems ?? []).map((item) => ({
-      id: item.id, title: item.title || '(無標題)', kind: !item.platform || item.platform === 'website' ? '官網文章' : PLATFORM_LABEL[item.platform] ?? item.platform,
-    }));
+  const pendingItems = (data.pendingItems ?? []).map((item) => ({
+    id: item.id, title: item.title || '(無標題)', kind: kindLabel(item.platforms, item.source),
+  }));
   const upcomingItems = data.upcomingItems ?? [];
   const failedItems = data.failedItems ?? [];
 
@@ -118,14 +110,13 @@ export function BrandWorkspace() {
           <h2>待審內容</h2>
           <Link to={`/${brand.slug}/contents`}>前往待審</Link>
         </div>
-        {pendingQuery.error && <p style={{ fontSize: 13 }}>待審內容載入失敗：{pendingQuery.error}</p>}
         {pendingItems.slice(0, 6).map((item) => (
           <Link key={item.id} to={`/${brand.slug}/contents?id=${item.id}`} className="line-item">
             <span>{item.title}</span>
             <small>{item.kind}</small>
           </Link>
         ))}
-        {!pendingQuery.error && !pendingQuery.loading && pendingItems.length === 0 && <p style={{ fontSize: 14 }}>目前沒有待審內容。</p>}
+        {pendingItems.length === 0 && <p style={{ fontSize: 14 }}>目前沒有待審內容。</p>}
       </Card>
 
       <div className="grid-2" style={{ gap: 16, marginBottom: 24 }}>

@@ -186,7 +186,7 @@ export function BrandSettingsCenter() {
           onDone={(note) => { setSwitching(false); setSwitchNote(note); void load(); }}
         />
       )}
-      {isBuffer && !switching && <BufferSettingsCard slug={slug} canManage={canManage} onChanged={() => void load()} />}
+      {isBuffer && !switching && <BufferSettingsCard key={slug} slug={slug} connection={settings.bufferConnection} canManage={canManage} onChanged={load} />}
 
       <div className="grid-2">
         <Card style={{ display: 'grid', gap: 10, alignContent: 'start' }}>
@@ -254,7 +254,7 @@ export function BrandSettingsCenter() {
               <Link to="/settings/meta-threads">Threads／Meta 申請手冊</Link>
             </div>
           </section>
-          {!isBuffer && !switching && <BufferSettingsCard slug={slug} canManage={canManage} onChanged={() => void load()} />}
+          {!isBuffer && !switching && <BufferSettingsCard key={slug} slug={slug} connection={settings.bufferConnection} canManage={canManage} onChanged={load} />}
 
           <section style={{ display: 'grid', gap: 8 }}>
             <h3 style={{ fontSize: 14 }}>發文方式切換紀錄</h3>

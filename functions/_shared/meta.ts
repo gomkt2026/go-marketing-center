@@ -1,3 +1,4 @@
+import type { PostMedia } from './post-media';
 import type { Env } from './env';
 import { getSql } from './db';
 import { decryptToken } from './crypto';
@@ -457,4 +458,69 @@ export async function publishInstagramPost(
     }
   } catch { /* 忽略 */ }
   return { postId: mediaId, permalink };
+}
+
+/** 粉專多圖貼文：每張先上傳但不公開，再照順序放進同一篇。 */
+export async function publishFacebookPhotos(
+  account: MetaAccount,
+  params: { message: string; imageUrls: string[] },
+): Promise<MetaPublishResult> {
+  const pageToken = await resolvePageToken(account);
+  const attached: Record<string, string> = {};
+  for (const [i, url] of params.imageUrls.entries()) {
+    const photo = await graphPost(`${GRAPH_API}/${account.externalId}/photos`, { access_token: pageToken, url, published: 'false' });
+    if (!photo.id) throw new Error(`FB 第 ${i + 1} 張圖上傳失敗`);
+    attached[`attached_media[${i}]`] = JSON.stringify({ media_fbid: String(photo.id) });
+  }
+  const data = await graphPost(`${GRAPH_API}/${account.externalId}/feed`, { access_token: pageToken, message: params.message, ...attached });
+  const postId = String(data.id ?? '');
+  if (!postId) throw new Error('FB 發布回應缺少貼文 ID');
+  return { postId, permalink: await readPermalink(postId, 'permalink_url', pageToken) };
+}
+
+/** IG 輪播：圖片和影片可以混放，照順序。 */
+export async function publishInstagramCarousel(
+  account: MetaAccount,
+  params: { caption: string; media: PostMedia[] },
+): Promise<MetaPublishResult> {
+  const token = account.accessToken;
+  const children: string[] = [];
+  for (const [i, item] of params.media.entries()) {
+    const child = await graphPost(`${GRAPH_API}/${account.externalId}/media`, {
+      access_token: token, is_carousel_item: 'true',
+      ...(item.kind === 'video' ? { media_type: 'VIDEO', video_url: item.url } : { image_url: item.url }),
+    });
+    if (!child.id) throw new Error(`IG 第 ${i + 1} 個圖片或影片建立失敗`);
+    children.push(String(child.id));
+  }
+  for (const [i, id] of children.entries()) await waitForInstagramContainer(id, token, `第 ${i + 1} 個圖片或影片`);
+  const parent = await graphPost(`${GRAPH_API}/${account.externalId}/media`, {
+    access_token: token, media_type: 'CAROUSEL', children: children.join(','), caption: params.caption,
+  });
+  if (!parent.id) throw new Error('IG 輪播建立失敗');
+  await waitForInstagramContainer(String(parent.id), token, '輪播');
+  const published = await graphPost(`${GRAPH_API}/${account.externalId}/media_publish`, { access_token: token, creation_id: String(parent.id) });
+  const mediaId = String(published.id ?? '');
+  if (!mediaId) throw new Error('IG 發布回應缺少 media ID');
+  return { postId: mediaId, permalink: await readPermalink(mediaId, 'permalink', token) };
+}
+
+async function waitForInstagramContainer(id: string, token: string, label: string): Promise<void> {
+  for (let i = 0; i < 40; i += 1) {
+    const res = await fetch(`${GRAPH_API}/${id}?fields=status_code&access_token=${encodeURIComponent(token)}`).catch(() => null);
+    const status = res?.ok ? ((await res.json()) as { status_code?: string }).status_code : null;
+    if (status === 'FINISHED') return;
+    if (status === 'ERROR' || status === 'EXPIRED') throw new Error(`IG ${label}處理失敗，請確認檔案格式（圖片要 JPEG、影片要 MP4）`);
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+  throw new Error(`IG ${label}處理太久，請稍後重試`);
+}
+
+async function readPermalink(id: string, field: 'permalink' | 'permalink_url', token: string): Promise<string | null> {
+  try {
+    const res = await fetch(`${GRAPH_API}/${encodeURIComponent(id)}?fields=${field}&access_token=${encodeURIComponent(token)}`);
+    return res.ok ? ((await res.json()) as Record<string, string | undefined>)[field] ?? null : null;
+  } catch {
+    return null;
+  }
 }

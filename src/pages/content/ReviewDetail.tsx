@@ -80,6 +80,9 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
     if (value) setWhen((prev) => prev || toTaipeiInput(value));
   }, [item.id, publish]);
 
+  const variants = (item.pending?.payload?.variants ?? []).filter((v) => item.platforms.includes(v.platform) && v.body !== item.pending?.body);
+  // Facebook 一篇不能同時放圖片和影片，後端會只送圖片
+  const facebookImagesOnly = item.platforms.includes('facebook') && Boolean(preview?.media.some((m) => m.video) && preview.media.some((m) => !m.video));
   const dryRun = Boolean(item.pending?.payload?.dryRun);
   const reasons = item.platforms.flatMap((p) => publish?.platforms[p as Social]?.reason ?? []);
   const needMedia = item.platforms.includes('instagram') && preview !== null && !preview.media.length;
@@ -164,25 +167,40 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
           {item.website ? <Badge>官網文章</Badge> : item.platforms.map((p) => <Badge key={p}>{PLATFORM_LABEL[p] ?? p}</Badge>)}
           {item.status === 'needs_revision' && <Badge tone="accent">等修改</Badge>}
           {item.status === 'published' && <Badge tone="success">已發布</Badge>}
+          {item.pending && !dryRun && <Badge tone="primary">AI 送審</Badge>}
           {dryRun && <Badge tone="accent">測試稿</Badge>}
         </div>
         <h2 style={{ fontSize: 18, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{item.title}</h2>
+        {item.pending?.expiresAt && <p style={{ fontSize: 13 }}>{formatTaipei(item.pending.expiresAt)} 前沒審，這篇會自動失效。</p>}
+        {item.pending?.payload?.lastComment && <p style={{ fontSize: 13 }}>上次退回的意見：{item.pending.payload.lastComment}</p>}
       </div>
 
       {!preview ? (message ? null : <LoadingState label="載入內容…" />) : (
         <>
           {preview.media.length > 0 && (
-            <div className="review-media">
-              {preview.media.map((m) => (m.video
-                ? <video key={m.url} src={m.url} controls playsInline preload="metadata" />
-                : <img key={m.url} src={m.url} alt="這篇的配圖" />))}
+            <div className="review-media" data-multi={preview.media.length > 1 || undefined}>
+              {preview.media.map((m, i) => (
+                <figure key={`${i}-${m.url}`}>
+                  {m.video
+                    ? <video src={m.url} controls playsInline preload="metadata" />
+                    : <img src={m.url} alt={preview.media.length > 1 ? `第 ${i + 1} 個，圖片` : '這篇的配圖'} loading="lazy" />}
+                  {preview.media.length > 1 && <figcaption>{i + 1}</figcaption>}
+                </figure>
+              ))}
             </div>
           )}
+          {facebookImagesOnly && <p className="notice-warn">Facebook 一篇不能同時放圖片和影片，所以 Facebook 只會放圖片。其他平台會照順序全部放。</p>}
           <div className="review-body">
             <p>{preview.body}</p>
             {preview.reply && <p className="review-reply"><small>第二則串文</small>{preview.reply}</p>}
             {preview.hashtags.length > 0 && <p style={{ color: 'var(--color-primary)' }}>{preview.hashtags.map((h) => `#${h.replace(/^#/, '')}`).join(' ')}</p>}
           </div>
+          {variants.map((v) => (
+            <div key={v.platform} className="review-body">
+              <p><strong>{PLATFORM_LABEL[v.platform]} 用這一版</strong></p>
+              <p>{v.body}</p>
+            </div>
+          ))}
         </>
       )}
 
@@ -208,7 +226,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
                 <div className="notice-warn">
                   <strong>{needMedia && !reasons.length ? '這篇 Instagram 貼文沒有圖片' : '現在還不能排程'}</strong>
                   <p>
-                    {reasons.length ? `${reasons.join('、')}。` : '按「請修改」，寫「補一張圖」，AI 就會配圖。'}
+                    {reasons.length ? `${reasons.join('、')}。` : item.pending ? '按「請修改」，請送稿的 AI 補圖再送一次。' : '按「請修改」，寫「補一張圖」，AI 就會配圖。'}
                     {reasons.length > 0 && <> <Link to={`/${slug}/brand-settings`}>去社群發文設定</Link></>}
                   </p>
                 </div>
@@ -232,7 +250,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
               <label className="field">
                 要怎麼改
                 <textarea autoFocus rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
-                <small>{item.pending ? '會退回給執行端修改，改好再送來。' : item.website ? 'AI 會照意見重寫整篇，留在待審。' : 'AI 會照意見修改，留在待審。圖片會沿用，要換圖請寫「換圖」。'}</small>
+                <small>{item.pending ? '會退回給送稿的 AI，改好再送來。' : item.website ? 'AI 會照意見重寫整篇，留在待審。' : 'AI 會照意見修改，留在待審。圖片會沿用，要換圖請寫「換圖」。'}</small>
               </label>
               <div className="review-buttons">
                 <Button disabled={locked || !comment.trim()} onClick={() => void revise()}>{busy === 'revise' ? '修改中，請稍候…' : '送出'}</Button>
@@ -276,8 +294,8 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
           <div className="fold-body">
             <div className="review-buttons">
               <Button variant="secondary" onClick={() => void copy()}>複製文案</Button>
-              {preview.media.map((m) => (
-                <a key={m.url} href={m.url} download target="_blank" rel="noreferrer" style={{ fontSize: 14, alignSelf: 'center' }}>下載{m.video ? '影片' : '圖片'}</a>
+              {preview.media.map((m, i) => (
+                <a key={`${i}-${m.url}`} href={m.url} download target="_blank" rel="noreferrer" style={{ fontSize: 14, alignSelf: 'center' }}>下載{m.video ? '影片' : '圖片'}{preview.media.length > 1 ? ` ${i + 1}` : ''}</a>
               ))}
               {canReview && waitingSchedule && (
                 <Button variant="ghost" disabled={locked} onClick={() => void run('manual', async () => { await api.manualPublishContent(item.id); return '已標記為發布'; })}>

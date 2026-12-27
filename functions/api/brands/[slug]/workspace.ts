@@ -10,6 +10,7 @@ import { listBrandPostingSlots } from '../../../_shared/posting-slots';
 import { slotAtToday } from '../../../_shared/threads-slots';
 import { ensurePendingSchema } from '../../../_shared/pending-flow';
 import { ensureBufferSchema } from '../../../_shared/buffer-schema';
+import { FINISHED_KIND } from '../../../_shared/video-outputs';
 
 const PLATFORM_LABEL: Record<string, string> = {
   facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', x: 'X',
@@ -53,13 +54,12 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const brandId = brand.id;
 
   // 一次 roundtrip 打包儀表板，避免 13 條 Neon HTTP 串成數十秒
-  await ensureBufferSchema(context.env);
+  await Promise.all([ensureBufferSchema(context.env), ensurePendingSchema(context.env)]);
   const [bundleRows, slots, coverages, flowRows] = await Promise.all([
     sql`
       SELECT
         (SELECT COUNT(*)::int FROM campaigns c JOIN campaign_brands cb ON cb.campaign_id = c.id
           WHERE cb.brand_id = ${brandId}::uuid AND c.status = 'active') AS active_campaigns,
-        (SELECT COUNT(*)::int FROM contents WHERE brand_id = ${brandId}::uuid AND status IN ('pending_review', 'needs_revision')) AS pending_contents,
         (SELECT COUNT(*)::int FROM market_signals WHERE brand_id = ${brandId}::uuid) AS market_signals,
         (SELECT COUNT(*)::int FROM learning_records WHERE brand_id = ${brandId}::uuid) AS learning_records,
         (SELECT COALESCE(json_agg(x), '[]'::json) FROM (
@@ -92,12 +92,27 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
               AND pj.scheduled_at < date_trunc('day', now() AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei' + interval '1 day')
            )
         ) AS today_jobs,
-        (SELECT COALESCE(json_agg(x), '[]'::json) FROM (
-          SELECT id, title, target_platform, status, updated_at
-          FROM contents
-          WHERE brand_id = ${brandId}::uuid AND status IN ('pending_review', 'needs_revision')
-          ORDER BY updated_at DESC LIMIT 8
-        ) x) AS pending_items,
+        -- 待審有三個來源：Go 的稿、AI 送審的稿、剪好的影片成品
+        (SELECT json_build_object('total', count(*)::int, 'items', coalesce(json_agg(x ORDER BY x.at DESC) FILTER (WHERE x.rn <= 8), '[]'::json)) FROM (
+          SELECT *, row_number() OVER (ORDER BY at DESC) AS rn FROM (
+            SELECT id, title, 'content' AS source, to_json(ARRAY[coalesce(target_platform::text, 'website')]) AS platforms, updated_at AS at
+            FROM contents
+            WHERE brand_id = ${brandId}::uuid AND status IN ('pending_review', 'needs_revision')
+            UNION ALL
+            SELECT id, coalesce(nullif(title, ''), split_part(body, E'\n', 1)), 'submitted',
+                   CASE WHEN kind = 'seo_article' THEN '["website"]'::json
+                        WHEN coalesce(platform, 'all') <> 'all' THEN to_json(ARRAY[platform])
+                        WHEN jsonb_array_length(platforms) > 0 THEN platforms::json
+                        ELSE '["facebook","instagram","threads"]'::json END,
+                   created_at
+            FROM pending_confirmations
+            WHERE brand_id = ${brandId}::uuid AND status = 'pending' AND expires_at > now()
+            UNION ALL
+            SELECT id, title, 'video', '[]'::json, created_at
+            FROM video_jobs
+            WHERE brand_id = ${brandId}::uuid AND status = 'preview_review' AND edit_pack->>'kind' = ${FINISHED_KIND}
+          ) u
+        ) x) AS pending_all,
         (SELECT COALESCE(json_agg(x), '[]'::json) FROM (
           SELECT pj.platform,
                  coalesce(sum(pr.impressions), 0)::int AS impressions,
@@ -183,7 +198,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const todayRow = asObj<{ published: number; scheduled: number; failed: number }>(bundle.today_jobs, {
     published: 0, scheduled: 0, failed: 0,
   });
-  const pendingRows = asRows<Record<string, unknown>>(bundle.pending_items);
+  const pendingAll = asObj<{ total: number; items: Array<{ id: string; title: string | null; source: string; platforms: string[]; at: string }> }>(
+    bundle.pending_all, { total: 0, items: [] },
+  );
   const flow = flowRows as Array<{
     id: string; title: string | null; platform: string; channel: 'go' | 'buffer'; scheduled_at: string | null;
     kind: 'upcoming' | 'failed'; detail: string | null; total: number;
@@ -199,15 +216,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   });
   const todayContents = asRows<{ platform: string; slot_at: string | null; status: string }>(bundle.today_contents);
   const histories = asRows<Record<string, unknown>>(bundle.histories);
-  let pendingCount = Number(bundle.pending_contents ?? 0);
-  if (slug === 'homigo') {
-    await ensurePendingSchema(context.env);
-    const pendingRowsNow = await sql`
-      SELECT COUNT(*)::int AS n FROM pending_confirmations
-      WHERE brand_id = ${brandId}::uuid AND status = 'pending'
-    `;
-    pendingCount = Number((pendingRowsNow[0] as { n?: number } | undefined)?.n ?? 0);
-  }
+  const pendingCount = Number(pendingAll.total ?? 0);
 
   const enabledSlots = slots.filter((s) => s.enabled);
   const filledKeys = new Set(
@@ -289,12 +298,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         .filter((s) => s.at.getTime() > Date.now())
         .sort((a, b) => a.at.getTime() - b.at.getTime())[0] ?? null,
     },
-    pendingItems: (pendingRows as Record<string, unknown>[]).map((r) => ({
-      id: r.id,
-      title: r.title,
-      platform: r.target_platform,
-      updatedAt: r.updated_at,
-    })),
+    pendingItems: pendingAll.items.map(({ id, title, source, platforms }) => ({ id, title, source, platforms })),
     upcomingItems: flowItems('upcoming'),
     failedItems: flowItems('failed'),
     histories: (histories as Record<string, unknown>[]).map((h) => ({

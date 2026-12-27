@@ -12,9 +12,13 @@ import {
 } from './buffer-client';
 import { getBufferSettingsPublic, loadBufferApiKey } from './buffer-settings';
 import { ensureBufferSchema } from './buffer-schema';
+import { cleanMedia, mediaForPlatform, mediaProblems, type PostMedia } from './post-media';
 
 const PLATFORMS: BufferPlatform[] = ['facebook', 'instagram', 'threads'];
 const FREE_QUEUE_LIMIT = 10;
+/** 超過這個數量，上傳時間可能比網頁等得久，改由排程程式送進 Buffer。 */
+const INLINE_MEDIA_LIMIT = 3;
+const UPLOAD_BATCH = 4;
 
 export interface PlatformVariant {
   platform: BufferPlatform;
@@ -32,35 +36,42 @@ export function composeText(body: string, hashtags: string[], platform: BufferPl
   return platform === 'threads' ? clipThreads(text) : text;
 }
 
+type UploadedAsset = { id: string; kind: 'image' | 'video' };
+
+async function uploadOne(env: Env, apiKey: string, organizationId: string, item: PostMedia): Promise<UploadedAsset> {
+  const { kind } = item;
+  const publicUrl = toPublicMediaUrl(env, item.url);
+  let reason = '找不到可上傳到 Buffer 的媒體檔';
+  try {
+    if (publicUrl) return { id: (await uploadBufferAssetFromUrl(apiKey, organizationId, publicUrl, kind)).id, kind };
+  } catch (e) {
+    // Buffer 抓不到公開網址時，改由 Go 讀檔再上傳。
+    if (e instanceof Error) reason = e.message;
+  }
+  const key = mediaUrlToKey(item.url) || mediaUrlToKey(publicUrl);
+  if (!key) throw new Error(reason);
+  const bytes = await getMediaBytes(env, key);
+  if (!bytes) throw new Error('Go 素材庫讀不到這個媒體檔');
+  const filename = kind === 'video' ? 'clip.mp4' : 'image.jpg';
+  return { id: (await uploadBufferAssetBytes(apiKey, organizationId, bytes, filename)).id, kind };
+}
+
+/** 回傳順序跟送審時一樣。同一輪裡三個平台共用同一份上傳，不重傳。 */
 async function uploadMedia(
   env: Env,
   apiKey: string,
   organizationId: string,
-  media: Array<{ url: string; kind?: string }>,
-): Promise<Array<{ id: string; kind: 'image' | 'video' }>> {
-  const uploaded: Array<{ id: string; kind: 'image' | 'video' }> = [];
-  for (const item of media) {
-    if (!item.url) continue;
-    const kind = item.kind === 'video' ? 'video' : 'image';
-    const publicUrl = toPublicMediaUrl(env, item.url);
-    try {
-      if (publicUrl) {
-        const asset = await uploadBufferAssetFromUrl(apiKey, organizationId, publicUrl, kind);
-        uploaded.push({ id: asset.id, kind });
-        continue;
-      }
-    } catch {
-      // Buffer 抓不到公開網址時，改由 Go 讀檔再上傳。
-    }
-    const key = mediaUrlToKey(item.url) || mediaUrlToKey(publicUrl);
-    if (!key) throw new Error('找不到可上傳到 Buffer 的媒體檔');
-    const bytes = await getMediaBytes(env, key);
-    if (!bytes) throw new Error('Go 素材庫讀不到這個媒體檔');
-    const filename = kind === 'video' ? 'clip.mp4' : 'image.jpg';
-    const asset = await uploadBufferAssetBytes(apiKey, organizationId, bytes, filename);
-    uploaded.push({ id: asset.id, kind });
+  media: PostMedia[],
+  uploads: Map<string, UploadedAsset>,
+): Promise<UploadedAsset[]> {
+  const keyOf = (item: PostMedia) => `${organizationId}|${item.kind}|${item.url}`;
+  const missing = [...new Map(media.filter((item) => !uploads.has(keyOf(item))).map((item) => [keyOf(item), item])).entries()];
+  for (let i = 0; i < missing.length; i += UPLOAD_BATCH) {
+    await Promise.all(missing.slice(i, i + UPLOAD_BATCH).map(async ([key, item]) => {
+      uploads.set(key, await uploadOne(env, apiKey, organizationId, item));
+    }));
   }
-  return uploaded;
+  return media.map((item) => uploads.get(keyOf(item))!);
 }
 
 function resolvePlatforms(platforms?: string[] | null): BufferPlatform[] {
@@ -99,6 +110,9 @@ export async function enqueueApprovedPost(
     throw new Error('這個品牌還沒接好 Buffer，請先到「社群發文設定」貼上 Personal API Key');
   }
   const platforms = resolvePlatforms(params.platforms);
+  const media = cleanMedia(params.media);
+  const problems = mediaProblems(platforms, media, 'buffer');
+  if (problems.length) throw new Error(problems.join('；'));
   const prepared: Array<{
     platform: BufferPlatform;
     channelId: string;
@@ -108,9 +122,6 @@ export async function enqueueApprovedPost(
   for (const platform of platforms) {
     const channel = settings.channels.find((row) => row.platform === platform);
     if (!channel) throw new Error(`Buffer 尚未綁定 ${platform} 頻道`);
-    if (platform === 'instagram' && !params.media.length) {
-      throw new Error('Instagram 貼文需要圖片或影片');
-    }
     const variant = params.variants?.find((row) => row.platform === platform);
     prepared.push({
       platform,
@@ -128,7 +139,7 @@ export async function enqueueApprovedPost(
         ) VALUES (
           ${params.brandId}::uuid, ${params.pendingId}::uuid, ${row.platform}, ${row.channelId},
           ${composeText(row.body, row.hashtags, row.platform)}, ${JSON.stringify(row.hashtags)}::jsonb,
-          ${JSON.stringify(params.media)}::jsonb, ${params.scheduledAt}::timestamptz, 'queued',
+          ${JSON.stringify(mediaForPlatform(row.platform, media))}::jsonb, ${params.scheduledAt}::timestamptz, 'queued',
           ${params.videoKind ?? null}
         )
         ON CONFLICT (pending_id, platform) DO UPDATE SET
@@ -149,7 +160,7 @@ export async function enqueueApprovedPost(
     await rollbackQueuedPending(env, params.pendingId);
     throw e;
   }
-  await refillBufferQueue(env, params.brandId);
+  if (media.length <= INLINE_MEDIA_LIMIT) await refillBufferQueue(env, params.brandId);
   return { queued: prepared.length, scheduledAt: params.scheduledAt };
 }
 
@@ -170,6 +181,7 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
         LIMIT 30
       `;
   let pushed = 0;
+  const uploads = new Map<string, UploadedAsset>();
   for (const row of rows as Array<Record<string, unknown>>) {
     const currentBrandId = String(row.brand_id);
     const apiKey = await loadBufferApiKey(env, currentBrandId);
@@ -194,8 +206,7 @@ export async function refillBufferQueue(env: Env, brandId?: string): Promise<num
         `;
         continue;
       }
-      const media = Array.isArray(row.media) ? row.media as Array<{ url: string; kind?: string }> : [];
-      const assets = media.length ? await uploadMedia(env, apiKey, settings.organizationId, media) : [];
+      const assets = await uploadMedia(env, apiKey, settings.organizationId, cleanMedia(row.media), uploads);
       const dueAt = new Date(Math.max(new Date(row.scheduled_at as string).getTime(), Date.now() + 2 * 60 * 1000)).toISOString();
       const created = await createBufferPost(apiKey, {
         channelId,

@@ -60,7 +60,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       return error('Forbidden', 403);
     }
     const brandRes = await client.query('SELECT slug FROM brands WHERE id = $1', [content.brand_id]);
-    if (brandRes.rows[0]?.slug === 'homigo' && ['approve', 'modify'].includes(body.action ?? '')) {
+    const { HOMIGO_LIVE_SOURCES } = await import('../../../_shared/pending-flow');
+    if (
+      brandRes.rows[0]?.slug === 'homigo' && ['approve', 'modify'].includes(body.action ?? '')
+      && ['facebook', 'instagram', 'threads'].includes(content.target_platform)
+      && !HOMIGO_LIVE_SOURCES.includes(content.generation_prompt_meta?.source)
+    ) {
       await client.query('ROLLBACK');
       return error('Homigo 舊稿已停用，請到待審處理新送來的稿', 400);
     }

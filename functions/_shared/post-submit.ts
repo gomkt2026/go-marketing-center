@@ -1,0 +1,138 @@
+import type { Env } from './env';
+import { getSql } from './db';
+import { lintCaption } from './caption-lint';
+import { submitPending } from './pending-flow';
+import { VIDEO_KINDS } from './post-submit-tool';
+import { cacheDelete, cacheKeys } from './cache';
+import { brandPublishChannel } from './buffer-schema';
+import {
+  mediaNotes, mediaProblems, publicMediaProblem, SOCIAL_PLATFORMS, type PostMedia, type SocialPlatformId,
+} from './post-media';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const str = (value: unknown, max: number) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
+
+function readPlatforms(args: Record<string, unknown>): SocialPlatformId[] | string {
+  const listed = Array.isArray(args.platforms) ? args.platforms.map(String) : [];
+  const single = str(args.platform, 20);
+  const wanted = listed.length ? listed : single && single !== 'all' ? [single] : [...SOCIAL_PLATFORMS];
+  if (wanted.includes('all')) return [...SOCIAL_PLATFORMS];
+  const unknown = wanted.find((p) => !(SOCIAL_PLATFORMS as string[]).includes(p));
+  if (unknown) return `不支援的平台：${unknown}。只能是 facebook、instagram、threads`;
+  return SOCIAL_PLATFORMS.filter((p) => wanted.includes(p));
+}
+
+async function readMedia(env: Env, brandId: string, args: Record<string, unknown>): Promise<PostMedia[] | string> {
+  if (args.media !== undefined && !Array.isArray(args.media)) return 'media 要是陣列';
+  const given = (args.media as unknown[] | undefined) ?? [];
+  if (given.length > 20) return `一篇最多 20 個圖片或影片，這篇有 ${given.length} 個`;
+  const items = given.map((row) => (row && typeof row === 'object' ? row as Record<string, unknown> : {}));
+  if (!items.length) {
+    if (str(args.image_url, 2000)) items.push({ url: args.image_url, kind: 'image' });
+    if (str(args.video_url, 2000)) items.push({ url: args.video_url, kind: 'video' });
+  }
+  const ids = items.map((item) => str(item.asset_id, 40)).filter(Boolean);
+  const badId = ids.find((id) => !UUID_RE.test(id));
+  if (badId) return `素材 id 格式不對：${badId}`;
+  const found = ids.length ? await getSql(env)`
+    SELECT id, file_url, asset_type::text AS kind FROM brand_assets
+    WHERE brand_id = ${brandId}::uuid AND id = ANY(${ids}::uuid[]) AND asset_status = 'active'
+      AND asset_type::text IN ('image', 'video') AND file_url IS NOT NULL AND file_url NOT LIKE 'data:%'
+  ` as Array<{ id: string; file_url: string; kind: 'image' | 'video' }> : [];
+  const byId = new Map(found.map((row) => [row.id, row]));
+
+  const media: PostMedia[] = [];
+  for (const [i, item] of items.entries()) {
+    const id = str(item.asset_id, 40).toLowerCase();
+    if (id) {
+      const asset = byId.get(id);
+      if (!asset) return `第 ${i + 1} 個素材不在這個品牌的素材庫：${id}`;
+      media.push({ url: asset.file_url, kind: asset.kind });
+      continue;
+    }
+    const url = str(item.url, 2000);
+    if (!url) return `第 ${i + 1} 個圖片或影片沒有 asset_id 也沒有 url`;
+    const problem = publicMediaProblem(env, url);
+    if (problem) return problem;
+    const path = url.split(/[?#]/)[0];
+    const kind = item.kind === 'image' || item.kind === 'video' ? item.kind
+      : /\.(mp4|mov|m4v|webm)$/i.test(path) ? 'video' : /\.(jpe?g|png|webp|gif|heic|avif)$/i.test(path) ? 'image' : null;
+    if (!kind) return `第 ${i + 1} 個請填 kind：image 或 video`;
+    media.push({ url, kind });
+  }
+  return media;
+}
+
+/** 品牌金鑰和個人金鑰送審走同一套檢查。不合平台規定的當場退回，AI 才知道要改什麼。 */
+export async function submitPostForReview(
+  env: Env,
+  params: { brand: { id: string; slug: string }; args: Record<string, unknown>; agent: string },
+): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
+  const { brand, args } = params;
+  const fail = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false, payload: { error, ...extra } });
+
+  const clientKey = str(args.client_key, 180);
+  if (!clientKey) return fail('請給 client_key，同一篇稿重送時才不會重複');
+  const body = str(args.body, 6000);
+  if (!body) return fail('內文是空的');
+  const videoKind = str(args.video_kind, 40) || null;
+  if (videoKind && !VIDEO_KINDS.includes(videoKind)) return fail(`video_kind 只能是 ${VIDEO_KINDS.join('、')}`);
+  if (videoKind === 'tutorial') return fail('教學片只歸檔，請存進素材庫，不要送社群待審');
+  const platforms = readPlatforms(args);
+  if (typeof platforms === 'string') return fail(platforms);
+  const media = await readMedia(env, brand.id, args);
+  if (typeof media === 'string') return fail(media);
+
+  const problems = mediaProblems(platforms, media, await brandPublishChannel(env, brand.id));
+  if (problems.length) {
+    return fail(`${problems.join('；')}。請減少數量，或從 platforms 拿掉那個平台。`);
+  }
+
+  const scheduled = str(args.scheduled_at, 40);
+  if (scheduled && Number.isNaN(Date.parse(scheduled))) return fail('scheduled_at 不是有效的 ISO 時間');
+
+  const hashtags = Array.isArray(args.hashtags)
+    ? args.hashtags.map((h) => String(h).replace(/^#/, '').trim()).filter(Boolean).slice(0, 15) : [];
+  const variants = platforms.flatMap((platform) => {
+    const text = str(args[`${platform}_body`], 6000);
+    return text ? [{ platform, body: text, hashtags }] : [];
+  });
+  const issues = platforms.flatMap((platform) => (
+    lintCaption(variants.find((v) => v.platform === platform)?.body ?? body, { platform, hashtags })
+  ));
+  const errors = [...new Set(issues.filter((issue) => issue.level === 'error').map((issue) => issue.message))];
+  if (errors.length) return fail(`${errors.join('；')}。可以用 threads_body、instagram_body 給各平台不同文案。`, { issues });
+
+  try {
+    const item = await submitPending(env, {
+      brandId: brand.id,
+      kind: 'post',
+      clientKey,
+      platform: platforms.length === 1 ? platforms[0] : 'all',
+      title: str(args.title, 120) || body.split('\n')[0].slice(0, 40),
+      body,
+      hashtags,
+      media,
+      scheduledAt: scheduled ? new Date(scheduled).toISOString() : null,
+      sourceUrls: Array.isArray(args.source_urls) ? args.source_urls.map(String).slice(0, 8) : [],
+      submittedByAgent: params.agent,
+      videoKind,
+      platforms,
+      payload: variants.length ? { variants } : {},
+    });
+    await cacheDelete(env, cacheKeys.workspace(brand.slug));
+    const summary = item.status === 'pending' ? '已送到 GO 待審，核准前不會發布'
+      : item.status === 'approved' ? '這個 client_key 的稿已經核准過，沒有重送。新的稿請換一個 client_key'
+        : '這個 client_key 的稿之前沒有被採用，沒有重送。新的稿請換一個 client_key';
+    return {
+      ok: true,
+      payload: {
+        summary, pendingId: item.id, status: item.status, platforms: item.platforms, mediaCount: item.media.length,
+        notes: mediaNotes(platforms, media), issues, item,
+      },
+    };
+  } catch (e) {
+    return fail(e instanceof Error ? e.message : '送審失敗');
+  }
+}

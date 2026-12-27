@@ -1035,6 +1035,7 @@ a {
 .review-tools select, .review-tools input { padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 8px; background: var(--color-bg); font: inherit; font-size: 14px; min-width: 0; }
 .review-tools input { width: 150px; }
 .review-notice { margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; background: var(--color-primary-soft); color: var(--color-text); font-size: 14px; overflow-wrap: anywhere; }
+.link-button { padding: 0; border: 0; background: none; color: var(--color-primary-dark); font: inherit; font-weight: 700; text-decoration: underline; cursor: pointer; }
 .review-tidy { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 14px; font-size: 14px; }
 
 .review-layout { display: grid; grid-template-columns: minmax(260px, 340px) minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -1048,7 +1049,11 @@ a {
 .review-detail { min-width: 0; scroll-margin-top: 12px; }
 .review-back { display: none; }
 .review-media { display: flex; flex-wrap: wrap; gap: 10px; }
-.review-media img, .review-media video { max-width: min(320px, 100%); max-height: 360px; border-radius: 10px; border: 1px solid var(--color-border); }
+.review-media figure { position: relative; margin: 0; max-width: 100%; }
+.review-media figcaption { position: absolute; top: 8px; left: 8px; min-width: 26px; padding: 2px 8px; border-radius: 999px; background: rgba(0, 0, 0, .68); color: #fff; font-size: 13px; font-weight: 700; text-align: center; }
+.review-media img, .review-media video { display: block; max-width: min(320px, 100%); max-height: 360px; border-radius: 10px; border: 1px solid var(--color-border); }
+.review-media[data-multi] { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+.review-media[data-multi] img, .review-media[data-multi] video { width: 100%; max-width: none; aspect-ratio: 1; object-fit: contain; background: var(--color-bg-soft); }
 .review-body { display: grid; gap: 12px; padding: 16px; border-radius: 10px; background: var(--color-bg-soft); }
 .review-body p { font-size: 15px; line-height: 1.8; color: var(--color-text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-reply { padding-top: 12px; border-top: 1px dashed var(--color-border); }

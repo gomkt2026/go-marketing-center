@@ -24,6 +24,8 @@ export interface PublishConnection {
   state: ConnectionState;
   /** 至少有一個帳號現在可以發文 */
   ready: boolean;
+  /** 最近一次檢查留下的錯誤 */
+  lastError: string | null;
   summary: string;
   lastCheckedAt: string | null;
   accounts: ConnectionAccount[];
@@ -102,46 +104,62 @@ export async function getGoAccounts(env: Env, brandId: string): Promise<Connecti
   });
 }
 
-export async function getPublishConnection(env: Env, brandId: string): Promise<PublishConnection> {
-  const buffer = await getBufferSettingsPublic(env, brandId);
+type BufferPublic = Awaited<ReturnType<typeof getBufferSettingsPublic>>;
 
-  if (buffer.publishChannel === 'buffer') {
-    const state: ConnectionState = !buffer.keySet
-      ? 'not_set'
-      : buffer.keyStatus !== 'valid'
-        ? 'key_invalid'
-        : buffer.channels.length ? 'connected' : 'no_channel';
-    const lastCheckedAt = iso(buffer.lastCheckedAt);
-    const summary = {
-      connected: `Buffer 已連線，已綁定 ${buffer.channels.length} 個帳號`,
-      not_set: '還沒設定 Buffer Key',
-      key_invalid: 'Buffer Key 無效，請更換 Key',
-      no_channel: 'Buffer Key 有效，但還沒綁定帳號',
-    }[state as 'connected' | 'not_set' | 'key_invalid' | 'no_channel'];
-    return {
-      channel: 'buffer',
-      state,
-      ready: state === 'connected',
-      summary,
+function bufferConnectionOf(buffer: BufferPublic): PublishConnection {
+  const state: ConnectionState = !buffer.keySet
+    ? 'not_set'
+    : buffer.keyStatus !== 'valid'
+      ? 'key_invalid'
+      : buffer.channels.length ? 'connected' : 'no_channel';
+  const lastCheckedAt = iso(buffer.lastCheckedAt);
+  const summary = {
+    connected: `Buffer 已連線，已綁定 ${buffer.channels.length} 個帳號`,
+    not_set: '還沒設定 Buffer Key',
+    key_invalid: 'Buffer Key 無效，請更換 Key',
+    no_channel: 'Buffer Key 有效，但還沒綁定帳號',
+  }[state as 'connected' | 'not_set' | 'key_invalid' | 'no_channel'];
+  return {
+    channel: 'buffer',
+    state,
+    ready: state === 'connected',
+    lastError: buffer.lastError,
+    summary,
+    lastCheckedAt,
+    accounts: buffer.channels.map((c) => ({
+      id: c.channelId,
+      platform: c.platform as ConnectionAccount['platform'],
+      name: c.name,
+      state: state === 'key_invalid' ? 'key_invalid' : 'connected',
       lastCheckedAt,
-      accounts: buffer.channels.map((c) => ({
-        id: c.channelId,
-        platform: c.platform as ConnectionAccount['platform'],
-        name: c.name,
-        state: state === 'key_invalid' ? 'key_invalid' : 'connected',
-        lastCheckedAt,
-      })),
-    };
-  }
+    })),
+  };
+}
 
+async function goConnection(env: Env, brandId: string): Promise<PublishConnection> {
   const accounts = await getGoAccounts(env, brandId);
   const state = overallGoState(accounts);
   return {
     channel: 'go',
     state,
     ready: accounts.some((a) => a.state === 'connected'),
+    lastError: null,
     summary: goSummary(accounts, state),
     lastCheckedAt: null,
     accounts,
   };
+}
+
+/** 目前發文方式的狀態，加上 Buffer 自己的狀態。設定頁上下兩處都用這一次查到的結果。 */
+export async function getConnections(env: Env, brandId: string): Promise<{ connection: PublishConnection; bufferConnection: PublishConnection }> {
+  const buffer = await getBufferSettingsPublic(env, brandId);
+  const bufferConnection = bufferConnectionOf(buffer);
+  return {
+    connection: buffer.publishChannel === 'buffer' ? bufferConnection : await goConnection(env, brandId),
+    bufferConnection,
+  };
+}
+
+export async function getPublishConnection(env: Env, brandId: string): Promise<PublishConnection> {
+  return (await getConnections(env, brandId)).connection;
 }

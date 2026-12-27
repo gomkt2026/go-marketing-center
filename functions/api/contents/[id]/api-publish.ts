@@ -5,6 +5,7 @@ import { getSql } from '../../../_shared/db';
 import { getThreadsAccount, publishThreadsPost } from '../../../_shared/threads';
 import { getMetaAccount, publishFacebookPost, publishFacebookVideo, publishInstagramPost, publishInstagramReel, composePostMessage, reelCoverSource } from '../../../_shared/meta';
 import { resolvePublishableMedia, toPublicMediaUrl } from '../../../_shared/media';
+import { loadGallery, publishMetaGallery } from '../../../_shared/post-gallery';
 import { isThreadsSafetyBlocked } from '../../../_shared/social-safety';
 import { logActivity } from '../../../_shared/activity';
 import { json, error } from '../../../_shared/response';
@@ -162,6 +163,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
   const imageUrl = preparedImage.publicUrl;
   const videoUrl = toPublicMediaUrl(context.env, videoRow?.file_url ?? null);
+  const gallery = await loadGallery(context.env, version.id, platform ?? '');
+  if (gallery?.problem) return error(gallery.problem, 400);
 
   let published: { postId: string; permalink: string | null };
   try {
@@ -170,8 +173,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       if (!account) return error('品牌尚未連接 Threads 帳號(社群帳號頁需填入有效 token)', 400);
       published = await publishThreadsPost(account, {
         text: version.body,
-        imageUrl,
-        videoUrl,
+        ...(gallery ? { media: gallery.media } : { imageUrl, videoUrl }),
         replyText: content.generation_prompt_meta?.replyBody,
         topicTag: content.generation_prompt_meta?.topicTag,
       });
@@ -179,7 +181,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
       const account = await getMetaAccount(context.env, content.brand_id, platform);
       if (!account) return error(`品牌尚未連接 ${PLATFORM_LABELS[platform]} 帳號(社群帳號頁需填入平台 ID 與有效 token)`, 400);
       const message = composePostMessage(version.body, version.hashtags);
-      if (platform === 'instagram') {
+      if (gallery) {
+        published = await publishMetaGallery(account, platform as 'facebook' | 'instagram', message, gallery.media);
+      } else if (platform === 'instagram') {
         if (videoUrl) {
           const coverUrl = toPublicMediaUrl(context.env, reelCoverSource(videoRow?.file_url, videoRow?.metadata));
           published = await publishInstagramReel(account, { caption: message, videoUrl, coverUrl });

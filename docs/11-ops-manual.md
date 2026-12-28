@@ -101,6 +101,10 @@ npm run dev
 
 - AI 會議/提案內容仍來自 seed 資料，非即時 AI 生成
 
+## Scheduler cron（低流量期）
+
+客戶量少、Neon Free CU 吃緊時，`go-marketing-scheduler` 可維持較稀 cron（見 [workers/scheduler/wrangler.toml](../workers/scheduler/wrangler.toml)）：發布 **`*/15`**、海巡／待審 **`15 * * * *`**（每小時 UTC :15）。成長後改回 **`*/10`**／**`*/30`** 並 `cd workers/scheduler && wrangler deploy`。
+
 ## 效能升級（Workers Paid + Neon Launch + Hyperdrive）
 
 3 品牌就出現空 500 時，先套熱路徑索引，再開付費方案拿掉免費上限。

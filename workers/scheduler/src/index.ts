@@ -308,7 +308,7 @@ async function runBrandJobs(env: Env, jobs: BrandJobMessage[]): Promise<void> {
   }
 }
 
-/** 每 10 分鐘：發布到期的已核准貼文、產下一週建議、產使用者選「Go 產生」的內容 */
+/** 每 15 分鐘（低流量期）：發布到期的已核准貼文、產下一週建議、產使用者選「Go 產生」的內容 */
 async function planDispatch(env: Env): Promise<void> {
   const jobs: BrandJobMessage[] = [{ kind: 'publish' }];
   try {
@@ -332,7 +332,7 @@ async function planDispatch(env: Env): Promise<void> {
   }
 }
 
-/** 每 30 分鐘：發布前的整理、海巡、審核提醒。凌晨 2 到 6 點不回覆貼文。 */
+/** 每小時：發布前的整理、海巡、審核提醒。凌晨 2 到 6 點不回覆貼文。 */
 async function halfHourlyDispatch(env: Env): Promise<void> {
   const twHour = (new Date().getUTCHours() + 8) % 24;
   const minute = new Date().getUTCMinutes();
@@ -817,7 +817,7 @@ export default {
             .catch((e) => console.error('[insights] 成效回收或歸因失敗', e)),
         );
         break;
-      case '*/10 * * * *':
+      case '*/15 * * * *':
         ctx.waitUntil(planDispatch(env));
         ctx.waitUntil(
           import('../../../functions/_shared/homigo-product-mcp')
@@ -825,19 +825,17 @@ export default {
             .catch((e) => console.error('[homigo-mcp] 版本核對失敗', e)),
         );
         break;
-      case '*/30 * * * *':
+      case '15 * * * *':
         ctx.waitUntil(halfHourlyDispatch(env));
-        if (new Date().getUTCMinutes() >= 15 && new Date().getUTCMinutes() < 45) {
-          ctx.waitUntil(
-            syncRecentPerformanceInsights(env)
-              .catch((e) => console.error('[insights] 近期成效回收失敗', e)),
-          );
-          ctx.waitUntil(
-            import('../../../functions/_shared/buffer-publish')
-              .then(({ syncBufferMetrics }) => syncBufferMetrics(env))
-              .catch((e) => console.error('[buffer] 成效落地失敗', e)),
-          );
-        }
+        ctx.waitUntil(
+          syncRecentPerformanceInsights(env)
+            .catch((e) => console.error('[insights] 近期成效回收失敗', e)),
+        );
+        ctx.waitUntil(
+          import('../../../functions/_shared/buffer-publish')
+            .then(({ syncBufferMetrics }) => syncBufferMetrics(env))
+            .catch((e) => console.error('[buffer] 成效落地失敗', e)),
+        );
         break;
       case '30 18 * * *':
         ctx.waitUntil(cleanupOldMedia(env));

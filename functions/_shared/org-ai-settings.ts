@@ -70,7 +70,10 @@ function mapOrg(row: Record<string, unknown>): OrgAi {
     status: (row.migration_status as OrgAiStatus | null) ?? 'legacy',
     mode: row.production_mode === 'external' ? 'external' : 'go',
     targetMode: (row.target_mode as ProductionMode | null) ?? null,
-    reviewChannel: row.review_channel === 'review_bot' && !(row.migration_status === 'active' && row.production_mode === 'go') ? 'review_bot' : 'line',
+    reviewChannel:
+      row.migration_status === 'active' && row.production_mode === 'go' ? 'line'
+        : row.migration_status === 'active' && row.production_mode === 'external' ? 'review_bot'
+          : row.review_channel === 'review_bot' ? 'review_bot' : 'line',
     savedReviewChannel: row.review_channel === 'review_bot' ? 'review_bot' : 'line',
     reviewUserId: (row.review_user_id as string | null) ?? null,
     reviewLineEnabled: row.review_line_enabled !== false,
@@ -84,6 +87,23 @@ function mapOrg(row: Record<string, unknown>): OrgAi {
     notifyPublishSuccess: Boolean(row.notify_publish_success),
     monthlyBudgetTwd: row.monthly_ai_budget_twd === null || row.monthly_ai_budget_twd === undefined ? null : Number(row.monthly_ai_budget_twd),
   };
+}
+
+/** 帶入組織既有的審核 bot：品牌上最常用的 review_bot_id，其次組織 review_bots 第一筆 */
+export async function pickDefaultReviewBot(env: Env, organizationId: string): Promise<string | null> {
+  const rows = await getSql(env)`
+  WITH top AS (
+    SELECT b.review_bot_id AS id FROM brands b
+    WHERE b.organization_id = ${organizationId}::uuid AND b.is_active AND b.review_bot_id IS NOT NULL
+    GROUP BY b.review_bot_id ORDER BY count(*) DESC, b.review_bot_id LIMIT 1
+  )
+  SELECT coalesce(
+    (SELECT id FROM top),
+    (SELECT r.id FROM review_bots r WHERE r.organization_id = ${organizationId}::uuid ORDER BY r.created_at LIMIT 1)
+  ) AS id
+  `;
+  const id = (rows[0] as { id: string | null } | undefined)?.id;
+  return id ? String(id) : null;
 }
 
 export async function getOrgAi(env: Env, organizationId: string): Promise<OrgAi | null> {

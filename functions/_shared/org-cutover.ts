@@ -158,7 +158,7 @@ export async function switchChecks(env: Env, org: OrgAi, target: ProductionMode,
       hint: row?.webhook_error ? `上次測試失敗：${String(row.webhook_error)}` : '按「傳送測試通知」',
     });
   }
-  if (target === 'go' || org.savedReviewChannel === 'line') {
+  if (target === 'go') {
     out.push({ id: 'reviewer', label: 'LINE 審核者已綁定', done: Boolean(org.reviewUserId && org.reviewLineEnabled && bound), hint: '選一位審核者並完成 LINE 綁定' });
     out.push({ id: 'reviewer_test', label: 'LINE 測試通知成功', done: Boolean(test?.ok && test.userId === org.reviewUserId), hint: '按「傳送測試通知」，在 LINE 收到就完成' });
   } else {
@@ -273,7 +273,7 @@ export async function completeSwitch(
   const rows = await sql`
     WITH s AS (
       UPDATE organization_ai_settings SET migration_status = 'active', production_mode = ${target}, target_mode = NULL, switched_at = now(),
-        review_channel = CASE WHEN ${target}::text = 'go' THEN 'line' ELSE review_channel END,
+        review_channel = CASE WHEN ${target}::text = 'go' THEN 'line' ELSE 'review_bot' END,
         switch_state = coalesce(switch_state, '{}'::jsonb) || jsonb_build_object('completedAt', now(), 'completedBy', ${userId}::text, 'from', ${org.status === 'active' ? org.mode : 'legacy'}::text),
         updated_at = now(), updated_by = ${userId}::uuid
       WHERE organization_id = ${organizationId}::uuid AND migration_status = ${org.status} AND production_mode = ${org.mode}

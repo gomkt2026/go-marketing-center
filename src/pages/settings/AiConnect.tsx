@@ -119,8 +119,11 @@ function SubscribersCard({ view, brandName, busy, act, onRefresh }: { view: Bran
   const choices = view.people.filter((person) => !view.subscribers.some((row) => row.userId === person.id));
   return (
     <Card className="settings-card">
-      <h2>這個品牌的額外通知</h2>
-      <p className="muted">組織的審核者本來就會收到。這裡可以再加{brandName}自己的人，只收這個品牌的通知。有審核權限的人也能在 LINE 按核准或退回。</p>
+      <h2>這個品牌的額外 LINE 通知或審核</h2>
+      <p className="muted">
+        這個品牌目前由組織的審核方式處理（例如審核 bot）。若{brandName}想另外用 LINE 接收通知或審核，可在下方新增接收者。
+        有審核權限者可在 LINE 直接核准或退回；沒有權限者只會收到通知（僅供查看）。
+      </p>
       {view.subscribers.length === 0 && <p>還沒有人。</p>}
       {view.subscribers.length > 0 && (
         <ul className="row-list">

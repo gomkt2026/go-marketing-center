@@ -102,9 +102,9 @@ function OrgPanel({ orgId }: { orgId: string }) {
   const undecided = view.status === 'legacy' && !view.targetMode;
   const chosen = view.targetMode ?? view.mode;
   const hasExternal = view.switching?.before.some((brand) => brand.before.produce || brand.before.video) ?? false;
-  const channel = chosen === 'go' ? 'line' : view.settings.reviewChannel;
+  const channel = chosen === 'go' ? 'line' : 'review_bot';
   const shared = { view, busy, act };
-  const reviewer = channel === 'line' ? 'LINE ' : `${view.bots.find((bot) => bot.id === view.settings.botIds.review)?.name ?? '審核 bot '}`;
+  const reviewer = chosen === 'go' ? 'LINE ' : `${view.bots.find((bot) => bot.id === view.settings.botIds.review)?.name ?? '審核 bot '}`;
 
   return (
     <div className="stack">
@@ -163,7 +163,7 @@ function OrgPanel({ orgId }: { orgId: string }) {
           <ReviewMethodCard {...shared} />
         </>
       )}
-      {!undecided && channel === 'line' && <LineReviewCard {...shared} onRefresh={() => void load()} />}
+      {!undecided && chosen === 'go' && <LineReviewCard {...shared} onRefresh={() => void load()} />}
       {!undecided && <WeeklyCard {...shared} mode={chosen} />}
       {!undecided && <BudgetCard {...shared} mode={chosen} />}
       {!undecided && chosen === 'external' && (
@@ -194,11 +194,6 @@ function OrgPanel({ orgId }: { orgId: string }) {
               </li>
             ))}
           </ul>
-        )}
-        {!undecided && chosen === 'go' && view.brands.some((brand) => !brand.patrolEnabled) && (
-          <p className="muted">
-            要用 Threads 海巡（選用）：{view.brands.filter((brand) => !brand.patrolEnabled).map((brand, i) => <span key={brand.id}>{i > 0 && '、'}<Link to={`/${brand.slug}/patrol`}>{brand.name}</Link></span>)}
-          </p>
         )}
       </Card>
     </div>

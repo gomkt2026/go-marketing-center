@@ -528,8 +528,10 @@ export async function dispatchDueMusePatrols(env: Env): Promise<number> {
     SELECT b.id, b.slug, b.name, a.patrol_times, a.patrol_daily_count
     FROM brands b
     LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
+    LEFT JOIN organization_ai_settings s ON s.organization_id = b.organization_id
     WHERE b.is_active = true AND b.patrol_enabled AND coalesce(b.patrol_search_driver, 'agent') = 'agent'
       AND NOT coalesce(a.paused, false)
+      AND NOT (coalesce(s.migration_status, 'legacy') = 'active' AND coalesce(s.production_mode, 'go') = 'go')
   ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null }>;
   const now = taipeiParts();
   let dispatched = 0;

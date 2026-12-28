@@ -5,7 +5,7 @@ import { getSql } from '../../../_shared/db';
 import { cacheDelete, cacheKeys } from '../../../_shared/cache';
 import { json, error, failLoad } from '../../../_shared/response';
 import { canManageOrg, canViewOrg } from '../../../_shared/org-access';
-import { getOrgAi, listOrgBots, saveOrgBot, type BotKind, type OrgAi, type ProductionMode } from '../../../_shared/org-ai-settings';
+import { getOrgAi, listOrgBots, pickDefaultReviewBot, saveOrgBot, type BotKind, type OrgAi, type ProductionMode } from '../../../_shared/org-ai-settings';
 import { brandsBefore, cancelSwitch, completeSwitch, openExternalWork, reassignWork, startSwitch, switchChecks, type OpenWork } from '../../../_shared/org-cutover';
 import { createOrgKey, listOrgKeys, revokeOrgKey, type OrgKeyRole } from '../../../_shared/mcp-auth';
 import { orgAiUsage } from '../../../_shared/ai-budget';
@@ -156,17 +156,36 @@ async function saveSettings(env: Env, user: AuthUser, org: OrgAi, patch: NonNull
       `;
     }
   }
-  const channel = patch.reviewChannel === 'line' || patch.reviewChannel === 'review_bot' ? patch.reviewChannel : org.savedReviewChannel;
+  const targetMode = patch.targetMode === undefined ? org.targetMode : patch.targetMode;
+  if (targetMode !== null && targetMode !== 'go' && targetMode !== 'external') return '製作方式不正確';
+  if (org.status === 'switching' && patch.targetMode !== undefined && patch.targetMode !== org.targetMode) return '切換中不能改製作方式，請先取消切換';
+
+  let channel = patch.reviewChannel === 'line' || patch.reviewChannel === 'review_bot' ? patch.reviewChannel : org.savedReviewChannel;
   const botIds = Object.fromEntries(KINDS.map((kind) => [kind, patch.botIds?.[kind] === undefined ? org.bots[kind]?.id ?? null : patch.botIds[kind] || null])) as Record<BotKind, string | null>;
+
+  const effectiveTarget =
+    targetMode ?? org.targetMode ?? (org.status === 'active' ? org.mode : org.status === 'switching' ? org.targetMode : null);
+  const externalPlan = effectiveTarget === 'external';
+  if (patch.targetMode === 'external') {
+    channel = 'review_bot';
+    if (!botIds.review) {
+      const picked = await pickDefaultReviewBot(env, id);
+      if (picked) botIds.review = picked;
+    }
+  }
+  if (patch.targetMode === 'go') channel = 'line';
+  if (externalPlan && channel === 'line') return '外部 AI 版用組織的審核 bot。若這個品牌要另外用 LINE，請到品牌頁下方設定';
+  if (externalPlan && patch.reviewChannel === 'line') return '外部 AI 版用組織的審核 bot。若這個品牌要另外用 LINE，請到品牌頁下方設定';
+
   const mine = await listOrgBots(env, id);
   for (const kind of KINDS) {
     const picked = botIds[kind];
     if (picked && !mine.some((bot) => bot.id === picked && bot.kind === kind)) return '選到的 AI 不屬於這個組織';
   }
-  if (org.status === 'active' && org.mode === 'go' && patch.reviewChannel === 'review_bot' && (patch.targetMode ?? org.targetMode) !== 'external') return '簡易版用 LINE 審核。要用審核 bot 請改用外部 AI 版';
+  if (org.status === 'active' && org.mode === 'go' && patch.reviewChannel === 'review_bot' && patch.targetMode !== 'external') return '簡易版用 LINE 審核。要用審核 bot 請改用外部 AI 版';
   if (org.status === 'active' && org.mode === 'external') {
     if (!botIds.produce) return '外部 AI 版一定要有產稿 AI。要由 Go 製作請改用簡易版';
-    if (channel === 'review_bot' && !botIds.review) return '請先選審核 bot';
+    if (!botIds.review) return '請先選審核 bot';
   }
   // 改成 LINE 審核前要先接好，避免稿件送不到任何人
   if (org.status === 'active' && channel === 'line' && org.reviewChannel !== 'line') {
@@ -180,9 +199,6 @@ async function saveSettings(env: Env, user: AuthUser, org: OrgAi, patch: NonNull
   }
   const platforms = patch.platforms === undefined ? org.platforms : PLATFORMS.filter((p) => patch.platforms!.includes(p));
   if (!platforms.length) return '至少要選一個平台';
-  const targetMode = patch.targetMode === undefined ? org.targetMode : patch.targetMode;
-  if (targetMode !== null && targetMode !== 'go' && targetMode !== 'external') return '製作方式不正確';
-  if (org.status === 'switching' && targetMode !== org.targetMode) return '切換中不能改製作方式，請先取消切換';
   const rows = await sql`
     UPDATE organization_ai_settings SET
       review_channel = ${channel}, review_user_id = ${reviewUserId}::uuid, review_test = CASE WHEN ${changedReviewer}::boolean THEN NULL ELSE review_test END,

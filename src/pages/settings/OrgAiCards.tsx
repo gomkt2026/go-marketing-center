@@ -277,32 +277,16 @@ export function BotCard({ view, busy, act, kind }: Props & { kind: OrgBotKind })
   );
 }
 
+/** 外部 AI 版：組織審核固定走審核 bot；品牌若要 LINE 請到品牌頁下方 */
 export function ReviewMethodCard(props: Props) {
-  const { view, busy, act } = props;
-  const channel = view.settings.reviewChannel;
-  // 簡易版還在使用時照樣用 LINE，選好的方式在切換完成後才生效
-  const later = view.status === 'active' && view.mode === 'go';
   return (
     <>
       <Card className="settings-card">
-        <h2>第 3 步：在哪裡審核</h2>
-        <div className="mode-choice">
-          <button type="button" aria-pressed={channel === 'line'} disabled={busy} onClick={() => { if (channel !== 'line') void act({ action: 'save', settings: { reviewChannel: 'line' } }); }}>
-            <strong>LINE</strong><span>Go 傳到審核者的 LINE，直接按核准或退回</span>
-          </button>
-          <button type="button" aria-pressed={channel === 'review_bot'} disabled={busy} onClick={() => { if (channel !== 'review_bot') void act({ action: 'save', settings: { reviewChannel: 'review_bot' } }); }}>
-            <strong>審核 bot</strong><span>由你的審核 bot 通知你，並代你核准或退回</span>
-          </button>
-        </div>
-        {later && <p className="muted">現在還是用 LINE，完成切換後才會照這裡的選擇。</p>}
-        <p className="muted">不管選哪一種，都可以在待審頁審核。</p>
+        <h2>第 3 步：審核 bot</h2>
+        <p className="muted">外部 AI 版統一由組織的審核 bot 處理稿件與海巡回覆。若單一品牌要另外用 LINE 通知或審核，請到該品牌的「AI 與通知」下方設定。</p>
       </Card>
-      {channel === 'review_bot' && (
-        <>
-          <BotCard {...props} kind="review" />
-          <Card className="settings-card"><KeyCard {...props} role="review" /></Card>
-        </>
-      )}
+      <BotCard {...props} kind="review" />
+      <Card className="settings-card"><KeyCard {...props} role="review" /></Card>
     </>
   );
 }

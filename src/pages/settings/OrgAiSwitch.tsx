@@ -24,7 +24,7 @@ export function SwitchCard({ view, busy, act }: Props) {
   const left = checks.filter((check) => !check.done).length;
   const post = go ? 'Go' : nameOf(view, view.settings.botIds.produce) ?? '還沒選';
   const video = go ? '自己上傳' : nameOf(view, view.settings.botIds.video) ?? post;
-  const review = go || view.settings.reviewChannel === 'line' ? 'LINE' : nameOf(view, view.settings.botIds.review) ?? '還沒選';
+  const review = go ? 'LINE' : nameOf(view, view.settings.botIds.review) ?? '審核 bot';
   const legacy = view.status === 'legacy';
 
   return (

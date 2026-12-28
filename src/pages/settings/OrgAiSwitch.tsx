@@ -18,6 +18,13 @@ export function SwitchCard({ view, busy, act }: Props) {
   const state = view.switching;
   if (!state) return null;
   const go = state.target === 'go';
+  const extPreview = !go ? state.cutoverPreview ?? [] : [];
+  const holdCount = extPreview.filter((row) => row.willHold).length;
+  const transferCount = extPreview.filter((row) => {
+    const from = row.fromAssigneeName ?? '';
+    const to = row.targetBotName ?? '';
+    return from && to && from !== to;
+  }).length;
   const moveAll = go && unfinished === 'reassign';
   // 選擇全部改由 Go 重做時，原本的 AI 不必再接新連線
   const checks = state.checks.filter((check) => !(moveAll && /^(connect:|notice:|key$|unknown$)/.test(check.id)));
@@ -60,6 +67,27 @@ export function SwitchCard({ view, busy, act }: Props) {
         </div>
       )}
 
+      {!go && extPreview.length > 0 && (
+        <div className="settings-block">
+          <h3>完成切換時的工作處理</h3>
+          <p className="muted">
+            將轉移 {transferCount} 件工作
+            {holdCount > transferCount ? `；另有 ${holdCount - transferCount} 件保留現在的負責 AI` : ''}
+            。共 {holdCount} 件先暫停製作，不會發出製作通知。
+          </p>
+          <ul className="row-list compact">
+            {extPreview.map((row) => (
+              <li key={row.entityId}>
+                <div>
+                  <strong>{row.title}</strong>
+                  <small>{row.brandName}・{row.video ? '影片' : '圖文'}・{row.fromAssigneeName ?? '未指定'} → {row.targetBotName ?? '—'}{row.willHold ? '・完成後暫停' : '・繼續製作中'}</small>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div className="settings-block">
         <h3>切換清單{left ? `・還差 ${left} 項` : '・都完成了'}</h3>
         <ul className="row-list">
@@ -95,8 +123,12 @@ export function SwitchCard({ view, busy, act }: Props) {
           <Button
             disabled={busy || left > 0}
             onClick={() => {
-              if (window.confirm(`完成後，${view.organization.name}的品牌都改用${go ? '簡易版' : '外部 AI 版'}。${state.oldBrandKeys ? '舊的品牌金鑰會立刻停用。' : ''}確定切換？`)) {
-                void act({ action: 'complete_switch', target: state.target, unfinished });
+              const pauseLine = !go && holdCount ? `共 ${holdCount} 件工作會先暫停製作，不會發出製作通知。` : '';
+              if (window.confirm(`完成後，${view.organization.name}的品牌都改用${go ? '簡易版' : '外部 AI 版'}。${pauseLine}${state.oldBrandKeys ? '舊的品牌金鑰會立刻停用。' : ''}確定切換？`)) {
+                void act({
+                  action: 'complete_switch', target: state.target, unfinished,
+                  cutoverDigest: !go ? state.cutoverDigest : null,
+                });
               }
             }}
           >完成切換</Button>
@@ -111,6 +143,47 @@ export function SwitchCard({ view, busy, act }: Props) {
 const STAGE: Record<OrgWork['stage'], string> = { waiting: '等待領取', working: '製作中', returned: '待修改' };
 
 /** 還在外部 AI 手上的工作。管理者可以指定改由誰做。 */
+/** 切換完成後暫停製作、等待管理者手動開始 */
+export function HeldWorkCard({ view, busy, act }: Props) {
+  const [picked, setPicked] = useState<string[]>([]);
+  const rows = view.heldWork ?? [];
+  if (!rows.length) return null;
+  const all = () => setPicked(rows.map((r) => r.id));
+  const toggle = (id: string) => setPicked((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
+  const start = (ids: string[]) => {
+    if (!ids.length) return;
+    if (window.confirm(`開始製作所選 ${ids.length} 件？會通知對應的 AI。`)) {
+      void act({ action: 'release_holds', holdIds: ids }).then(() => setPicked([]));
+    }
+  };
+  return (
+    <Card className="settings-card">
+      <h2>暫停製作的工作</h2>
+      {view.pendingReviewCount > 0 && (
+        <p className="muted">目前有 {view.pendingReviewCount} 篇待審稿件。請先確認待審結果，再開始製作。</p>
+      )}
+      <div className="review-buttons" style={{ marginBottom: '0.75rem' }}>
+        <Button variant="ghost" disabled={busy} onClick={all}>全選</Button>
+        <Button disabled={busy || !picked.length} onClick={() => start(picked)}>開始製作所選</Button>
+      </div>
+      <ul className="row-list">
+        {rows.map((row) => (
+          <li key={row.id}>
+            <label className="check-field">
+              <input type="checkbox" checked={picked.includes(row.id)} onChange={() => toggle(row.id)} />
+              <span>
+                <Link to={`/${row.brandSlug}/schedule`}>{row.title || '未命名'}</Link>
+                <small>{row.brandName}・{row.video ? '影片' : '圖文'}・{row.toName ?? '—'}・暫停於 {new Date(row.heldAt).toLocaleString('zh-TW')}</small>
+              </span>
+            </label>
+            <Button variant="ghost" disabled={busy} onClick={() => start([row.id])}>開始製作</Button>
+          </li>
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
 export function WorkCard({ view, busy, act }: Props) {
   const makers = view.bots.filter((bot) => bot.kind === 'produce' || bot.kind === 'video');
   return (

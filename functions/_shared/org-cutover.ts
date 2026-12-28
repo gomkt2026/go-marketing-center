@@ -134,8 +134,13 @@ export async function switchChecks(env: Env, org: OrgAi, target: ProductionMode,
   const { review_test: test, bound } = (settings[0] ?? {}) as { review_test: { userId?: string; ok?: boolean } | null; bound?: boolean };
   const state = new Map((checks as Array<Record<string, unknown>>).map((row) => [String(row.bot_id), row]));
   const out: Check[] = [];
-  const makers = new Set<string>(target === 'external' ? [org.bots.produce?.id, org.bots.video?.id].filter(Boolean) as string[] : []);
-  for (const row of work) if (row.assigneeId) makers.add(row.assigneeId);
+  // 外部 AI 版只檢查組織目前選定的製作／審核 AI，不把舊工作負責人列入清單
+  const makers = new Set<string>();
+  if (target === 'external') {
+    if (org.bots.produce?.id) makers.add(org.bots.produce.id);
+    if (org.bots.video?.id && org.bots.video.id !== org.bots.produce?.id) makers.add(org.bots.video.id);
+  }
+  for (const row of work) if (target === 'go' && row.assigneeId) makers.add(row.assigneeId);
 
   if (target === 'external') {
     out.push({ id: 'produce_bot', label: '選好產稿 AI', done: Boolean(org.bots.produce?.hasUrl && org.bots.produce.hasAuth), hint: '填名稱、通知網址和驗證資料' });
@@ -259,6 +264,7 @@ export async function cancelSwitch(env: Env, organizationId: string, userId: str
  */
 export async function completeSwitch(
   env: Env, organizationId: string, target: ProductionMode, userId: string, unfinished: 'keep' | 'reassign',
+  cutoverDigest?: string | null,
 ): Promise<Result> {
   const org = await getOrgAi(env, organizationId);
   if (!org) return { ok: false, error: '找不到組織' };
@@ -267,9 +273,41 @@ export async function completeSwitch(
   if (org.status === 'active' && org.mode === target) return { ok: false, error: '目前已經是這種方式' };
   const work = await openExternalWork(env, organizationId);
   const moveAll = target === 'go' && unfinished === 'reassign';
-  const missing = (await switchChecks(env, org, target, moveAll ? [] : work)).filter((check) => !check.done);
+  const checkWork = target === 'external' ? [] : (moveAll ? [] : work);
+  const missing = (await switchChecks(env, org, target, checkWork)).filter((check) => !check.done);
   if (missing.length) return { ok: false, error: `還沒完成：${missing.map((check) => check.label).join('、')}` };
   const sql = getSql(env);
+
+  if (target === 'external') {
+    const { ensureCutoverHoldSchema } = await import('./cutover-holds');
+    if (!(await ensureCutoverHoldSchema(env))) {
+      return { ok: false, error: '資料庫尚未更新，請先執行 migration 103_cutover_hold_work.sql' };
+    }
+    if (!cutoverDigest) return { ok: false, error: '請重新整理頁面，確認工作清單後再完成切換' };
+    try {
+      const rows = await sql`
+        SELECT complete_external_org_cutover(
+          ${organizationId}::uuid, ${userId}::uuid, ${cutoverDigest}, ${org.status}, ${org.mode}
+        ) AS result
+      `;
+      const result = (rows[0] as { result: { transferred: number; held: number; keysRevoked: number } }).result;
+      const keys = Number(result.keysRevoked ?? 0);
+      return {
+        ok: true,
+        note: [
+          `切換完成。已轉移 ${result.transferred ?? 0} 件工作，共 ${result.held ?? 0} 件暫停製作。`,
+          keys ? `已停用 ${keys} 把舊的品牌金鑰` : '',
+        ].filter(Boolean).join(''),
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (/工作清單剛剛有變動|正在送出|狀態剛剛|需要更新資料庫|產稿 AI/i.test(msg)) {
+        return { ok: false, error: msg.replace(/^.*ERROR:\s*/i, '').split('\n')[0] };
+      }
+      console.error('[cutover] complete_external', e);
+      return { ok: false, error: '完成切換失敗，組織仍是切換中，請稍後再試' };
+    }
+  }
   const rows = await sql`
     WITH s AS (
       UPDATE organization_ai_settings SET migration_status = 'active', production_mode = ${target}, target_mode = NULL, switched_at = now(),
@@ -342,8 +380,11 @@ export async function dispatchWaitingWork(env: Env, organizationId: string): Pro
     id: string; brand_id: string; assignee_id: string | null; mode: string | null; format: string | null; kind: 'plan' | 'task'; title: string | null; instruction: string | null;
     sent: boolean; failed: boolean; waiting: string | null;
   }>;
+  const { heldEntityFilter, ensureCutoverHoldSchema } = await import('./cutover-holds');
+  const held = await ensureCutoverHoldSchema(env) ? await heldEntityFilter(env, rows.map((r) => r.id)) : new Set<string>();
   let sent = 0;
   for (const row of rows) {
+    if (held.has(row.id)) continue;
     // 原本的 AI 已經收到通知，留給它完成
     if (row.sent && row.assignee_id) continue;
     const ai = await resolveBrandAi(env, row.brand_id);
@@ -397,9 +438,15 @@ export async function reassignWork(
     : await sql`SELECT p.brand_id, p.title, p.body AS instruction, p.video_kind AS kind, p.status, p.revision, p.decision_comment FROM pending_confirmations p JOIN brands b ON b.id = p.brand_id WHERE p.id = ${params.id}::uuid AND b.organization_id = ${organizationId}::uuid`;
   const row = found[0] as { brand_id: string; title: string | null; instruction: string; kind: string | null; status: string; revision?: number; decision_comment?: string | null } | undefined;
   if (!row) return { ok: false, error: '這個組織沒有這件工作' };
+  const orgAi = await getOrgAi(env, organizationId);
+  const holdSilent = orgAi?.status === 'switching' && orgAi.targetMode === 'external';
   if (params.kind === 'plan') {
     const { reassignPlanItem } = await import('./plan-items');
-    const result = await reassignPlanItem(env, row.brand_id, params.id, params.to === 'go' ? { mode: 'go' } : { mode: 'external', botId: params.to });
+    const result = await reassignPlanItem(env, row.brand_id, params.id, params.to === 'go' ? { mode: 'go' } : { mode: 'external', botId: params.to }, false, holdSilent);
+    if (result.ok && holdSilent && params.to !== 'go') {
+      const { upsertWorkHold } = await import('./cutover-holds');
+      await upsertWorkHold(env, organizationId, row.brand_id, 'pending_confirmations', params.id, params.userId ?? null, params.to);
+    }
     return result.ok ? { ok: true } : { ok: false, error: result.error };
   }
   const dropNotices = () => sql`
@@ -418,9 +465,14 @@ export async function reassignWork(
     if (!saved.length) return { ok: false, error: '這篇已經送審或取消' };
     await dropNotices();
     const { notifyContentRevise } = await import('./bot-notify');
-    await notifyContentRevise(env, row.brand_id, {
-      id: params.id, title: row.title, revision: Number(row.revision), reason: row.decision_comment ?? '沒有填寫意見', kind: row.kind ? 'video' : 'post', originalBody: row.instruction,
-    }).catch((e) => console.error('[reassign] 通知失敗', e));
+    if (!holdSilent) {
+      await notifyContentRevise(env, row.brand_id, {
+        id: params.id, title: row.title, revision: Number(row.revision), reason: row.decision_comment ?? '沒有填寫意見', kind: row.kind ? 'video' : 'post', originalBody: row.instruction,
+      }).catch((e) => console.error('[reassign] 通知失敗', e));
+    } else {
+      const { upsertWorkHold } = await import('./cutover-holds');
+      await upsertWorkHold(env, organizationId, row.brand_id, 'pending_confirmations', params.id, params.userId ?? null, params.to);
+    }
     return { ok: true };
   }
   if (!['queued', 'claimed', 'in_progress', 'failed'].includes(row.status)) return { ok: false, error: '這個任務已經結束' };
@@ -443,9 +495,14 @@ export async function reassignWork(
   `;
   if (!saved.length) return { ok: false, error: '這個任務剛剛被更新了，請重新整理' };
   await dropNotices();
-  const { notifyAgentTask } = await import('./bot-notify');
-  await notifyAgentTask(env, row.brand_id, { taskId: params.id, title: row.title, instruction: row.instruction, kind: row.kind ?? 'instruction' })
-    .catch((e) => console.error('[reassign] 通知失敗', e));
+  if (!holdSilent) {
+    const { notifyAgentTask } = await import('./bot-notify');
+    await notifyAgentTask(env, row.brand_id, { taskId: params.id, title: row.title, instruction: row.instruction, kind: row.kind ?? 'instruction' })
+      .catch((e) => console.error('[reassign] 通知失敗', e));
+  } else {
+    const { upsertWorkHold } = await import('./cutover-holds');
+    await upsertWorkHold(env, organizationId, row.brand_id, 'agent_tasks', params.id, params.userId ?? null, params.to);
+  }
   return { ok: true };
 }
 

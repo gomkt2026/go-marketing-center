@@ -9,7 +9,7 @@ import { useBrand } from '@/context/BrandContext';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { orgAiApi, orgApi, type OrgAiSummary, type OrgAiView, type ProductionMode } from '@/lib/api';
 import { BotCard, BudgetCard, ConnectionCard, KeyCard, LineReviewCard, ReviewMethodCard, WeeklyCard } from './OrgAiCards';
-import { SwitchCard, WorkCard } from './OrgAiSwitch';
+import { HeldWorkCard, SwitchCard, WorkCard } from './OrgAiSwitch';
 
 export type OrgAct = (body: Parameters<typeof orgAiApi.act>[1]) => Promise<OrgAiView | null>;
 
@@ -175,6 +175,7 @@ function OrgPanel({ orgId }: { orgId: string }) {
           </div>
         </details>
       )}
+      {(view.heldWork?.length ?? 0) > 0 && <HeldWorkCard {...shared} />}
       {view.work.length > 0 && <WorkCard {...shared} />}
 
       <Card className="settings-card">

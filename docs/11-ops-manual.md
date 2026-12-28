@@ -101,6 +101,10 @@ npm run dev
 
 - AI 會議/提案內容仍來自 seed 資料，非即時 AI 生成
 
+## 組織切換暫停製作（103）
+
+外部 AI 版「完成切換」會批次轉移未完成製作並暫停，不立刻通知 AI。正式環境請先執行 [`db/migrations/103_cutover_hold_work.sql`](../db/migrations/103_cutover_hold_work.sql)，再部署 Pages。管理者於 `/settings/org-ai` 的「暫停製作的工作」按「開始製作」才會通知。
+
 ## Scheduler cron（低流量期）
 
 客戶量少、Neon Free CU 吃緊時，`go-marketing-scheduler` 可維持較稀 cron（見 [workers/scheduler/wrangler.toml](../workers/scheduler/wrangler.toml)）：發布 **`*/15`**、海巡／待審 **`15 * * * *`**（每小時 UTC :15）。成長後改回 **`*/10`**／**`*/30`** 並 `cd workers/scheduler && wrangler deploy`。

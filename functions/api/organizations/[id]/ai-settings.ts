@@ -7,6 +7,7 @@ import { json, error, failLoad } from '../../../_shared/response';
 import { canManageOrg, canViewOrg } from '../../../_shared/org-access';
 import { getOrgAi, listOrgBots, pickDefaultReviewBot, saveOrgBot, type BotKind, type OrgAi, type ProductionMode } from '../../../_shared/org-ai-settings';
 import { brandsBefore, cancelSwitch, completeSwitch, openExternalWork, reassignWork, startSwitch, switchChecks, type OpenWork } from '../../../_shared/org-cutover';
+import { externalCutoverDigest, listHeldWork, releaseCutoverHolds, ensureCutoverHoldSchema } from '../../../_shared/cutover-holds';
 import { createOrgKey, listOrgKeys, revokeOrgKey, type OrgKeyRole } from '../../../_shared/mcp-auth';
 import { orgAiUsage } from '../../../_shared/ai-budget';
 import { lineConfigured, lineQuota, orgLineCount, testLineNotice } from '../../../_shared/line-review';
@@ -76,6 +77,13 @@ async function view(env: Env, user: AuthUser, org: OrgAi) {
   const state = new Map((checks as Array<Record<string, unknown>>).map((row) => [String(row.bot_id), row]));
   const row = settings[0] as { review_test: Record<string, unknown> | null; switched_at: string | null } | undefined;
   const pending = org.status !== 'active' || (org.targetMode !== null && org.targetMode !== org.mode);
+  const holdSchema = await ensureCutoverHoldSchema(env);
+  const cutover = holdSchema && target === 'external' && pending ? await externalCutoverDigest(env, id) : null;
+  const heldWork = holdSchema ? await listHeldWork(env, id) : [];
+  const pendingReview = holdSchema ? Number((await sql`
+    SELECT count(*)::int AS n FROM pending_confirmations p JOIN brands b ON b.id = p.brand_id
+    WHERE b.organization_id = ${id}::uuid AND p.status = 'pending'
+  `)[0] as { n: number }).n) : 0;
   return {
     canManage: true as const,
     organization: { id, slug: org.organizationSlug, name: org.organizationName },
@@ -97,7 +105,14 @@ async function view(env: Env, user: AuthUser, org: OrgAi) {
     line: { configured: lineConfigured(env), sentThisMonth: lineCount, quota },
     keys, usage, brands, work,
     // 還沒完成切換時才需要的東西
-    switching: pending ? { target, before, checks: await switchChecks(env, org, target, work), oldBrandKeys: Number((oldKeys[0] as { n: number }).n), personalKeys } : null,
+    switching: pending ? {
+      target, before,
+      checks: await switchChecks(env, org, target, target === 'external' ? [] : work),
+      oldBrandKeys: Number((oldKeys[0] as { n: number }).n), personalKeys,
+      cutoverDigest: cutover?.digest ?? null,
+      cutoverPreview: cutover?.preview ?? [],
+    } : null,
+    heldWork, pendingReviewCount: pendingReview,
     /** 日常狀態還缺什麼。沒設定不算錯誤，只是列出來 */
     todo: org.status === 'active' ? (await switchChecks(env, org, org.mode, [])).filter((check) => !check.done) : [],
   };
@@ -272,13 +287,21 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         const target = body.target;
         if (target !== 'go' && target !== 'external') return error('請先選製作方式', 400);
         const result = body.action === 'start_switch' ? await startSwitch(env, id, target, auth.id)
-          : await completeSwitch(env, id, target, auth.id, body.unfinished === 'reassign' ? 'reassign' : 'keep');
+          : await completeSwitch(env, id, target, auth.id, body.unfinished === 'reassign' ? 'reassign' : 'keep', body.cutoverDigest ?? null);
         if (result.ok) await cacheDelete(env, cacheKeys.brandsAll);
         return result.ok ? done(result.note ?? (body.action === 'start_switch' ? '已暫停派出新工作。已領取的工作可以繼續完成' : '切換完成，新工作會照組織設定派出')) : error(result.error, 409);
       }
       case 'cancel_switch': {
         const result = await cancelSwitch(env, id, auth.id);
         return result.ok ? done('已取消切換，恢復原本的運作') : error(result.error, 409);
+      }
+      case 'release_holds': {
+        const ids = Array.isArray(body.holdIds) ? body.holdIds.filter((x): x is string => typeof x === 'string' && UUID.test(x)) : [];
+        const result = await releaseCutoverHolds(env, id, auth.id, ids);
+        if (result.ok) await cacheDelete(env, cacheKeys.brandsAll);
+        return result.ok
+          ? done(result.skipped.length ? `已開始 ${result.started} 件。${result.skipped[0]}` : `已開始 ${result.started} 件製作`)
+          : error(result.error, 409);
       }
       case 'reassign': {
         const { kind, id: workId, to } = body.work ?? {};

@@ -2559,6 +2559,13 @@ export interface OrgWork {
   kind: 'plan' | 'draft' | 'task'; id: string; brandId: string; brandSlug: string; brandName: string; title: string; video: boolean;
   stage: 'waiting' | 'working' | 'returned'; claimedAt: string | null; assigneeId: string | null; assigneeName: string | null; notified: boolean;
 }
+export interface OrgCutoverPreviewRow {
+  entitySource: string; entityId: string; brandSlug: string; brandName: string; title: string; video: boolean; stage: string;
+  fromAssigneeName: string | null; targetBotName: string | null; willHold: boolean; keepClaim: boolean;
+}
+export interface OrgHeldWork {
+  id: string; brandSlug: string; brandName: string; title: string; video: boolean; fromName: string | null; toName: string | null; heldAt: string;
+}
 export interface OrgAiSettingsPatch {
   reviewChannel?: 'line' | 'review_bot'; reviewUserId?: string | null; reviewLineEnabled?: boolean; paused?: boolean; canDraft?: boolean; platforms?: string[];
   weeklySuggestions?: boolean; autoProduceWeekly?: boolean; notifyPublishSuccess?: boolean; monthlyBudgetTwd?: number | null;
@@ -2585,7 +2592,9 @@ export interface OrgAiView extends OrgAiHead {
     target: ProductionMode; checks: OrgCheck[]; oldBrandKeys: number;
     before: Array<{ id: string; slug: string; name: string; aiPaused: boolean; patrolEnabled: boolean; before: { produce: string | null; video: string | null; review: string | null; patrol: string | null } }>;
     personalKeys: Array<{ id: string; name: string; keyPrefix: string; owner: string; mine: boolean; lastAt: string }>;
+    cutoverDigest: string | null; cutoverPreview: OrgCutoverPreviewRow[];
   } | null;
+  heldWork: OrgHeldWork[]; pendingReviewCount: number;
   todo: OrgCheck[];
   note?: string | null; token?: string; tokenRole?: OrgKeyRole;
 }
@@ -2593,12 +2602,13 @@ export interface OrgAiView extends OrgAiHead {
 export const orgAiApi = {
   get: (organizationId: string) => request<OrgAiView | OrgAiSummary>(`/api/organizations/${organizationId}/ai-settings`),
   act: (organizationId: string, body: {
-    action: 'save' | 'save_bot' | 'test_bot' | 'test_line' | 'create_key' | 'revoke_key' | 'start_switch' | 'cancel_switch' | 'complete_switch' | 'reassign';
+    action: 'save' | 'save_bot' | 'test_bot' | 'test_line' | 'create_key' | 'revoke_key' | 'start_switch' | 'cancel_switch' | 'complete_switch' | 'reassign' | 'release_holds';
     settings?: OrgAiSettingsPatch;
     bot?: { kind: OrgBotKind; id?: string | null; name?: string; webhookUrl?: string; webhookAuth?: string };
     key?: { role?: OrgKeyRole; replace?: boolean; id?: string };
-    target?: ProductionMode; unfinished?: 'keep' | 'reassign';
+    target?: ProductionMode; unfinished?: 'keep' | 'reassign'; cutoverDigest?: string | null;
     work?: { kind: OrgWork['kind']; id: string; to: string };
+    holdIds?: string[];
   }) => request<OrgAiView>(`/api/organizations/${organizationId}/ai-settings`, { method: 'POST', body: JSON.stringify(body), timeoutMs: 60_000 }),
 };
 

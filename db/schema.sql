@@ -1409,6 +1409,7 @@ CREATE INDEX IF NOT EXISTS idx_llm_usage_time
 --
 -- 組織統一 AI 設定（2026-12-28）：完整定義見 db/migrations/101_org_wide_ai_settings.sql；
 -- 外部 AI 版預設審核 bot：db/migrations/102_fix_external_default_review_channel.sql
+-- 切換暫停製作：db/migrations/103_cutover_hold_work.sql
 --   organization_ai_settings / organization_ai_bot_checks / produce_bots
 --   brand_line_subscribers / line_revise_drafts / line_webhook_events
 --   brands.ai_paused / patrol_enabled（預設關閉）/ reply_daily_limit 預設 3

@@ -364,6 +364,13 @@ export async function deliver(env: Env, noticeId: string): Promise<void> {
     await sql`UPDATE bot_notices SET status = 'cancelled', last_error = ${reason.slice(0, 300)}, sending_at = NULL, updated_at = now() WHERE id = ${notice.id}::uuid`;
     if (notice.kind === 'patrol') await syncPatrolReplyAfterNotice(env, notice.brand_id, notice.payload, false);
   };
+  if (notice.entity_id && ['produce', 'video_produce', 'task'].includes(notice.kind)) {
+    const { isEntityHeld } = await import('./cutover-holds');
+    const source = notice.kind === 'task' ? 'agent_tasks' : 'pending_confirmations';
+    if (await isEntityHeld(env, source, notice.entity_id)) {
+      return cancel('這件工作暫停製作，等待管理者開始');
+    }
+  }
   if (!(await noticeStillNeeded(env, notice))) {
     await sql`UPDATE bot_notices SET status = 'sent', last_error = '內容已送審、核准、發布或取消，略過重送', sending_at = NULL, updated_at = now() WHERE id = ${notice.id}::uuid`;
     return;
@@ -790,7 +797,7 @@ export async function notifyPatrolScanWork(env: Env, brandId: string, detail: st
 }
 
 export async function notifyAgentTask(env: Env, brandId: string, item: {
-  taskId: string; title: string | null; instruction: string; kind: string;
+  taskId: string; title: string | null; instruction: string; kind: string; versionKey?: string;
 }): Promise<void> {
   const brand = await brandInfo(env, brandId);
   if (!brand) return;
@@ -800,7 +807,7 @@ export async function notifyAgentTask(env: Env, brandId: string, item: {
     brandId,
     kind: video ? 'video_produce' : 'task',
     entityId: item.taskId,
-    versionKey: 'created',
+    versionKey: item.versionKey ?? 'created',
     payload: {
       event: 'agent_task',
       headline: title,

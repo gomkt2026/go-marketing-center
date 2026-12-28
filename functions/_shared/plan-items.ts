@@ -412,7 +412,7 @@ export async function notifyAssigned(env: Env, brandId: string, ids: string[], v
 }
 
 /** 管理者明確改派：原本的領取作廢，再只交給新的一方。交過稿的不能改派。 */
-export async function reassignPlanItem(env: Env, brandId: string, id: string, to: { mode: 'go' } | { mode: 'external'; botId: string }, fresh = false): Promise<PlanResult> {
+export async function reassignPlanItem(env: Env, brandId: string, id: string, to: { mode: 'go' } | { mode: 'external'; botId: string }, fresh = false, silent = false): Promise<PlanResult> {
   const item = await getPlanItem(env, brandId, id);
   const ai = await resolveBrandAi(env, brandId);
   if (!item || !ai?.org) return { ok: false, error: '找不到這篇行程' };
@@ -435,7 +435,7 @@ export async function reassignPlanItem(env: Env, brandId: string, id: string, to
     UPDATE bot_notices SET status = 'cancelled', last_error = '已改派', updated_at = now()
     WHERE entity_id = ${id}::uuid AND kind IN ('produce', 'video_produce') AND status IN ('pending', 'failed')
   `.catch(() => undefined);
-  if (to.mode === 'external') await notifyAssigned(env, brandId, [id], `reassign:${Date.now()}`);
+  if (to.mode === 'external' && !silent) await notifyAssigned(env, brandId, [id], `reassign:${Date.now()}`);
   return { ok: true, item: asPlan(rows[0]) };
 }
 
@@ -449,6 +449,10 @@ export async function claimPlanItem(
   /** 明確領取時用：已經有人領走就失敗，同一個通知送兩次也只有一次能開工 */
   fresh = false,
 ): Promise<PlanResult> {
+  const { isEntityHeld } = await import('./cutover-holds');
+  if (await isEntityHeld(env, 'pending_confirmations', id)) {
+    return { ok: false, error: '這件工作暫停製作，等待管理者開始' };
+  }
   const item = await getPlanItem(env, brandId, id);
   if (!item) return { ok: false, error: '這個品牌的行程沒有這一篇' };
   if (assigneeId && item.plan.mode === 'external' && item.assigneeId !== assigneeId) {

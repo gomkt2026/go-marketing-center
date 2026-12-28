@@ -80,10 +80,15 @@ async function view(env: Env, user: AuthUser, org: OrgAi) {
   const holdSchema = await ensureCutoverHoldSchema(env);
   const cutover = holdSchema && target === 'external' && pending ? await externalCutoverDigest(env, id) : null;
   const heldWork = holdSchema ? await listHeldWork(env, id) : [];
-  const pendingReview = holdSchema ? Number((await sql`
-    SELECT count(*)::int AS n FROM pending_confirmations p JOIN brands b ON b.id = p.brand_id
-    WHERE b.organization_id = ${id}::uuid AND p.status = 'pending'
-  `)[0] as { n: number }).n) : 0;
+  const pendingReviewRows = holdSchema
+    ? await sql`
+      SELECT count(*)::int AS n FROM pending_confirmations p JOIN brands b ON b.id = p.brand_id
+      WHERE b.organization_id = ${id}::uuid AND p.status = 'pending'
+    `
+    : [];
+  const pendingReview = holdSchema
+    ? Number((pendingReviewRows[0] as { n: number } | undefined)?.n ?? 0)
+    : 0;
   return {
     canManage: true as const,
     organization: { id, slug: org.organizationSlug, name: org.organizationName },

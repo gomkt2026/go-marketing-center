@@ -17,6 +17,8 @@ const PLATFORM: Record<string, string> = { facebook: 'Facebook', instagram: 'Ins
 const DRAFT_MIN = 30;
 const PAGE_SIZE = 5;
 
+/** 傳訊息只需要 token。排程 worker 不收 webhook，沒有 secret 也要能通知 */
+const canPush = (env: Env) => Boolean(env.LINE_OPS_CHANNEL_ACCESS_TOKEN);
 export const lineConfigured = (env: Env) => Boolean(env.LINE_OPS_CHANNEL_SECRET && env.LINE_OPS_CHANNEL_ACCESS_TOKEN);
 
 // ---- 額度 ------------------------------------------------------------------
@@ -25,7 +27,7 @@ export interface LineQuota { limit: number | null; used: number; remaining: numb
 
 /** 官方帳號本月額度。查不到就回 null，不擋送出。 */
 export async function lineQuota(env: Env, fresh = false): Promise<LineQuota | null> {
-  if (!lineConfigured(env)) return null;
+  if (!canPush(env)) return null;
   const key = 'line-ops:quota';
   if (!fresh) {
     const hit = await env.CACHE?.get(key, 'json').catch(() => null) as LineQuota | null;
@@ -109,7 +111,7 @@ const text = (value: string, quick?: unknown[]) => ({
 
 /** 測試通知：不建立稿件，也沒有任何按鈕。 */
 export async function testLineNotice(env: Env, userId: string, scope: string): Promise<{ ok: boolean; error?: string }> {
-  if (!lineConfigured(env)) return { ok: false, error: 'LINE 官方帳號還沒設定' };
+  if (!canPush(env)) return { ok: false, error: 'LINE 官方帳號還沒設定' };
   const to = await lineIdOf(env, userId);
   if (!to) return { ok: false, error: '還沒綁定 LINE' };
   if (!(await isFriend(env, to))) return { ok: false, error: '已封鎖 GO 行銷機器人，請解除封鎖後再試' };
@@ -130,7 +132,7 @@ export async function deliverLineNotice(env: Env, ai: BrandAi, notice: LineNotic
   const primary = notice.version_key.endsWith('@line:primary');
   const org = ai.org;
   if (!org) return { cancel: '品牌沒有組織' };
-  if (!lineConfigured(env)) return { error: 'LINE 官方帳號還沒設定', giveUp: true };
+  if (!canPush(env)) return { error: 'LINE 官方帳號還沒設定', giveUp: true };
 
   let userId = notice.recipient_user_id;
   if (primary) {

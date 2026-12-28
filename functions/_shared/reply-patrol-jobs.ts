@@ -13,11 +13,9 @@ export async function recoverStuckPatrolTasks(env: Env): Promise<number> {
     UPDATE agent_tasks t
     SET status = 'failed', completed_at = now(), updated_at = now(),
         step = coalesce(t.step, '') || ' [海巡掃描逾時釋放]'
-    FROM brand_agent_connectors c
-    WHERE t.connector_id = c.id
-      AND t.kind = 'reply' AND t.status IN ('queued', 'claimed', 'in_progress')
+    WHERE t.kind = 'reply' AND t.status IN ('queued', 'claimed', 'in_progress')
       AND (t.instruction LIKE '%Threads 熱門回覆%' OR t.instruction LIKE '%海巡%')
-      AND t.updated_at < now() - make_interval(mins => GREATEST(5, LEAST(c.claim_timeout_min, 720)))
+      AND t.updated_at < now() - make_interval(mins => GREATEST(5, LEAST(coalesce((SELECT c.claim_timeout_min FROM brand_agent_connectors c WHERE c.id = t.connector_id), 60), 720)))
     RETURNING t.id
   `;
   return rows.length;
@@ -53,7 +51,7 @@ export async function dispatchDueApprovedReplies(env: Env): Promise<number> {
   const sql = getSql(env);
   const rows = await sql`
     SELECT id, brand_id FROM threads_reply_targets
-    WHERE status = 'approved' AND reply_text IS NOT NULL
+    WHERE brand_id IN (SELECT id FROM brands WHERE patrol_enabled AND is_active) AND status = 'approved' AND reply_text IS NOT NULL
       AND approved_at IS NOT NULL AND approved_at >= ${since.toISOString()}::timestamptz
       AND approved_at > now() - interval '48 hours'
     ORDER BY approved_at ASC
@@ -75,6 +73,8 @@ export async function expireOldApprovedReplies(env: Env): Promise<number> {
         handoff_detail = '核准後超過 48 小時仍未發送，已過期',
         updated_at = now()
     WHERE status = 'approved' AND approved_at IS NOT NULL
+      -- 海巡關閉期間先保留
+      AND brand_id IN (SELECT id FROM brands WHERE patrol_enabled)
       AND approved_at < now() - interval '48 hours'
     RETURNING id, brand_id, target_username, target_text, reply_text, target_permalink
   ` as Array<Record<string, string | null>>;

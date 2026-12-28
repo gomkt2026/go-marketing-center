@@ -1,7 +1,7 @@
 import type { Env } from './env';
 import { getSql } from './db';
 import type { McpPrincipal } from './mcp-auth';
-import { createBrandAgentKey } from './mcp-auth';
+import { assignProduction, productionStopped, resolveBrandAi, UPLOAD_VIDEO_HINT } from './org-ai-settings';
 import {
   answerFromDocs,
   loadPublishedDocsForRole,
@@ -30,6 +30,8 @@ export type AgentKind = 'muse' | 'grokbot';
 export type TaskKind = 'instruction' | 'post' | 'draft' | 'reply' | 'card' | 'video' | 'review';
 export const TASK_KINDS: TaskKind[] = ['instruction', 'post', 'draft', 'reply', 'card', 'video', 'review'];
 export type ReplyPolicy = 'review_all' | 'review_risky' | 'auto';
+
+const VALID_PLATFORMS = ['threads', 'facebook', 'instagram'];
 
 export const AGENT_LABEL: Record<AgentKind, string> = { muse: 'Muse', grokbot: 'Grokbot' };
 
@@ -112,184 +114,9 @@ export async function getConnector(env: Env, connectorId: string): Promise<Agent
   return rows[0] ? mapConnector(rows[0] as Record<string, unknown>) : null;
 }
 
-export interface ConnectorInput {
-  agent: AgentKind;
-  label?: string | null;
-  externalAgentId?: string | null;
-  canPost?: boolean;
-  canDraft?: boolean;
-  canReply?: boolean;
-  canPatrol?: boolean;
-  platforms?: string[];
-  monthlyPostQuota?: number;
-  priority?: number;
-  claimTimeoutMin?: number;
-  replyPolicy?: ReplyPolicy;
-  enabled?: boolean;
-  paused?: boolean;
-}
-
-const VALID_PLATFORMS = ['threads', 'facebook', 'instagram'];
-
-export async function saveConnector(env: Env, brandId: string, input: ConnectorInput): Promise<AgentConnector> {
-  await ensureMusePatrolSchema(env);
-  const sql = getSql(env);
-  const existingRows = await sql`
-    SELECT * FROM brand_agent_connectors WHERE brand_id = ${brandId}::uuid AND agent = ${input.agent} LIMIT 1
-  `;
-  const existing = existingRows[0] as Record<string, unknown> | undefined;
-  const platforms = (input.platforms ?? (existing?.platforms as string[] | undefined) ?? VALID_PLATFORMS)
-    .filter((p) => VALID_PLATFORMS.includes(p));
-  const policy: ReplyPolicy = input.replyPolicy && ['review_all', 'review_risky', 'auto'].includes(input.replyPolicy)
-    ? input.replyPolicy
-    : ((existing?.reply_policy as ReplyPolicy | undefined) ?? 'review_all');
-  const canPost = false;
-  const canDraft = input.canDraft ?? (existing ? Boolean(existing.can_draft) : input.agent === 'grokbot');
-  const canReply = input.canReply ?? (existing ? Boolean(existing.can_reply) : false);
-  const canPatrol = input.canPatrol ?? (existing ? Boolean(existing.can_patrol) : false);
-  const rows = await sql`
-    INSERT INTO brand_agent_connectors (
-      brand_id, agent, label, external_agent_id, can_post, can_draft, can_reply, can_patrol,
-      platforms, monthly_post_quota, priority, claim_timeout_min, reply_policy, enabled, paused
-    ) VALUES (
-      ${brandId}::uuid, ${input.agent}, ${input.label?.trim() || (existing?.label as string | null) || null}, ${input.externalAgentId?.trim() || (existing?.external_agent_id as string | null) || null},
-      ${canPost}, ${canDraft}, ${canReply}, ${canPatrol},
-      ${platforms}::text[], ${Math.max(0, Math.round(input.monthlyPostQuota ?? Number(existing?.monthly_post_quota ?? 0)))},
-      ${Math.max(1, Math.min(99, Math.round(input.priority ?? Number(existing?.priority ?? 10))))},
-      ${Math.max(5, Math.min(720, Math.round(input.claimTimeoutMin ?? Number(existing?.claim_timeout_min ?? 30))))},
-      ${policy}, ${input.enabled ?? (existing ? Boolean(existing.enabled) : true)}, ${input.paused ?? (existing ? Boolean(existing.paused) : false)}
-    )
-    ON CONFLICT (brand_id, agent) DO UPDATE SET
-      label = EXCLUDED.label,
-      external_agent_id = EXCLUDED.external_agent_id,
-      can_post = EXCLUDED.can_post,
-      can_draft = EXCLUDED.can_draft,
-      can_reply = EXCLUDED.can_reply,
-      can_patrol = EXCLUDED.can_patrol,
-      platforms = EXCLUDED.platforms,
-      monthly_post_quota = EXCLUDED.monthly_post_quota,
-      priority = EXCLUDED.priority,
-      claim_timeout_min = EXCLUDED.claim_timeout_min,
-      reply_policy = EXCLUDED.reply_policy,
-      enabled = EXCLUDED.enabled,
-      paused = EXCLUDED.paused,
-      updated_at = now()
-    RETURNING id
-  `;
-  const id = (rows[0] as { id: string }).id;
-  return (await getConnector(env, id))!;
-}
-
 export async function setConnectorPaused(env: Env, connectorId: string, paused: boolean): Promise<void> {
   const sql = getSql(env);
   await sql`UPDATE brand_agent_connectors SET paused = ${paused}, updated_at = now() WHERE id = ${connectorId}::uuid`;
-}
-
-export async function deleteConnector(env: Env, brandId: string, connectorId: string): Promise<void> {
-  const sql = getSql(env);
-  const rows = await sql`
-    DELETE FROM brand_agent_connectors WHERE id = ${connectorId}::uuid AND brand_id = ${brandId}::uuid
-    RETURNING mcp_key_id
-  `;
-  const keyId = (rows[0] as { mcp_key_id: string | null } | undefined)?.mcp_key_id;
-  if (keyId) await sql`UPDATE mcp_api_keys SET revoked_at = now() WHERE id = ${keyId}::uuid`;
-  await sql`
-    UPDATE publishing_jobs SET provider = 'go_direct', connector_id = NULL, assigned_at = NULL
-    WHERE connector_id IS NULL AND provider <> 'go_direct' AND status = 'scheduled'
-  `;
-}
-
-/** 重發金鑰會撤銷舊的，避免同一個 Agent 有兩把鑰匙。 */
-export async function issueConnectorKey(
-  env: Env,
-  userId: string,
-  brand: { id: string; slug: string; name: string },
-  connector: AgentConnector,
-): Promise<string> {
-  const sql = getSql(env);
-  await sql`
-    UPDATE mcp_api_keys SET revoked_at = now()
-    WHERE id = (SELECT mcp_key_id FROM brand_agent_connectors WHERE id = ${connector.id}::uuid)
-      AND revoked_at IS NULL
-  `;
-  const { token, key } = await createBrandAgentKey(env, userId, brand.id, connector.agent, `${brand.name} ${AGENT_LABEL[connector.agent]}`);
-  await sql`UPDATE brand_agent_connectors SET mcp_key_id = ${key.id}::uuid, updated_at = now() WHERE id = ${connector.id}::uuid`;
-  return token;
-}
-
-function connectorAbilityLines(connector: AgentConnector): string[] {
-  return [
-    connector.canPost ? '代發 GO 排好的貼文（list_ready_posts → claim_post → report_publish_result）' : '',
-    connector.canDraft ? '把寫好的稿送到 GO 待確認（submit_pending_post），使用者核准後再 decide_pending' : '',
-    connector.canDraft ? '交稿給 GO 審核（submit_draft）' : '',
-    connector.canDraft ? '看品牌行程並提建議（get_schedule → suggest_schedule_item）。使用者採用並交給你的，get_schedule 會標 canClaim：claim_schedule_item 領取，做好用 submit_pending_post 帶 schedule_item_id 交回同一篇，做不了就 release_schedule_item' : '',
-    connector.canReply ? '回覆留言與私訊（answer_customer，必要時 create_ticket）' : '',
-    connector.canPatrol
-      ? 'Threads 海巡：get_threads_reply_brief → 你到 Threads 搜文 → submit_threads_reply_candidates 送 GO。核准後 GO 會通知海巡專員，用這個品牌的 Threads 帳號回覆，再 report_threads_reply 回報連結或失敗原因。不要自己改內容，同一則只發一次。'
-      : '',
-    '接 GO 主控台派的任務（list_tasks → claim_task → report_progress / report_asset）',
-    '做圖卡與短影音：kind 是 card 或 video 的任務，claim_task 會給 brief（品牌色、Logo、產圖風格、貼文內文），照 brief 做，交件用 report_asset，再 report_progress status=needs_review',
-  ].filter(Boolean);
-}
-
-export function buildAgentSystemInstructions(brand: { name: string }, connector: AgentConnector): string {
-  const abilities = connectorAbilityLines(connector);
-  return [
-    `你是「${brand.name}」的社群小編，透過 go-marketing MCP 和 GO 行銷中心協作。`,
-    '- 開工先呼叫 get_brand_context 讀品牌語氣，不要自己編品牌資料、數字或優惠。',
-    ...abilities.map((a) => `- ${a}`),
-    '- 每做完一步就 report_progress，讓 GO 主控台看得到進度。',
-    connector.canReply ? '- 回覆客人一律先呼叫 answer_customer；回傳 action=hold 時不要自己回覆，等 GO 確認。' : '',
-    connector.canPatrol ? '- 收到 reply_send 後，用這個品牌的 Threads 帳號回覆原文，不要改已核准內容。完成後 report_threads_reply。同一則只發一次。' : '',
-    '- 你不可自己決定發不發，一定要先問品牌主。',
-    '- 使用者可在你這邊或 GO 待確認核准。同一篇只確認一次。',
-    '- 核准後把預定發布時間告訴使用者。要取消就呼叫 cancel_scheduled_post。',
-    '- 發完文一定要 report_publish_result，之後每天回報一次 report_metrics。',
-  ].filter(Boolean).join('\n');
-}
-
-export interface ConnectorSetupGuide {
-  mcpUrl: string;
-  mcpSteps: string[];
-  systemInstructions: string;
-}
-
-export function buildConnectorSetupGuide(
-  origin: string,
-  brand: { name: string },
-  connector: AgentConnector,
-): ConnectorSetupGuide {
-  const agentLabel = AGENT_LABEL[connector.agent];
-  const mcpUrl = `${origin}/mcp`;
-  const mcpSteps = [
-    `在 ${agentLabel} 裡新增 MCP 伺服器（遠端 HTTP／自訂連接器都可以，名稱隨意，例如 go-marketing）。`,
-    `伺服器網址貼：${mcpUrl}`,
-    '自訂 HTTP 標頭新增一組：名稱填 x-api-key（全小寫、中間是連字號），值貼下方「API 金鑰」的整串字（以 gmc_ 開頭，請完整複製，不要只貼前幾個字，也不要加引號或空格）。',
-    `請在 ${agentLabel} 裡說：「請呼叫 GO 的 ping_go。」成功後，這裡狀態會從「等待第一次連線」變成「已連線」。`,
-    '把下方「系統指示」整段貼到 Agent 的角色說明或 instructions。',
-  ];
-  return { mcpUrl, mcpSteps, systemInstructions: buildAgentSystemInstructions(brand, connector) };
-}
-
-/** 純文字備份（給需要整包存檔的人）；畫面上請用 buildConnectorSetupGuide。 */
-export function buildConfigPack(origin: string, brand: { slug: string; name: string }, connector: AgentConnector, token: string | null): string {
-  const guide = buildConnectorSetupGuide(origin, brand, connector);
-  const tokenText = token ?? '<請到「連接我的 AI」重新產生金鑰>';
-  return [
-    `# ${brand.name} × ${AGENT_LABEL[connector.agent]} 連線設定`,
-    '',
-    '## MCP 怎麼填',
-    ...guide.mcpSteps.map((step, index) => `${index + 1}. ${step}`),
-    '',
-    '## API 金鑰',
-    tokenText,
-    '',
-    '## 系統指示（貼到 Agent instructions）',
-    guide.systemInstructions,
-    '',
-    '## 測試',
-    '設定好後請 Agent 呼叫 ping_go，「連接我的 AI」顯示「已連線」即完成。',
-  ].join('\n');
 }
 
 // ============================================================================
@@ -813,7 +640,7 @@ function num(value: unknown): number {
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : 0;
 }
 
-async function logEvent(env: Env, params: {
+export async function logEvent(env: Env, params: {
   brandId: string;
   connectorId: string | null;
   agent: string;
@@ -921,7 +748,7 @@ export async function callAgentTool(
 ): Promise<AgentToolOutcome> {
   const brandSlug = principal.brandSlug;
   if (!principal.brandId || !brandSlug) {
-    return { ok: false, brandSlug: null, payload: { error: '這支工具要用品牌 Agent 金鑰（到「連接我的 AI」的進階區產生）。' } };
+    return { ok: false, brandSlug: null, payload: { error: '這把金鑰不能使用這個工具。' } };
   }
   const brandId = principal.brandId;
   const connector = principal.connectorId ? await getConnector(env, principal.connectorId) : null;
@@ -1559,11 +1386,12 @@ export async function callAgentTool(
     if (!task) return { ok: false, brandSlug, payload: { error: '找不到這個任務' } };
     const isMedia = task.kind === 'card' || task.kind === 'video';
     const brief = isMedia ? await buildMediaBrief(env, brandId, task.kind as 'card' | 'video', task.content_id) : undefined;
-    if (task.status !== 'queued') return { ok: true, brandSlug, payload: { summary: `任務狀態是 ${task.status}`, brief } };
-    await sql`
+    const claimed = await sql`
       UPDATE agent_tasks SET status = 'claimed', connector_id = ${connector.id}::uuid, claimed_at = now(), updated_at = now()
-      WHERE id = ${task.id}::uuid
+      WHERE id = ${task.id}::uuid AND status = 'queued' AND agent = ${agent}
+      RETURNING id
     `;
+    if (!claimed.length) return { ok: false, brandSlug, payload: { error: `這個任務已被領取或已結束（${task.status}），請停止` } };
     await logEvent(env, { brandId, connectorId: connector.id, agent, taskId: task.id, type: 'progress', status: 'claimed', message: '已領取任務' });
     return { ok: true, brandSlug, payload: { summary: isMedia ? '已領取，照 brief 做' : '已領取，開始做吧', brief } };
   }
@@ -1647,14 +1475,13 @@ export async function callAgentTool(
 // ============================================================================
 
 export async function agentOverview(env: Env, brandIds: string[]) {
-  if (!brandIds.length) return { brands: [], connectors: [] };
+  if (!brandIds.length) return { brands: [] };
   const sql = getSql(env);
-  const [brands, connectors, stats] = await Promise.all([
+  const [brands, stats] = await Promise.all([
     sql`
       SELECT id, slug, name, primary_color, automation_mode, interview_completed_at
       FROM brands WHERE id = ANY(${brandIds}::uuid[]) ORDER BY name
     `,
-    listConnectors(env, brandIds),
     sql`
       SELECT b.id AS brand_id,
         (SELECT count(*)::int FROM agent_inbox i WHERE i.brand_id = b.id AND i.status IN ('open', 'draft_ready')) AS inbox_open,
@@ -1669,11 +1496,21 @@ export async function agentOverview(env: Env, brandIds: string[]) {
       FROM brands b WHERE b.id = ANY(${brandIds}::uuid[])
     `,
   ]);
+  const ais = new Map<string, Awaited<ReturnType<typeof resolveBrandAi>>>();
+  for (const id of brandIds) ais.set(id, await resolveBrandAi(env, id));
   const statMap = new Map((stats as Record<string, unknown>[]).map((s) => [String(s.brand_id), s]));
   return {
     brands: (brands as Record<string, unknown>[]).map((b) => {
       const s = statMap.get(String(b.id)) ?? {};
+      const ai = ais.get(String(b.id));
+      const org = ai?.org;
       return {
+        ai: {
+          organizationId: org?.organizationId ?? null, organizationName: org?.organizationName ?? null, status: org?.status ?? null, mode: org?.mode ?? null,
+          producer: !org ? null : org.status !== 'active' ? '沿用原本設定' : org.mode === 'go' ? 'Go' : org.bots.produce?.name ?? null,
+          videoProducer: !org || org.status !== 'active' ? null : org.mode === 'go' ? '使用者上傳' : (org.bots.video ?? org.bots.produce)?.name ?? null,
+          stopped: productionStopped(ai ?? null),
+        },
         id: String(b.id),
         slug: String(b.slug),
         name: String(b.name),
@@ -1689,7 +1526,6 @@ export async function agentOverview(env: Env, brandIds: string[]) {
         failed7d: Number((s as Record<string, unknown>).failed_7d ?? 0),
       };
     }),
-    connectors,
   };
 }
 
@@ -1820,6 +1656,7 @@ export async function listTasks(env: Env, brandIds: string[]) {
     brandSlug: String(t.brand_slug),
     brandName: String(t.brand_name),
     agent: String(t.agent),
+    assigneeName: (t.assignee_name as string | null) ?? null,
     kind: String(t.kind),
     title: (t.title as string | null) ?? null,
     instruction: String(t.instruction),
@@ -1864,24 +1701,86 @@ export async function listRecentEvents(env: Env, brandIds: string[], limit = 60)
   }));
 }
 
+/** 圖文任務交給 Go：放進行程最近的空檔，Go 照組織設定製作後送審。 */
+export async function createGoTask(env: Env, brandId: string, params: { kind: TaskKind; title?: string | null; instruction: string; createdBy?: string | null }): Promise<string | null> {
+  const { adoptPlanItems, createPlanItem, loadTaken, nearestFree, reassignPlanItem } = await import('./plan-items');
+  const DAY = 86_400_000;
+  const platforms = ['facebook', 'instagram', 'threads'] as Array<'facebook' | 'instagram' | 'threads'>;
+  const taken = await loadTaken(env, brandId, new Date().toISOString(), new Date(Date.now() + 15 * DAY).toISOString());
+  let at: string | null = null;
+  for (let day = 1; day <= 14 && !at; day += 1) {
+    const local = Math.floor((Date.now() + 8 * 3600_000) / DAY + day) * DAY;
+    at = nearestFree(taken, new Date(local + 12 * 3600_000).toISOString(), platforms);
+  }
+  if (!at) return '最近兩週的行程都滿了，請先到行程調整';
+  const made = await createPlanItem(env, brandId, {
+    title: params.title?.trim() || params.instruction.trim().split('\n')[0].slice(0, 60), note: params.instruction.trim().slice(0, 1000),
+    at, platforms, format: 'image', origin: 'manual', actor: params.createdBy ? `user:${params.createdBy}` : 'go', force: true,
+  });
+  if (!made.ok) return made.error;
+  const org = (await resolveBrandAi(env, brandId))?.org;
+  if (!(org?.status === 'active' && org.mode === 'go')) {
+    // 組織平常不是由 Go 製作，管理者指定這一件交給 Go
+    const moved = await reassignPlanItem(env, brandId, made.item.id, { mode: 'go' }, true);
+    return moved.ok ? null : moved.error;
+  }
+  const result = await adoptPlanItems(env, brandId, { ids: [made.item.id] });
+  return result.adopted.length ? null : '已放進行程，但還沒開始製作，請到行程查看原因';
+}
+
 export async function createTasks(env: Env, params: {
   brandIds: string[];
-  agent: AgentKind;
+  /** 只有還沒轉換的組織會用到 */
+  agent?: AgentKind;
   kind: TaskKind;
   title?: string | null;
   instruction: string;
   contentId?: string | null;
   createdBy?: string | null;
-}): Promise<{ created: number; skipped: string[] }> {
+}): Promise<{ created: number; skipped: string[]; byGo: number }> {
   const sql = getSql(env);
   const connectors = await sql`
     SELECT c.id, c.brand_id, b.name FROM brand_agent_connectors c JOIN brands b ON b.id = c.brand_id
-    WHERE c.brand_id = ANY(${params.brandIds}::uuid[]) AND c.agent = ${params.agent} AND c.enabled
+    WHERE c.brand_id = ANY(${params.brandIds}::uuid[]) AND c.agent = ${params.agent ?? 'grokbot'} AND c.enabled
   ` as { id: string; brand_id: string; name: string }[];
   const byBrand = new Map(connectors.map((c) => [c.brand_id, c]));
   const skipped: string[] = [];
   let created = 0;
+  let byGo = 0;
   for (const brandId of params.brandIds) {
+    const ai = await resolveBrandAi(env, brandId);
+    if (!ai) continue;
+    const stopped = productionStopped(ai);
+    if (stopped) {
+      skipped.push(`${ai.brandName}（${stopped}）`);
+      continue;
+    }
+    if (ai.org?.status === 'active') {
+      const target = assignProduction(ai, params.kind === 'video' ? 'video' : 'image');
+      if (!target.ok) {
+        skipped.push(`${ai.brandName}（${target.needsUpload ? UPLOAD_VIDEO_HINT : target.error}）`);
+        continue;
+      }
+      if (target.mode === 'go') {
+        const problem = await createGoTask(env, brandId, params);
+        if (problem) skipped.push(`${ai.brandName}（${problem}）`);
+        else { created += 1; byGo += 1; }
+        continue;
+      }
+      const rows = await sql`
+        INSERT INTO agent_tasks (brand_id, agent, kind, title, instruction, content_id, created_by, production_mode, assignee_id, assignee_name)
+        VALUES (${brandId}::uuid, 'external', ${params.kind}, ${params.title?.trim() || null}, ${params.instruction.trim()},
+                ${params.contentId ?? null}, ${params.createdBy ?? null}, 'external', ${target.botId}::uuid, ${target.botName})
+        RETURNING id
+      `;
+      const { notifyAgentTask } = await import('./bot-notify');
+      await notifyAgentTask(env, brandId, {
+        taskId: (rows[0] as { id: string }).id, kind: params.kind, instruction: params.instruction.trim(),
+        title: params.title?.trim() || params.instruction.trim().slice(0, 80),
+      }).catch((e) => console.error('[tasks] 通知失敗', e));
+      created += 1;
+      continue;
+    }
     const connector = byBrand.get(brandId);
     if (!connector) {
       const name = await sql`SELECT name FROM brands WHERE id = ${brandId}::uuid`;
@@ -1890,7 +1789,7 @@ export async function createTasks(env: Env, params: {
     }
     const inserted = await sql`
       INSERT INTO agent_tasks (brand_id, connector_id, agent, kind, title, instruction, content_id, created_by)
-      VALUES (${brandId}::uuid, ${connector.id}::uuid, ${params.agent}, ${params.kind},
+      VALUES (${brandId}::uuid, ${connector.id}::uuid, ${params.agent ?? 'grokbot'}, ${params.kind},
               ${params.title?.trim() || null}, ${params.instruction.trim()}, ${params.contentId ?? null}, ${params.createdBy ?? null})
       RETURNING id, created_at
     `;
@@ -1906,7 +1805,7 @@ export async function createTasks(env: Env, params: {
     }
     created += 1;
   }
-  return { created, skipped };
+  return { created, skipped, byGo };
 }
 
 export async function updateTaskStatus(env: Env, brandIds: string[], taskId: string, status: 'cancelled' | 'done' | 'queued') {
@@ -1947,8 +1846,11 @@ export async function callPatrolOrgTool(
   if (name === 'list_patrol_brands') {
     const rows = await sql`
       SELECT b.slug, b.name, coalesce(b.patrol_search_driver, 'agent') AS patrol_search_driver,
-             a.patrol_times, a.patrol_keywords, a.account_name AS threads_username
+             a.patrol_times, a.patrol_keywords, a.account_name AS threads_username,
+             b.patrol_enabled, coalesce(a.paused, false) AS paused,
+             o.slug AS organization, o.name AS organization_name
       FROM brands b
+      JOIN organizations o ON o.id = b.organization_id
       LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
       WHERE b.organization_id = ${principal.organizationId}::uuid AND b.is_active = true
       ORDER BY b.name
@@ -1958,7 +1860,7 @@ export async function callPatrolOrgTool(
       brandSlug: null,
       payload: {
         brands: rows,
-        summary: `組織內 ${rows.length} 個品牌`,
+        summary: `組織內 ${rows.length} 個品牌。只處理 patrol_enabled=true 而且 paused=false 的品牌`,
       },
     };
   }
@@ -1981,11 +1883,22 @@ export async function callPatrolOrgTool(
     const brand = await sql`SELECT name, slug FROM brands WHERE id = ${brandId}::uuid`;
     const row = brand[0] as { name: string; slug: string } | undefined;
     if (!row) return { ok: false, brandSlug, payload: { error: '找不到品牌' } };
+    const state = (await sql`
+      SELECT b.patrol_enabled, coalesce(a.paused, false) AS paused, o.slug AS organization
+      FROM brands b JOIN organizations o ON o.id = b.organization_id
+      LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
+      WHERE b.id = ${brandId}::uuid
+    `)[0] as { patrol_enabled: boolean; paused: boolean; organization: string };
     const brief = await buildMuseReplyBrief(env, brandId, row.slug, row.name);
-    return { ok: true, brandSlug, payload: { summary: `24h 還可發 ${brief.slotsRemaining24h} 則`, brief } };
+    return {
+      ok: true, brandSlug,
+      payload: { summary: !state.patrol_enabled ? '這個品牌的海巡已關閉，不要搜尋' : state.paused ? '這個帳號已暫停，不要搜尋或發送' : `24h 還可發 ${brief.slotsRemaining24h} 則`, ...state, brief },
+    };
   }
 
   if (name === 'submit_threads_reply_candidates') {
+    const { brandPatrolEnabled, PATROL_OFF } = await import('./threads-muse-replies');
+    if (!(await brandPatrolEnabled(env, brandId))) return { ok: false, brandSlug, payload: { error: PATROL_OFF } };
     const { ingestMuseReplyCandidates } = await import('./threads-muse-replies');
     const raw = Array.isArray(args.candidates) ? args.candidates : [];
     const candidates = raw.map((c) => {

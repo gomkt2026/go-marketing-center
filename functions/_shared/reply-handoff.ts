@@ -123,7 +123,7 @@ export async function handoffApprovedReply(
       `;
       return { ok: true, detail: d, status: 'approved' };
     }
-    if (guard.includes('暫停') || guard.includes('停止海巡')) {
+    if (guard.includes('暫停') || guard.includes('停止海巡') || guard.includes('海巡已關閉')) {
       const d = guard;
       await sql`UPDATE threads_reply_targets SET status = 'approved', handoff_detail = ${d}, updated_at = now() WHERE id = ${row.id}::uuid`;
       return { ok: true, detail: d, status: 'approved' };
@@ -204,8 +204,7 @@ export async function handoffApprovedReply(
 
 async function brandPatrolBotConfigured(env: Env, brandId: string): Promise<boolean> {
   const { brandPatrolBot } = await import('./bot-notify');
-  const bot = await brandPatrolBot(env, brandId);
-  return Boolean(bot.hasUrl && bot.hasAuth);
+  return Boolean(await brandPatrolBot(env, brandId));
 }
 
 export async function claimReplyForPatrol(

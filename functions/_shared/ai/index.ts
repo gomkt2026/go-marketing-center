@@ -2,7 +2,7 @@ import type { Env } from '../env';
 import { getSql } from '../db';
 import { claudeChatJson } from '../claude';
 import { chatCompleteJson, type ChatMessage } from '../openai';
-import { AI_PURPOSES, DEFAULT_PURPOSE_MODEL, catalogEntry, type AiPurpose } from './models';
+import { AI_PURPOSES, DEFAULT_PURPOSE_MODEL, catalogEntry, imageCatalogEntry, isImagePurpose, type AiPurpose } from './models';
 
 let schemaReady = false;
 
@@ -42,8 +42,8 @@ export async function saveAiSetting(
   model: string,
   userId?: string,
 ): Promise<{ purpose: AiPurpose; provider: string; model: string }> {
-  const entry = catalogEntry(model);
-  if (!entry) throw new Error('不支援這個模型');
+  const entry = isImagePurpose(purpose) ? imageCatalogEntry(model) : catalogEntry(model);
+  if (!entry) throw new Error(isImagePurpose(purpose) ? '這個用途要選產圖模型' : '這個用途要選文字模型');
   await ensureAiSettings(env);
   const sql = getSql(env);
   await sql`
@@ -87,6 +87,15 @@ export async function aiChatJson<T>(
 }
 
 export async function testAiModel(env: Env, model: string): Promise<{ ok: boolean; detail: string }> {
+  const image = imageCatalogEntry(model);
+  if (image) {
+    if (!env.OPENAI_API_KEY) return { ok: false, detail: '尚未設定 OPENAI_API_KEY' };
+    // 只確認帳號用得到這個模型，不真的產圖，免得花錢
+    const res = await fetch(`https://api.openai.com/v1/models/${image.id}`, {
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}` }, signal: AbortSignal.timeout(20_000),
+    }).catch(() => null);
+    return res?.ok ? { ok: true, detail: `${image.label} 可使用` } : { ok: false, detail: `${image.label} 目前不能用（${res?.status ?? '連不上'}）` };
+  }
   const entry = catalogEntry(model);
   if (!entry) return { ok: false, detail: '不支援這個模型' };
   try {
@@ -101,6 +110,7 @@ export async function testAiModel(env: Env, model: string): Promise<{ ok: boolea
     } else {
       if (!env.OPENAI_API_KEY) return { ok: false, detail: '尚未設定 OPENAI_API_KEY' };
       await chatCompleteJson(env, {
+        model: entry.id,
         maxTokens: 40,
         timeoutMs: 20_000,
         messages: [{ role: 'user', content: '只回 JSON：{"ok":true}' }],

@@ -32,8 +32,11 @@ export interface Brand {
   hasIngestKey?: boolean;
   currentVersionId: string;
   versionNumber?: number | null;
+  organizationId?: string | null;
   organizationName?: string | null;
   organizationSlug?: string | null;
+  /** 簡易版組織沒開海巡時，選單收起海巡 */
+  hidePatrol?: boolean;
 }
 
 export interface BrandKnowledgeChange {
@@ -915,6 +918,9 @@ export interface PlanEntry {
   error: string | null;
   feedback: string | null;
   body: string | null;
+  media: Array<{ url: string; kind?: string }>;
+  assigneeId: string | null;
+  assigneeName: string | null;
 }
 
 /**

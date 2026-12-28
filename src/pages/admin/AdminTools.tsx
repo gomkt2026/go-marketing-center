@@ -5,7 +5,8 @@ const GROUPS: { title: string; items: { to: string; label: string; hint: string 
   {
     title: '帳號與系統',
     items: [
-      { to: '/settings?tab=brands', label: '新增品牌', hint: '建立品牌，或看現有品牌' },
+      { to: '/settings?tab=brands', label: '新增組織和品牌', hint: '建立組織、品牌，或看現有品牌' },
+      { to: '/settings/org-ai', label: '組織 AI 設定', hint: '各組織由誰製作、在哪裡審核' },
       { to: '/settings?tab=accounts', label: '品牌帳號', hint: '誰可以登入哪個品牌' },
       { to: '/settings?tab=orgs', label: '組織成員', hint: '組織裡有哪些人' },
       { to: '/settings/usage', label: 'AI 費用', hint: '各品牌用掉多少 Token' },

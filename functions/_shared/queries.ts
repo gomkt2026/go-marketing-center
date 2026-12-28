@@ -22,6 +22,8 @@ export interface DbBrand {
   organizationId?: string | null;
   organizationName?: string | null;
   organizationSlug?: string | null;
+  /** 簡易版組織、而且整個組織都沒開海巡時，選單收起海巡 */
+  hidePatrol?: boolean;
 }
 
 const FALLBACK_LOGOS: Record<string, string> = {
@@ -55,8 +57,11 @@ async function selectActiveBrands(env: Env) {
            b.website_url, b.website_note, b.current_version_id, v.version_number,
            b.blog_base_url, b.ingest_base_url,
            (b.ingest_key_enc IS NOT NULL AND b.ingest_key_enc <> '') AS has_ingest_key,
-           b.organization_id, o.name AS organization_name, o.slug AS organization_slug
+           b.organization_id, o.name AS organization_name, o.slug AS organization_slug,
+           coalesce(s.migration_status = 'active' AND s.production_mode = 'go', false)
+             AND NOT EXISTS (SELECT 1 FROM brands p WHERE p.organization_id = b.organization_id AND p.is_active AND p.patrol_enabled) AS hide_patrol
     FROM brands b
+    LEFT JOIN organization_ai_settings s ON s.organization_id = b.organization_id
     LEFT JOIN brand_versions v ON v.id = b.current_version_id
     LEFT JOIN organizations o ON o.id = b.organization_id
     WHERE b.is_active = true

@@ -73,6 +73,12 @@ curl -b cookies.txt https://<host>/api/video-jobs/<id>/edit-pack -o edit-pack.js
 
 把 `edit-pack.json` 與來源音檔放到同一 `edit/` 後再渲染。
 
+## 交回 Go 待審
+
+- 組織用外部 AI 時：只用該組織的共用製作連線，不用個人金鑰或舊的品牌金鑰。收到影片行程就照 [通用內容製作 Skill](../go-content-produce/SKILL.md) 的「影片行程」交稿，領取和交稿都帶通知裡的 `assigneeId`
+- 組織用簡易版時：沒有外部連線，請使用者在 Go 的「剪短影音」頁上傳成品
+- 只送待審，不自行核准或發布
+
 ## 完成定義
 
 - `preview` 模式：存在可完整解碼的 `edit/preview.mp4`，長度約 28–32 秒

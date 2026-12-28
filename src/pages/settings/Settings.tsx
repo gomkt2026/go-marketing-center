@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link, Navigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -11,6 +11,8 @@ import { useMeta } from '@/context/MetaContext';
 import { useAuth } from '@/context/AuthContext';
 import { ROLE_LABELS, USER_ROLE_LABELS } from '@/lib/constants';
 import { api, ApiError, brandSettingsApi, orgApi, type Organization } from '@/lib/api';
+import { NextSteps } from '@/components/brand/NextSteps';
+import { LineBindBox } from './LineBindBox';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import type { User, UserRole } from '@/types';
 
@@ -144,7 +146,7 @@ export function NotificationSettings() {
   const { user } = useAuth();
   return (
     <div>
-      <PageHeader title="通知" subtitle="用 LINE 收待審和發布失敗的通知。" />
+      <PageHeader title="通知" subtitle="綁定你自己的 LINE，收待審和發布失敗的通知。" />
       <LineNotifyPanel />
       {(user?.role === 'super_admin' || user?.role === 'brand_manager') && (
         <div style={{ marginTop: 16 }}>
@@ -156,94 +158,19 @@ export function NotificationSettings() {
 }
 
 function LineNotifyPanel() {
-  const { data, loading, error, reload } = useAsyncData(() => api.lineBinding(), []);
-  const [code, setCode] = useState<string | null>(null);
-  const [expiresAt, setExpiresAt] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  async function createCode() {
-    setBusy(true);
-    setMessage(null);
-    try {
-      const res = await api.createLineBindCode();
-      setCode(res.code);
-      setExpiresAt(res.expiresAt);
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : '產生失敗');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function savePrefs(patch: { notifyReview?: boolean; notifyFailed?: boolean; unbind?: boolean }) {
-    setBusy(true);
-    setMessage(null);
-    try {
-      await api.updateLineBinding(patch);
-      if (patch.unbind) {
-        setCode(null);
-        setMessage('已解除綁定');
-      }
-      reload();
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : '更新失敗');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
-    <Card>
-      <strong style={{ display: 'block', marginBottom: 8 }}>GO 行銷機器人</strong>
-      <p style={{ fontSize: 13, lineHeight: 1.7, marginBottom: 12 }}>
-        加好友後，內部人員用綁定碼才能在私訊查資料。外包小編請把機器人拉進<strong>單一品牌工作群</strong>，管理員 @GO行銷機器人 後回「這個群綁定 Homigo」，之後這個群只看 Homigo。
-        群組裡<strong>只有被 @GO行銷機器人</strong>才會回話；一般對話、沒有 @ 的「今日發文」都不會插嘴。指定品牌前也不會回成效。
-      </p>
-      <p style={{ fontSize: 13, lineHeight: 1.7, marginBottom: 12, color: 'var(--color-text-muted)' }}>
-        LINE Official Account 後台請允許加入群組／多人聊天；Messaging API webhook 設成
-        <code>/api/webhooks/line/ops</code>。建議開啟「僅在被提及或被回覆時接收 webhook」，避免群組閒聊打進來。
-      </p>
-      {loading && <p style={{ fontSize: 13, color: 'var(--color-text-muted)', marginBottom: 12 }}>讀取綁定狀態…</p>}
-      {error && (
-        <p style={{ fontSize: 13, color: 'var(--color-danger)', marginBottom: 12 }}>
-          {error}{' '}
-          <button type="button" onClick={reload} style={{ textDecoration: 'underline', background: 'none', border: 0, cursor: 'pointer', color: 'inherit' }}>
-            重試
-          </button>
-        </p>
-      )}
-      {data && !data.configured && (
-        <p style={{ fontSize: 13, color: 'var(--color-danger)', marginBottom: 12 }}>伺服器尚未設定 Line 行銷 Bot 密鑰。</p>
-      )}
-      {data?.addFriendUrl && (
-        <a href={data.addFriendUrl} target="_blank" rel="noreferrer" style={{ fontSize: 13 }}>加好友 ↗</a>
-      )}
-      <div style={{ margin: '12px 0', fontSize: 13 }}>
-        {data?.bound
-          ? `已綁定 ${data.displayName ?? data.lineUserIdMasked}`
-          : loading ? '—' : '尚未綁定'}
-      </div>
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 }}>
-        <Button variant="primary" disabled={busy} onClick={createCode}>
-          {busy ? '處理中…' : '產生綁定碼'}
-        </Button>
-        {data?.bound && (
-          <Button variant="ghost" disabled={busy} onClick={() => savePrefs({ unbind: true })}>解除綁定</Button>
-        )}
-      </div>
-      {code && (
-        <p style={{ fontSize: 14, marginBottom: 12 }}>
-          加好友後傳 <strong>綁定 {code}</strong>
-          {expiresAt ? `（${new Date(expiresAt).toLocaleTimeString('zh-TW')} 前有效）` : ''}
-        </p>
-      )}
-      {data?.bound && (
-        <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
-          問答模式：私訊給已綁定的內部帳號；群組只有被 @GO行銷機器人 才會回。工作群只看綁定的那一個品牌。
-        </p>
-      )}
-      {message && <p style={{ fontSize: 13, marginTop: 10 }}>{message}</p>}
+    <Card className="settings-card">
+      <h2>我的 LINE</h2>
+      <p>綁定後，可以在 LINE 收待審稿、按核准或退回，也能問行程和成效。</p>
+      <LineBindBox />
+      <p className="muted">誰會收到通知：組織的審核者在 <Link to="/settings/org-ai">組織 AI 設定</Link> 選；只收單一品牌的人，在該品牌的「AI 與通知」加。</p>
+      <details className="fold">
+        <summary>把機器人拉進 LINE 群組<span>選用</span></summary>
+        <div className="fold-body">
+          <p>把 GO 行銷機器人拉進單一品牌的工作群，@GO行銷機器人 後回「這個群綁定 品牌名稱」。之後這個群只看那個品牌，而且只有被 @ 才會回話。群組不能核准或退回稿件。</p>
+          <p className="muted">LINE 官方帳號後台要允許加入群組，webhook 設成 <code>/api/webhooks/line/ops</code>。</p>
+        </div>
+      </details>
     </Card>
   );
 }
@@ -425,11 +352,15 @@ function BrandsOnboardPanel() {
   const [orgName, setOrgName] = useState('');
   const [orgSlug, setOrgSlug] = useState('');
   const [creatingOrg, setCreatingOrg] = useState(false);
+  const navigate = useNavigate();
 
   useEffect(() => {
     brandSettingsApi.organizations()
       .then(({ organizations: list }) => {
         setOrganizations(list);
+        // 從組織引導過來時，先帶好組織；只有一個就直接選
+        const wanted = new URLSearchParams(window.location.search).get('org');
+        setOrganizationId((id) => id || list.find((org) => org.id === wanted)?.id || (list.length === 1 ? list[0].id : ''));
       })
       .catch(() => undefined);
   }, []);
@@ -444,10 +375,7 @@ function BrandsOnboardPanel() {
     setCreatingOrg(true);
     try {
       const res = await orgApi.create({ name: orgName, slug: orgSlug || guessSlug(orgName) });
-      setOrganizations((list) => [...list, res.organization]);
-      setOrganizationId(res.organization.id);
-      setOrgName('');
-      setOrgSlug('');
+      navigate(`/settings/org-ai?org=${res.organization.id}`);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : '新增組織失敗');
     } finally {
@@ -539,7 +467,7 @@ function BrandsOnboardPanel() {
       <Card>
         <h3 style={{ fontSize: 15, marginBottom: 6 }}>新增組織</h3>
         <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 14, lineHeight: 1.7 }}>
-          先建立不屬於既有集團的新組織，再新增第一個品牌。組織管理者可以為自己的組織加品牌。
+          建立後會帶你選製作方式、設定審核，再新增第一個品牌。可以先離開，之後再回來完成。
         </p>
         <form onSubmit={(e) => void handleCreateOrg(e)} style={{ display: 'grid', gap: 12, maxWidth: 640, marginBottom: 8 }}>
           <div className="grid-2" style={{ gap: 12 }}>
@@ -563,8 +491,7 @@ function BrandsOnboardPanel() {
       <Card>
         <h3 style={{ fontSize: 15, marginBottom: 6 }}>新增品牌</h3>
         <p style={{ fontSize: 12, color: 'var(--color-text-muted)', marginBottom: 14, lineHeight: 1.7 }}>
-          建完會自動帶發文時段、小編 Agent 與 SEO 主題庫。接著跟 AI 品牌問答補齊資料，
-          再到「設定」連社群帳號和 AI。
+          建完只要做兩件事：跟 AI 做品牌問答，再接上 Buffer。AI 用組織的設定，不用另外接。
         </p>
         <form onSubmit={(e) => void handleSubmit(e)} style={{ display: 'grid', gap: 12, maxWidth: 640 }}>
           <div className="grid-2" style={{ gap: 12 }}>
@@ -632,6 +559,7 @@ function BrandsOnboardPanel() {
                 <option value="">請選擇組織</option>
                 {organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select>
+              {organizationId && <small style={{ fontWeight: 400 }}>這個品牌會使用{organizations.find((o) => o.id === organizationId)?.name}組織的 AI 設定。</small>}
             </label>
             <label style={labelStyle}>
               <span>文末聯絡方式（CTA）</span>
@@ -646,14 +574,14 @@ function BrandsOnboardPanel() {
           {createdSlug && (
             <div style={{ fontSize: 13, lineHeight: 1.7, background: 'var(--color-bg-soft)', padding: '12px', borderRadius: 8, display: 'grid', gap: 10 }}>
               <div>
-                已建立 {createdSlug}，並產出 {seoTopicCount} 則 SEO 主題。新品牌預設「自動化關閉」、發文方式為 Buffer，
-                下一步跟 AI 聊 5 分鐘把品牌資料補齊，再到「社群發文設定」接 Buffer。若要先用 Go 直接發文，可在同一頁更換。
+                已建立 {createdSlug}，並產出 {seoTopicCount} 則官網文章主題。
               </div>
               <div>
                 <Link to={`/${createdSlug}/intelligence`}>
                   <Button type="button" variant="primary">下一步：開始品牌問答</Button>
                 </Link>
               </div>
+              <NextSteps key={createdSlug} slug={createdSlug} />
               <div style={{ fontWeight: 700 }}>也可以先上傳簡報、照片（選填）</div>
               <label style={labelStyle}>
                 <span>簡報（PDF／PPT／PPTX，可多檔）</span>

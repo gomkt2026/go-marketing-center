@@ -1,11 +1,13 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth, requireReviewRole } from '../../../_shared/auth';
+import { requireAuth, requireBrandAccess, requireReviewRole } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { logActivity } from '../../../_shared/activity';
 import { listPublishEntries } from '../../../_shared/publish-log';
 import { listPlanEntries } from '../../../_shared/plan-items';
+import { describeProduction, listOrgBots, resolveBrandAi } from '../../../_shared/org-ai-settings';
+import { canManageOrg } from '../../../_shared/org-access';
 import { lastWeeklyRun, weekStartOf } from '../../../_shared/weekly-plan';
 import { json, error, failLoad } from '../../../_shared/response';
 import { cacheDelete, cacheKeys } from '../../../_shared/cache';
@@ -46,16 +48,21 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   try {
   const brand = await getBrandBySlug(context.env, slug);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
 
   const url = new URL(context.request.url);
   const now = Date.now();
   const from = url.searchParams.get('from') ?? new Date(now - DEFAULT_RANGE_BEFORE_MS).toISOString();
   const to = url.searchParams.get('to') ?? new Date(now + DEFAULT_RANGE_AFTER_MS).toISOString();
 
-  const [{ items }, plan, weeklyRun] = await Promise.all([
+  const ai = await resolveBrandAi(context.env, brand.id);
+  const canReassign = ai?.org ? await canManageOrg(context.env, auth, ai.org.organizationId) : false;
+  const [{ items }, plan, weeklyRun, bots] = await Promise.all([
     listPublishEntries(context.env, { brandIds: [brand.id], from, to, order: 'asc', limit: 500 }),
     listPlanEntries(context.env, brand.id, from, to),
     lastWeeklyRun(context.env, brand.id, weekStartOf(Date.parse(from))),
+    canReassign && ai?.org?.status === 'active' ? listOrgBots(context.env, ai.org.organizationId) : [],
   ]);
   const limits = await getSql(context.env)`
     SELECT coalesce(weekly_plan_count, 14) AS weekly_plan_count, coalesce(daily_post_cap, 2) AS daily_post_cap, coalesce(reply_daily_limit, 5) AS reply_daily_limit
@@ -64,6 +71,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const limit = limits[0] as { weekly_plan_count: number; daily_post_cap: number; reply_daily_limit: number };
   return json({
     items, plan: plan.items, unscheduled: plan.unscheduled, weeklyRun, from, to,
+    production: describeProduction(ai),
+    /** 組織管理者才有：可以改派給誰 */
+    reassignTo: bots.filter((bot) => bot.kind === 'produce' || bot.kind === 'video').map((bot) => ({ id: bot.id, name: bot.name, kind: bot.kind })),
     weeklyPlanCount: Number(limit.weekly_plan_count), dailyPostCap: Number(limit.daily_post_cap), replyDailyLimit: Number(limit.reply_daily_limit),
   });
   } catch (e) {
@@ -81,6 +91,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const slug = context.params.slug as string;
   const brand = await getBrandBySlug(context.env, slug);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
 
   const body = await context.request.json().catch(() => ({})) as {
     action?: string;

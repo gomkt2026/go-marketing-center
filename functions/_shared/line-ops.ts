@@ -12,6 +12,11 @@ import {
   recordLineSpaceEvent,
   type LineOpsSpace,
 } from './line-spaces';
+import { ensureOrgAiSchema } from './org-ai-schema';
+import { getFreshAuthUser } from './auth';
+import {
+  activateLineUser, deactivateLineUser, firstTimeEvent, handleReviewPostback, handleReviseText, pendingReviewMessages,
+} from './line-review';
 import {
   handleLineScriptIntake,
   hasOpenScriptSession,
@@ -52,6 +57,7 @@ type LineMentionee = { index?: number; length?: number; isSelf?: boolean; userId
 type LineMention = { mentionees?: LineMentionee[] };
 type LineOpsSource = { type?: string; userId?: string; groupId?: string; roomId?: string };
 export type LineOpsEvent = {
+  webhookEventId?: string;
   type?: string;
   replyToken?: string;
   source?: LineOpsSource;
@@ -480,6 +486,8 @@ export async function updateBindingPrefs(
   await ensurePostingOpsTables(env);
   const sql = getSql(env);
   if (body.unbind) {
+    await ensureOrgAiSchema(env);
+    await deactivateLineUser(env, { userId }, 'LINE 已解除綁定');
     await sql`DELETE FROM user_line_bindings WHERE user_id = ${userId}::uuid`;
     return getBindingForUser(env, userId);
   }
@@ -504,13 +512,18 @@ async function bindLineUser(env: Env, lineUserId: string, code: string): Promise
   if (!rows.length) return '綁定碼無效或已過期，請回設定頁重新產生。';
   const userId = (rows[0] as { user_id: string }).user_id;
   const name = await lineDisplayName(env, lineUserId);
+  await ensureOrgAiSchema(env);
+  // 同一支 LINE 換綁到另一個帳號時，前一個帳號的額外通知要停
+  const before = await sql`SELECT user_id FROM user_line_bindings WHERE line_user_id = ${lineUserId} AND user_id <> ${userId}::uuid`;
+  if (before.length) await deactivateLineUser(env, { lineUserId }, 'LINE 已改綁其他帳號');
   await sql`DELETE FROM user_line_bindings WHERE user_id = ${userId}::uuid OR line_user_id = ${lineUserId}`;
   await sql`
     INSERT INTO user_line_bindings (user_id, line_user_id, display_name, notify_review, notify_failed)
     VALUES (${userId}::uuid, ${lineUserId}, ${name}, false, false)
   `;
   await sql`DELETE FROM line_bind_codes WHERE user_id = ${userId}::uuid`;
-  return '已綁定 GO 行銷中心。之後用問答查成效即可，不會主動推發文通知。';
+  const opened = await activateLineUser(env, lineUserId);
+  return `已綁定 GO 行銷中心。${opened ? `已開啟 ${opened} 個品牌的通知。` : ''}\n如果你是組織審核者，或開了品牌額外通知，新稿會主動傳到這裡；也可以隨時傳「待審」查看。`;
 }
 
 async function opsBrands(env: Env): Promise<BrandRow[]> {
@@ -568,8 +581,8 @@ async function loadBrandKpis(env: Env, brands: BrandRow[]): Promise<Map<string, 
     `,
     sql`
       SELECT brand_id, count(*)::int AS n
-      FROM contents
-      WHERE brand_id = ANY(${ids}::uuid[]) AND status = 'pending_review'
+      FROM pending_confirmations
+      WHERE brand_id = ANY(${ids}::uuid[]) AND status = 'pending' AND expires_at > now() AND kind IN ('post', 'seo_article')
       GROUP BY brand_id
     `,
   ]);
@@ -994,24 +1007,6 @@ async function failedMessages(env: Env, brands: BrandRow[]): Promise<unknown[]> 
   return [carousel('近 7 天發文失敗', bubbles)];
 }
 
-async function pendingMessages(env: Env, brands: BrandRow[]): Promise<unknown[]> {
-  const sql = getSql(env);
-  const ids = brands.map((b) => b.id);
-  const rows = await sql`
-    SELECT brand_id, title, target_platform
-    FROM contents
-    WHERE brand_id = ANY(${ids}::uuid[]) AND status = 'pending_review'
-    ORDER BY updated_at DESC
-  ` as Array<{ brand_id: string; title: string | null; target_platform: string | null }>;
-
-  const bubbles = brands.map((brand) => {
-    const items = rows.filter((r) => r.brand_id === brand.id).slice(0, 5);
-    const lines = items.map((r) => `・${platformLabel(r.target_platform ?? '')} ${r.title || '(無標題)'}`);
-    return listBubble(brand, '待審閱內容', lines, '目前沒有待審內容。', `${brand.name}成效`);
-  });
-  return [carousel('待審閱內容', bubbles)];
-}
-
 async function scheduleMessages(env: Env, brands: BrandRow[]): Promise<unknown[]> {
   // Go 直接發文和 Buffer 的排程一起列
   const from = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
@@ -1250,7 +1245,8 @@ async function shortsMessages(env: Env, brands: BrandRow[]): Promise<unknown[]> 
 async function messagesForIntent(env: Env, intent: OpsIntent, brands: BrandRow[]): Promise<unknown[]> {
   switch (intent) {
     case 'failed': return failedMessages(env, brands);
-    case 'pending': return pendingMessages(env, brands);
+    // 待審要看是誰在問，另外處理
+    case 'pending': return commandMenuMessages(brands);
     case 'today': return todayMessages(env, brands);
     case 'schedule': return scheduleMessages(env, brands);
     case 'press': return pressMessages(env, brands);
@@ -1355,6 +1351,12 @@ export async function handleLineOpsEvents(
       }
     };
 
+    // LINE 沒收到回應會重送同一個事件
+    if (!(await firstTimeEvent(env, event.webhookEventId).catch(() => true))) continue;
+
+    if (event.type === 'unfollow' && lineUserId) {
+      await deactivateLineUser(env, { lineUserId }, '已封鎖官方帳號').catch((e) => console.error('[line-ops] 停用額外通知失敗', e));
+    }
     if (event.type === 'leave' || event.type === 'unfollow') {
       await rememberSpace();
       continue;
@@ -1371,6 +1373,7 @@ export async function handleLineOpsEvents(
         continue;
       }
       if (event.type === 'follow') {
+        if (lineUserId) await activateLineUser(env, lineUserId).catch(() => 0);
         await replyOpsMessages(env, replyToken, commandMenuMessages(await loadBrands(), MENU_FOLLOW), []);
         continue;
       }
@@ -1388,6 +1391,27 @@ export async function handleLineOpsEvents(
       } else {
         await rememberSpace();
         continue;
+      }
+
+      let reviewPage: { page: number; scope: string } | null = null;
+      if (fromPostback && text.startsWith('rv:')) {
+        const review = await handleReviewPostback(env, text, lineUserId, inGroup);
+        if (review?.messages) {
+          await replyOpsMessages(env, replyToken, review.messages);
+          continue;
+        }
+        if (review) {
+          reviewPage = { page: review.page!, scope: review.scope! };
+          text = '待審';
+        }
+      }
+      // 正在等退回意見時，下一句話就是意見；選單指令和綁定碼除外
+      if (!inGroup && !fromPostback && !isBareOpsCommand(text)) {
+        const revised = await handleReviseText(env, lineUserId, text);
+        if (revised) {
+          await replyOpsMessages(env, replyToken, revised);
+          continue;
+        }
       }
 
       if (inGroup && !fromPostback && !mentioned) {
@@ -1412,8 +1436,8 @@ export async function handleLineOpsEvents(
 
       const bind = text.match(/^綁定\s*(\d{6})$/);
       if (bind) {
-        if (!lineUserId) {
-          await replyOps(env, replyToken, '請先加 GO 行銷機器人好友，再傳綁定碼。');
+        if (!lineUserId || inGroup) {
+          await replyOps(env, replyToken, '請先加 GO 行銷機器人好友，再私訊傳綁定碼。');
           continue;
         }
         const result = await bindLineUser(env, lineUserId, bind[1]);
@@ -1456,13 +1480,25 @@ export async function handleLineOpsEvents(
           continue;
         }
         if (opsUser.role !== 'super_admin') {
-          scoped = allBrands.filter((b) => opsUser.brandIds.includes(b.id));
+          // 組織成員也看得到組織底下的品牌，跟網頁同一套權限
+          const access = await getFreshAuthUser(env, opsUser.id);
+          scoped = allBrands.filter((b) => access?.brandIds.includes(b.id));
           if (!scoped.length) {
             await replyOps(env, replyToken, MENU_NEED_USER_BIND);
             continue;
           }
         }
         scoped = scopeBrands(scoped, text);
+      }
+
+      if (parseOpsIntent(text) === 'pending') {
+        const list = reviewPage?.scope ? scoped.filter((b) => b.slug === reviewPage!.scope) : scoped;
+        const actor = !inGroup && lineUserId ? await findOpsUserByLineId(env, lineUserId) : null;
+        await replyOpsMessages(env, replyToken, await pendingReviewMessages(env, list.map((b) => b.id), {
+          user: actor ? await getFreshAuthUser(env, actor.id) : null, page: reviewPage?.page, group: inGroup,
+          scope: list.length === 1 ? list[0].slug : '',
+        }), scoped);
+        continue;
       }
 
       const inferred = inferBrandSlug(text);

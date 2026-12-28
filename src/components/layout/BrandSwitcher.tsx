@@ -46,7 +46,7 @@ export function BrandSwitcher({ compact }: { compact?: boolean }) {
       return;
     }
     const onBrandPage = brands.some((b) => b.slug === first) && page;
-    const keep = onBrandPage && brandHasPage(page, { isAdmin, slug, orgSlug: next?.organizationSlug });
+    const keep = onBrandPage && brandHasPage(page, { isAdmin, slug, orgSlug: next?.organizationSlug, hidePatrol: next?.hidePatrol });
     navigate(`/${slug}/${keep ? page : 'workspace'}`);
   }
 

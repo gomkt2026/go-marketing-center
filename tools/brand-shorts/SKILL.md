@@ -18,14 +18,17 @@ description: >-
 - 標題和封面的話要在影片裡找得到根據
 - 沒跑過 `verify`、沒看過 `sheet`，不要說完成
 - 使用者看過成片並同意後，才跑 `submit`。`submit` 只會送待審，不會發布
-- 金鑰只放環境變數 `GO_API_KEY`，不要寫進檔案，也不要顯示出來
+- 金鑰只放環境變數 `GO_API_KEY`，不要寫進檔案，也不要顯示出來。不要叫使用者把金鑰貼進對話
+- 只用組織的共用製作連線，不用個人金鑰，也不用舊的品牌金鑰
+- 組織用簡易版時沒有這條連線：不跑 `brand` 和 `submit`，請使用者自己到 Go 的「剪短影音」頁上傳成品
 
 ## 第一次使用
 
 ```bash
 ./setup.sh                      # 裝套件、下載字型和語音模型
 source .venv/bin/activate
-export GO_API_KEY=使用者的金鑰   # Go 後台「連接我的 AI」產生
+export GO_API_KEY=組織的共用製作金鑰   # Go 後台「設定 → 組織 AI 設定」，由組織管理者提供
+export GO_ASSIGNEE_ID=負責的AI編號     # Go 通知裡的 assigneeId；手動上傳時用影片製作 AI 的編號
 python shorts.py brand 品牌代號  # 讀標誌、顏色、片尾。換品牌就再跑一次
 ```
 

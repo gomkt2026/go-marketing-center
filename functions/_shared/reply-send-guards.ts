@@ -78,6 +78,9 @@ export async function evaluateReplyHandoffGuards(
     WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND paused LIMIT 1
   `;
   if (paused.length) return 'Threads 帳號已暫停';
+  const { brandPatrolEnabled, PATROL_OFF } = await import('./threads-muse-replies');
+  // 已核准的先保留，重新開啟後仍會核對版本才發
+  if (!(await brandPatrolEnabled(env, brandId))) return `${PATROL_OFF}，回覆先保留，不會發送`;
 
   const hour = taipeiHour();
   if (hour < 9 || hour >= 22) return '海巡回覆只在台北時間 09:00–22:00 進行';

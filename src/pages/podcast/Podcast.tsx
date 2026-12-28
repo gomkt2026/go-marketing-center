@@ -225,10 +225,11 @@ export function Podcast({ show = 'trio', initialId = null }: { show?: 'trio' | '
   }, [interviewBrandSlug]);
 
   useEffect(() => {
-    if (!interviewBrandSlug && (currentBrand?.slug || brands[0]?.slug)) {
-      setInterviewBrandSlug(currentBrand?.slug ?? brands[0]?.slug ?? '');
+    // 跟著目前品牌切換；沒有目前品牌就讓使用者自己選
+    if (currentBrand?.slug) {
+      setInterviewBrandSlug(currentBrand.slug);
     }
-  }, [brands, currentBrand?.slug, interviewBrandSlug]);
+  }, [currentBrand?.slug]);
 
   useEffect(() => {
     if (guestsOpen) loadGuests().catch(() => {});

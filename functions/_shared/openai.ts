@@ -93,17 +93,20 @@ export function imagePromptModel(env: Env): string {
 /** 呼叫 Chat Completions;jsonMode 開啟時強制回傳合法 JSON 物件 */
 export async function chatComplete(
   env: Env,
-  params: { messages: ChatMessage[]; temperature?: number; jsonMode?: boolean; maxTokens?: number; timeoutMs?: number },
+  params: { messages: ChatMessage[]; temperature?: number; jsonMode?: boolean; maxTokens?: number; timeoutMs?: number; model?: string },
 ): Promise<string> {
   const apiKey = requireApiKey(env);
+  const model = params.model ?? env.OPENAI_TEXT_MODEL ?? 'gpt-4o-mini';
   const res = await fetch(`${OPENAI_BASE}/chat/completions`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
     body: JSON.stringify({
-      model: env.OPENAI_TEXT_MODEL ?? 'gpt-4o-mini',
+      model,
       messages: params.messages,
-      temperature: params.temperature ?? 0.8,
-      max_tokens: params.maxTokens ?? 2048,
+      // GPT-6 不收 temperature，額度要連思考一起算
+      ...(/^gpt-[56]/.test(model)
+        ? { reasoning_effort: 'low', max_completion_tokens: (params.maxTokens ?? 2048) + 2000 }
+        : { temperature: params.temperature ?? 0.8, max_tokens: params.maxTokens ?? 2048 }),
       ...(params.jsonMode ? { response_format: { type: 'json_object' } } : {}),
     }),
     signal: params.timeoutMs ? AbortSignal.timeout(params.timeoutMs) : undefined,
@@ -118,7 +121,6 @@ export async function chatComplete(
   };
   const content = data.choices?.[0]?.message?.content;
   if (!content) throw new OpenAIError(502, 'OpenAI 回傳空內容');
-  const model = env.OPENAI_TEXT_MODEL ?? 'gpt-4o-mini';
   await noteLlmCall(env, {
     provider: 'openai',
     model,
@@ -131,7 +133,7 @@ export async function chatComplete(
 /** 便利函式:chat + 解析 JSON 回傳 */
 export async function chatCompleteJson<T>(
   env: Env,
-  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number },
+  params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number; timeoutMs?: number; model?: string },
 ): Promise<T> {
   const raw = await chatComplete(env, { ...params, jsonMode: true });
   try {

@@ -25,12 +25,6 @@ const statusLabel: Record<ThreadsReplyStatus, string> = {
   pending_confirm: '待確認是否已發送', expired: '已過期（逾 48h）',
 };
 
-function checkTone(ok: boolean | null): BadgeTone {
-  if (ok === true) return 'primary';
-  if (ok === false) return 'danger';
-  return 'default';
-}
-
 export function ThreadsReplies() {
   const { brand: slug } = useParams();
   const { brandBySlug, brandsLoading } = useBrand();
@@ -40,7 +34,6 @@ export function ThreadsReplies() {
   const [editText, setEditText] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
-  const [toggling, setToggling] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [draftReplies, setDraftReplies] = useState<Record<string, string>>({});
   const [generated, setGenerated] = useState<Record<string, { logic: string; drafts: ThreadsReplyDraft[] }>>({});
@@ -94,21 +87,6 @@ export function ThreadsReplies() {
       setMessage(`掃描失敗:${e instanceof Error ? e.message : '未知錯誤'}`);
     } finally {
       setScanning(false);
-    }
-  }
-
-  async function setAutoReply(on: boolean) {
-    if (!slug) return;
-    setToggling(true);
-    setMessage(null);
-    try {
-      const res = await api.actThreadReply(slug, { action: 'set-auto-reply', autoReply: on });
-      setMessage(res.detail ?? (on ? '已開啟自動回覆' : '已關閉自動回覆'));
-      reload();
-    } catch (e) {
-      setMessage(`開關失敗:${e instanceof Error ? e.message : '未知錯誤'}`);
-    } finally {
-      setToggling(false);
     }
   }
 
@@ -224,59 +202,9 @@ export function ThreadsReplies() {
       />
 
       {data && !data.canPatrol && (
-        <Card style={{ marginBottom: 14, borderLeft: `4px solid ${data.autoReplyReady && data.autoReply ? 'var(--color-primary)' : 'var(--color-border)'}` }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-            <div>
-              <strong style={{ fontSize: 14 }}>自動回覆狀態</strong>
-              <p style={{ fontSize: 13, marginTop: 6, color: 'var(--color-text)' }}>
-                {data.autoReply && data.autoReplyReady
-                  ? `${brand.name} 可以自動回覆:半點排程會搜文入庫,並在額度內直接發布。`
-                  : data.autoReply && !data.autoReplyReady
-                    ? `開關已開,但現在還不能真的自動發。${data.blockReason ?? ''}`
-                    : data.autoReplyReady
-                      ? '搜尋權限已通。開啟自動回覆後,待審稿會在額度內直接發布;關閉則全部等人審。'
-                      : data.blockReason ?? '請先掃一輪,確認能不能搜到別人的公開文。'}
-              </p>
-            </div>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <Button
-                variant={data.autoReply ? 'danger' : 'primary'}
-                disabled={toggling || !data.hasThreadsAccount}
-                onClick={() => void setAutoReply(!data.autoReply)}
-              >
-                {toggling ? '儲存中...' : data.autoReply ? '關閉自動回覆' : '開啟自動回覆'}
-              </Button>
-              {!data.hasThreadsAccount && (
-                <Link to={`/${slug}/social`}>
-                  <Button variant="secondary">去連接 Threads</Button>
-                </Link>
-              )}
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 10 }}>
-            <Badge tone={checkTone(data.hasThreadsAccount)}>
-              {data.hasThreadsAccount
-                ? `Threads 已連接${data.threadsUsername ? ` @${data.threadsUsername}` : ''}`
-                : '尚未連接 Threads'}
-            </Badge>
-            <Badge tone={checkTone(data.canSearchPublic)}>
-              {data.canSearchPublic === true
-                ? '可搜到別人的公開文'
-                : data.canSearchPublic === false
-                  ? '官方搜尋未過審'
-                  : '尚未確認搜尋權限'}
-            </Badge>
-            {data.museReplyReady && (
-              <Badge tone="primary">海巡專員可海巡</Badge>
-            )}
-            <Badge tone={data.autoReply ? 'primary' : 'default'}>
-              {data.autoReply ? '自動回覆已開啟' : '自動回覆關閉(僅人工核准)'}
-            </Badge>
-            <Badge tone={data.autoReplyReady ? 'primary' : 'default'}>
-              {data.autoReplyReady ? '技術上可自動發' : '尚未就緒'}
-            </Badge>
-          </div>
-        </Card>
+        <p className="notice-warn" style={{ margin: '0 0 14px' }}>
+          <strong>{brand.name} 的海巡已關閉。</strong>不會搜尋貼文，也不會送出回覆。以前的紀錄都還在。要使用，請到 <Link to={`/${slug}/patrol`}>海巡設定</Link> 開啟。
+        </p>
       )}
 
       {data?.replyGuide && (
@@ -316,13 +244,9 @@ export function ThreadsReplies() {
             {data.replyHourlyCap <= 0 || data.replyDailyCap <= 0 ? '（上限 0 表示停止回覆）' : ''}
           </span>
         )}
-        <Button variant="secondary" disabled={scanning} onClick={() => void scanNow()}>
-          {scanning
-            ? '派單中...'
-            : data?.patrolSearchDriver === 'go' || data?.canPatrol
-              ? '立即海巡'
-              : data?.autoReply ? '立即掃文並自動發' : '立即掃文入庫'}
-        </Button>
+        {data?.canPatrol && (
+          <Button variant="secondary" disabled={scanning} onClick={() => void scanNow()}>{scanning ? '派單中...' : '立即海巡'}</Button>
+        )}
       </div>
 
       {data && (data.replied1h >= data.replyHourlyCap || data.replied24h >= data.replyDailyCap) && (
@@ -512,13 +436,9 @@ export function ThreadsReplies() {
             <Card>
               <p style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
                 {tab === 'pending'
-                  ? (data.patrolSearchDriver === 'go' || data.canPatrol
+                  ? (data.canPatrol
                     ? '目前沒有待審核的回覆。按「立即海巡」會依設定由 GO 搜尋或派任務給海巡專員，並通知專員開始作業。'
-                    : data.canSearchPublic === false
-                    ? '待審核是空的，因為過審前只能搜到自己的文，系統不會拿自家帳號去自動回。請先看上方「本輪關鍵字搜尋結果」。'
-                    : data.hasThreadsAccount
-                      ? '目前沒有待審核的回覆。按「立即掃文入庫」立刻跑一輪搜尋與 AI 生成,不必等半點排程。'
-                      : '目前沒有待審核的回覆。請先到社群帳號連接 Threads,再回來掃文。')
+                    : '目前沒有待審核的回覆。')
                   : '這個分類目前沒有項目'}
               </p>
               {!data.canPatrol && data.lastScan?.detail && (
@@ -680,32 +600,24 @@ export function ThreadsReplies() {
         </div>
       )}
 
-      <Card style={{ marginTop: 16, background: 'var(--color-bg-soft)' }}>
-        <strong style={{ fontSize: 13 }}>{data?.patrolSearchDriver === 'go' || data?.canPatrol ? '海巡怎麼跑' : 'Threads 回覆怎麼開'}</strong>
+      {data?.canPatrol && <Card style={{ marginTop: 16, background: 'var(--color-bg-soft)' }}>
+        <strong style={{ fontSize: 13 }}>海巡怎麼跑</strong>
         <ul style={{ fontSize: 12.5, color: 'var(--color-text-muted)', lineHeight: 1.9, paddingLeft: 18, marginTop: 6 }}>
           {data?.patrolSearchDriver === 'go' ? (
             <>
-              <li>「立即海巡」由 GO 依關鍵字搜尋公開貼文並產候選回覆，送審核 bot 與待審佇列。</li>
-              <li>排程時段也會自動跑同一套；海巡專員 webhook 會收到掃描通知。</li>
-              <li>核准後由海巡專員／執行端依 MCP 發送（須帶 revision）。</li>
-            </>
-          ) : data?.canPatrol ? (
-            <>
-              <li>「立即海巡」會在 GO 建立任務並<strong>主動通知海巡專員</strong>，不會立刻搜尋。</li>
-              <li>請海巡執行端在海巡時段定時 <code>list_tasks</code> 領取並搜尋、寫回覆。</li>
-              <li>候選回覆進待審；核准後由執行端發送。設定與上限在海巡設定頁。</li>
+              <li>「立即海巡」由 GO 依關鍵字搜尋公開貼文並產候選回覆，通知審核者，也會放進待審。</li>
+              <li>排程時段也會自動跑同一套；海巡 AI 會收到通知。</li>
+              <li>核准後由海巡 AI 發送。</li>
             </>
           ) : (
             <>
-              <li>先確認 Threads 已連線,再按「立即掃文入庫」。這一輪會真的搜尋、AI 寫稿、入待審;自動回覆開著才會直接發。</li>
-              <li>若掃描結果是「只能搜到自己的文」,代表 <code>threads_keyword_search</code> 還沒過 App Review。上方仍會列出搜到的貼文；待審核不會有別人的文。</li>
-              <li>回覆前看上方「品牌邏輯」。按「AI 產回覆」會生親切／KUSO 兩則，預設帶 KUSO，小編改完再發。</li>
-              <li>回覆走品牌第一線人設、不放連結、不促銷;發布失敗會暫停該品牌 12 小時。</li>
-              <li>排程每 30 分鐘掃一輪(台灣凌晨 2–6 點靜默);不想等就按這一頁的立即掃文。</li>
+              <li>「立即海巡」會在 GO 建立任務並<strong>通知海巡 AI</strong>，不會立刻搜尋。</li>
+              <li>海巡 AI 領取後才會搜尋、寫回覆。</li>
+              <li>候選回覆進待審；核准後由海巡 AI 發送。設定與上限在海巡設定頁。</li>
             </>
           )}
         </ul>
-      </Card>
+      </Card>}
     </div>
   );
 }

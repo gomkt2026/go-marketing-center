@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, requireBrandAccess } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { json, error, failLoad } from '../../../_shared/response';
@@ -21,6 +21,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   try {
     const brand = await getBrandBySlug(context.env, context.params.slug as string);
     if (!brand) return error('Brand not found', 404);
+    const access = requireBrandAccess(auth, brand.id);
+    if (access !== true) return access;
     await ensureBrandAssetLibrary(context.env).catch(() => undefined);
     const rows = await getSql(context.env)`
       SELECT id, name, asset_type::text AS kind, file_url AS url FROM brand_assets
@@ -43,6 +45,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (!env.MEDIA) return error('素材庫儲存還沒接上', 500);
   const brand = await getBrandBySlug(env, context.params.slug as string);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
 
   const mime = (request.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
   const type = TYPES[mime];

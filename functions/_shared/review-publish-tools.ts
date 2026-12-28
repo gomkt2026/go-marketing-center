@@ -26,6 +26,9 @@ function previewItem(env: Env, brand: { slug: string; organizationSlug?: string 
     video_kind: item.videoKind,
     scheduled_at: item.scheduledAt,
     revision: item.revision,
+    assignee_id: item.assigneeId,
+    assignee_name: item.assigneeName,
+    production_mode: item.productionMode,
     dry_run: Boolean(item.payload?.dryRun),
     media: item.media.map((media) => ({
       kind: media.kind ?? 'image',

@@ -63,12 +63,11 @@ export async function noteLlmCall(env: Env, call: {
     if (brandId) {
       await sql`
         INSERT INTO llm_usage (
-          brand_id, provider, model, feature, input_tokens, output_tokens, image_count, cost_usd
+          brand_id, organization_id, provider, model, feature, input_tokens, output_tokens, image_count, cost_usd
         )
-        VALUES (
-          ${brandId}::uuid, ${call.provider}, ${call.model}, ${feature},
-          ${inputTokens}, ${outputTokens}, ${imageCount}, ${cost}
-        )
+        SELECT b.id, b.organization_id, ${call.provider}, ${call.model}, ${feature},
+          ${inputTokens}::int, ${outputTokens}::int, ${imageCount}::int, ${cost}::numeric
+        FROM brands b WHERE b.id = ${brandId}::uuid
       `;
     } else {
       await sql`

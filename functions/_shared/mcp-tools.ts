@@ -20,7 +20,6 @@ import { SUBMIT_POST_TOOL_WITH_BRAND } from './post-submit-tool';
 import { callPlanTool, PLAN_TOOL_NAMES, PLAN_TOOLS_WITH_BRAND, PLAN_WRITE_TOOLS } from './plan-tools';
 import { listPublishEntries } from './publish-log';
 
-const PORTFOLIO = ['taskgo', 'homigo', 'washgo'] as const;
 const PLATFORMS = ['threads', 'facebook', 'instagram'] as const;
 const IMAGE_MAX = 8 * 1024 * 1024;
 const VIDEO_MAX = 100 * 1024 * 1024;
@@ -46,7 +45,7 @@ const VIDEO_MIME: Record<string, string> = {
   'video/quicktime': 'mov',
 };
 
-const WRITE_TOOLS = new Set(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post', 'approve_threads_reply', 'skip_threads_reply', 'send_threads_reply', 'approve_video_output', 'return_video_output', ...PLAN_WRITE_TOOLS]);
+export const WRITE_TOOLS = new Set<string>(['save_image_asset', 'create_video_upload', 'draft_post', 'schedule_post', 'attach_post_image', 'attach_post_media', 'submit_pending_post', 'approve_and_schedule_post', 'reject_or_revise_post', 'replace_pending_post', 'update_pending_post', 'approve_threads_reply', 'skip_threads_reply', 'send_threads_reply', 'approve_video_output', 'return_video_output', ...PLAN_WRITE_TOOLS]);
 const DECIDE_TOOLS = new Set(['approve_and_schedule_post', 'reject_or_revise_post', 'update_pending_post', 'approve_threads_reply', 'skip_threads_reply', 'send_threads_reply', 'approve_video_output', 'return_video_output']);
 
 export const MCP_TOOLS = [
@@ -81,7 +80,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'get_portfolio',
-    description: '三品牌總和助理用。只回 TaskGo、Homigo、Washgo 的近 1／7／28 日成效、待審與下一檔。不含和居家居。',
+    description: '看得到的每個品牌：近 1、7、28 天成效、待審和下一檔排程。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
@@ -301,8 +300,8 @@ export const MCP_TOOLS = [
   },
   {
     name: 'return_video_output',
-    description: '退回影片並寫原因。',
-    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, video_id: { type: 'string' }, reason: { type: 'string' } }, required: ['video_id', 'reason'], additionalProperties: false },
+    description: '退回影片並寫原因。要帶看到的 revision。',
+    inputSchema: { type: 'object', properties: { brand_slug: { type: 'string' }, video_id: { type: 'string' }, revision: { type: 'number' }, reason: { type: 'string' } }, required: ['video_id', 'revision', 'reason'], additionalProperties: false },
   },
   {
     name: 'schedule_post',
@@ -373,7 +372,7 @@ async function requireBrand(env: Env, user: AuthUser, raw: unknown) {
   if (!canAccessBrandSlug(user, slug)) {
     return {
       error: user.brandSlugs.length
-        ? `這把金鑰只能用在 ${user.brandSlugs.join('、')}，不能用在 ${slug}。請到 GO 的「連接我的 AI」產生自己的金鑰`
+        ? `這把金鑰只能用在 ${user.brandSlugs.join('、')}，不能用在 ${slug}。請到 Go 的「個人金鑰」產生自己的金鑰`
         : `沒有 ${slug} 的權限`,
     };
   }
@@ -972,11 +971,9 @@ export async function callMcpTool(
   }
 
   if (name === 'get_portfolio') {
-    const visible = new Set((await getBrandsForUser(env, user)).map((brand) => brand.slug));
-    const slugs = PORTFOLIO.filter((slug) => visible.has(slug));
-    if (!slugs.length) {
-      return { ok: false, brandSlug: null, payload: { error: '這把金鑰看不到 TaskGo、Homigo、Washgo。' } };
-    }
+    const visible = (await getBrandsForUser(env, user)).filter((brand) => canAccessBrandSlug(user, brand.slug));
+    const slugs = visible.map((brand) => brand.slug).slice(0, 20);
+    if (!slugs.length) return { ok: false, brandSlug: null, payload: { error: '這把金鑰還看不到任何品牌。' } };
     const sql = getSql(env);
     const [statRows, pendingRows, submittedRows, nextRows] = await Promise.all([
       sql`
@@ -1000,7 +997,7 @@ export async function callMcpTool(
           ORDER BY captured_at DESC NULLS LAST
           LIMIT 1
         ) pr ON true
-        WHERE b.slug IN ('taskgo', 'homigo', 'washgo')
+        WHERE b.slug = ANY(${slugs}::text[])
         GROUP BY b.slug
       `,
       sql`
@@ -1011,7 +1008,7 @@ export async function callMcpTool(
         LEFT JOIN LATERAL (
           SELECT body FROM content_versions WHERE content_id = c.id ORDER BY version_number DESC LIMIT 1
         ) v ON true
-        WHERE b.slug IN ('taskgo', 'homigo', 'washgo') AND c.status = 'pending_review'
+        WHERE b.slug = ANY(${slugs}::text[]) AND c.status = 'pending_review'
         ORDER BY c.updated_at DESC
         LIMIT 40
       `,
@@ -1021,7 +1018,7 @@ export async function callMcpTool(
                left(p.body, 220) AS body
         FROM pending_confirmations p
         JOIN brands b ON b.id = p.brand_id
-        WHERE b.slug IN ('taskgo', 'homigo', 'washgo') AND p.status = 'pending' AND p.expires_at > now()
+        WHERE b.slug = ANY(${slugs}::text[]) AND p.status = 'pending' AND p.expires_at > now()
         ORDER BY p.created_at DESC
         LIMIT 40
       `.catch(() => []),
@@ -1035,11 +1032,11 @@ export async function callMcpTool(
         return items[0] ? { slug, item: items[0] as Record<string, string | null> } : null;
       })),
     ]);
-    const allowed = new Set(slugs);
-    const stats = (statRows as Record<string, unknown>[]).filter((row) => allowed.has(String(row.slug) as typeof slugs[number]));
+    const allowed = new Set<string>(slugs);
+    const stats = (statRows as Record<string, unknown>[]).filter((row) => allowed.has(String(row.slug)));
     const pendingBySlug = new Map<string, { contentId: string; title: string | null; platform: string | null; body: string | null }[]>();
     for (const row of [...submittedRows, ...pendingRows] as { slug: string; content_id: string; title: string | null; platform: string | null; body: string | null }[]) {
-      if (!allowed.has(row.slug as typeof slugs[number])) continue;
+      if (!allowed.has(row.slug)) continue;
       const list = pendingBySlug.get(row.slug) ?? [];
       if (list.length < 5) list.push({ contentId: row.content_id, title: row.title, platform: row.platform, body: row.body || null });
       pendingBySlug.set(row.slug, list);
@@ -1057,7 +1054,7 @@ export async function callMcpTool(
       ok: true,
       brandSlug: null,
       payload: {
-        summary: `總和助理看 ${slugs.join('、')}。和居家居不在這份總覽。寫入時要指名品牌。`,
+        summary: `這份總覽有 ${slugs.length} 個品牌${visible.length > slugs.length ? `（共 ${visible.length} 個，先列前 ${slugs.length} 個）` : ''}。寫入時要指名品牌。`,
         brands: slugs.map((slug) => ({
           slug,
           stats: stats.find((row) => row.slug === slug) ?? null,
@@ -1134,13 +1131,15 @@ export async function callMcpTool(
     const replyId = text(args.reply_id, 40);
     const replyRevision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
     if (!Number.isInteger(replyRevision) || replyRevision < 1) {
-      return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '請帶上 list_pending_replies 看到的 revision' } };
+      return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '請帶上待審清單看到的 revision' } };
     }
     const videoId = text(args.video_id, 40);
     if (name === 'approve_video_output' || name === 'return_video_output') {
       const { loadOutput, approveOutput, returnOutput } = await import('./video-outputs');
       const row = await loadOutput(env, videoId, user);
       if (row instanceof Response) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '找不到這支影片，或沒有權限' } };
+      if (brandSlug && brandSlug !== row.brand_slug) return { ok: false, brandSlug, payload: { error: '品牌和影片不一致' } };
+      if (Number(row.edit_pack.revision) !== replyRevision) return { ok: false, brandSlug: row.brand_slug, payload: { error: '影片剛換過新版，請重新看過再決定' } };
       try {
         if (name === 'approve_video_output') await approveOutput(env, row, user, Number(args.revision));
         else {
@@ -1163,6 +1162,7 @@ export async function callMcpTool(
       slug: string; name: string;
     } | undefined;
     if (!reply || !canAccessBrandSlug(user, reply.slug)) return { ok: false, brandSlug: brandSlug ?? null, payload: { error: '找不到這則回覆，或沒有權限' } };
+    if (brandSlug && brandSlug !== reply.slug) return { ok: false, brandSlug, payload: { error: '品牌和回覆不一致' } };
     const mark = `${reply.name}｜留言審核`;
     const revMatch = Number(reply.revision) === replyRevision;
     const approvedRevMatch = reply.approved_revision == null ? revMatch : Number(reply.approved_revision) === replyRevision;
@@ -1705,15 +1705,21 @@ export async function saveUploadedVideo(
 
   const sql = getSql(env);
   const claimed = await sql`
-    UPDATE mcp_upload_tokens
+    UPDATE mcp_upload_tokens t
     SET used_at = now()
-    WHERE token_hash = ${await hashToken(token)}
-      AND used_at IS NULL
-      AND expires_at > now()
-    RETURNING brand_id, user_id, name, caption
+    FROM mcp_api_keys k, brands b
+    WHERE t.token_hash = ${await hashToken(token)}
+      AND t.used_at IS NULL
+      AND t.expires_at > now()
+      -- 傳完時再確認一次：金鑰沒撤銷、品牌還在同一個組織
+      AND k.id = t.key_id AND k.revoked_at IS NULL
+      AND b.id = t.brand_id AND b.is_active
+      AND (k.organization_id IS NULL OR k.organization_id = b.organization_id)
+      AND (k.brand_id IS NULL OR k.brand_id = b.id)
+    RETURNING t.brand_id, t.user_id, t.name, t.caption
   `;
   const row = claimed[0] as { brand_id: string; user_id: string; name: string; caption: string | null } | undefined;
-  if (!row) return { ok: false, error: '上傳連結已用過或已過期', status: 401 };
+  if (!row) return { ok: false, error: '上傳連結已用過、已過期，或產生它的連線已停用', status: 401 };
 
   try {
     const brandRows = await sql`SELECT slug FROM brands WHERE id = ${row.brand_id}::uuid LIMIT 1`;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 
 import { Link } from 'react-router-dom';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { NextSteps } from '@/components/brand/NextSteps';
 import {
   ApiError,
   api,
@@ -150,6 +151,7 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
   const [input, setInput] = useState('');
   const [message, setMessage] = useState<string | null>(null);
   const [askPersona, setAskPersona] = useState(false);
+  const [committed, setCommitted] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -232,6 +234,7 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
     ].filter(Boolean).join(''));
     const mine = await api.agents().then(({ agents }) => agents.find((a) => a.brandSlug === slug && a.roleCode === 'brand_ai')).catch(() => undefined);
     setAskPersona(!mine?.enabled);
+    setCommitted(true);
     await load();
     onCommitted?.();
   });
@@ -255,6 +258,7 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
       <div className="grid-split" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 3fr) minmax(0, 2fr)', gap: 16, alignItems: 'start' }}>
         <ChatFrame>
           {message && <Bubble role="assistant">{message}</Bubble>}
+          {committed && <NextSteps slug={slug} />}
           {askPersona && (
             <div className="notice-warn">
               <strong>要不要幫這個品牌建立 AI 人物？</strong>
@@ -262,7 +266,6 @@ export function BrandInterviewPanel({ slug, canEdit, canPublish, onCommitted }: 
               <div className="chip-row" style={{ marginTop: 10, alignItems: 'center' }}>
                 <Link className="chip" to={`/${slug}/personas`}>要，去建立</Link>
                 <Button variant="ghost" onClick={() => setAskPersona(false)}>先不要</Button>
-                <Link to={`/${slug}/brand-settings`} style={{ fontSize: 14 }}>下一步：設定社群發文</Link>
               </div>
             </div>
           )}

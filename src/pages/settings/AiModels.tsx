@@ -6,6 +6,8 @@ import { aiModelsApi } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 
 const PURPOSE_LABEL: Record<string, string> = {
+  social_copy: '社群文案（簡易版的行程製作也用這個）',
+  social_image: '產圖',
   support: '客服回答',
   seo_article: '官網長文',
   seo_topic: '長文選題',
@@ -45,7 +47,7 @@ export function AiModels() {
             }}
             style={{ padding: '8px 10px', marginRight: 8 }}
           >
-            {query.data!.catalog.map((item) => (
+            {(row.purpose === 'social_image' ? query.data!.imageCatalog : query.data!.catalog).map((item) => (
               <option key={item.id} value={item.id}>{item.label}</option>
             ))}
           </select>

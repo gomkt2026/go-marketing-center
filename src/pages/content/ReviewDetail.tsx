@@ -9,6 +9,7 @@ import { CHANNEL_LABEL } from '@/lib/connection';
 import { formatTaipei, fromTaipeiInput, toTaipeiInput } from '@/lib/time';
 import type { Content } from '@/types';
 import { SeoMetaPanel } from '@/pages/content/SeoMetaPanel';
+import { NoticeLine } from '@/pages/content/NoticeLine';
 import { PLATFORM_LABEL, type ReviewItem } from '@/pages/content/review-items';
 
 type Social = keyof PublishOptions['platforms'];
@@ -124,7 +125,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
     const text = comment.trim();
     if (item.pending) {
       await pendingApi.decide(slug, item.id, 'revise', { comment: text, revision: item.pending?.revision });
-      return '已退回修改，改好會再送來待審';
+      return item.pending.source === 'existing' ? '已退回。改好再按送待審，會在這份清單等你' : item.pending.source === 'go' ? '已退回，Go 會照意見重做，完成後再送來' : '已退回修改，改好會再送來待審';
     }
     await api.reviewContent(item.id, { action: 'modify', contentVersionId: preview?.versionId, comment: text });
     await api.regenerateContent(item.id, { instruction: text });
@@ -164,14 +165,15 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
         <button type="button" className="review-back" onClick={onBack}>回清單</button>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
           {item.website ? <Badge>官網文章</Badge> : item.platforms.map((p) => <Badge key={p}>{PLATFORM_LABEL[p] ?? p}</Badge>)}
-          {item.status === 'needs_revision' && <Badge tone="accent">等修改</Badge>}
+          {item.status === 'needs_revision' && <Badge tone="accent">待修改</Badge>}
           {item.status === 'published' && <Badge tone="success">已發布</Badge>}
-          {item.pending && !dryRun && <Badge tone="primary">送審稿</Badge>}
+          {!dryRun && <Badge tone="primary">{item.source}</Badge>}
           {dryRun && <Badge tone="accent">測試稿</Badge>}
         </div>
         <h2 style={{ fontSize: 18, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{item.title}</h2>
         {item.pending?.expiresAt && <p style={{ fontSize: 13 }}>{formatTaipei(item.pending.expiresAt)} 前沒審，這篇會自動失效。</p>}
         {item.pending?.payload?.lastComment && <p style={{ fontSize: 13 }}>上次退回的意見：{item.pending.payload.lastComment}</p>}
+        <NoticeLine slug={slug} notice={item.notice} canReview={canReview} />
       </div>
 
       {!preview ? (message ? null : <LoadingState label="載入內容…" />) : (
@@ -249,7 +251,7 @@ export function ReviewDetail({ slug, item, publish, canReview, hasIngestKey, ref
               <label className="field">
                 要怎麼改
                 <textarea autoFocus rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
-                <small>{item.pending ? '會退回給送稿的 AI，改好再送來。' : item.website ? 'AI 會照意見重寫整篇，留在待審。' : 'AI 會照意見修改，留在待審。圖片會沿用，要換圖請寫「換圖」。'}</small>
+                <small>{item.pending ? (item.pending.source === 'go' ? 'Go 會照意見重做，完成後再送來。' : item.pending.source === 'existing' ? '會留在待審清單，由上傳的人修改後重新送審。' : `會通知${item.pending.assigneeName ? `「${item.pending.assigneeName}」` : '送稿的 AI '}修改，改好再送來。`) : item.website ? 'AI 會照意見重寫整篇，留在待審。' : 'AI 會照意見修改，留在待審。圖片會沿用，要換圖請寫「換圖」。'}</small>
               </label>
               <div className="review-buttons">
                 <Button disabled={locked || !comment.trim()} onClick={() => void revise()}>{busy === 'revise' ? '修改中，請稍候…' : '送出'}</Button>

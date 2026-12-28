@@ -12,6 +12,7 @@ import {
 
 } from './threads-replies';
 import { getThreadsAccount } from './threads';
+import { ensureOrgAiSchema } from './org-ai-schema';
 
 export interface MuseReplyBrief {
   brandSlug: string;
@@ -40,6 +41,7 @@ export async function ensureMusePatrolSchema(env: Env): Promise<void> {
   await sql`ALTER TABLE brand_social_accounts ADD COLUMN IF NOT EXISTS patrol_times TEXT[] NOT NULL DEFAULT ARRAY['10:00', '16:00']`;
   await sql`ALTER TABLE brand_social_accounts ADD COLUMN IF NOT EXISTS patrol_daily_count INT NOT NULL DEFAULT 2`;
   await sql`ALTER TABLE brand_social_accounts ADD COLUMN IF NOT EXISTS patrol_keywords TEXT[]`;
+  await ensureOrgAiSchema(env);
   patrolSchemaReady = true;
 }
 
@@ -65,23 +67,14 @@ export function normalizePatrolKeywords(raw: unknown, brandSlug: string, brandNa
   return keywords.length ? keywords : fallback;
 }
 
-export async function getMuseReplyConnector(env: Env, brandId: string): Promise<{
-  id: string; mcpKeyId: string | null;
-} | null> {
+/** 品牌自己的海巡開關。組織設定了海巡 AI 不代表品牌有開。 */
+export async function brandPatrolEnabled(env: Env, brandId: string): Promise<boolean> {
   await ensureMusePatrolSchema(env);
-  const sql = getSql(env);
-  const rows = await sql`
-    SELECT c.id, c.mcp_key_id
-    FROM brand_agent_connectors c
-    JOIN brands b ON b.id = c.brand_id
-    WHERE c.brand_id = ${brandId}::uuid
-      AND c.agent = CASE WHEN b.executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
-      AND c.enabled AND NOT c.paused AND c.can_patrol
-    LIMIT 1
-  `;
-  const row = rows[0] as { id: string; mcp_key_id: string | null } | undefined;
-  return row ? { id: row.id, mcpKeyId: row.mcp_key_id } : null;
+  const rows = await getSql(env)`SELECT patrol_enabled FROM brands WHERE id = ${brandId}::uuid`;
+  return Boolean((rows[0] as { patrol_enabled?: boolean } | undefined)?.patrol_enabled);
 }
+
+export const PATROL_OFF = '這個品牌的海巡已關閉';
 
 export async function buildMuseReplyBrief(env: Env, brandId: string, brandSlug: string, brandName: string): Promise<MuseReplyBrief> {
   const sql = getSql(env);
@@ -302,6 +295,7 @@ export async function getPatrolSearchDriver(env: Env, brandId: string): Promise<
   return d === 'go' ? 'go' : 'agent';
 }
 
+/** 帳號、開關、時段、關鍵字和上限在同一個語句寫入，要嘛全部成功，要嘛全部不動。 */
 export async function savePatrolSettings(env: Env, brandId: string, input: {
   canPatrol?: boolean;
   patrolTimes?: string[];
@@ -311,60 +305,58 @@ export async function savePatrolSettings(env: Env, brandId: string, input: {
   replyHourlyCap?: number;
   patrolSearchDriver?: 'go' | 'agent';
   threadsAccountName?: string | null;
-}): Promise<void> {
+}): Promise<{ ok: true } | { ok: false; error: string }> {
   await ensureMusePatrolSchema(env);
   const sql = getSql(env);
-  if (typeof input.canPatrol === 'boolean') {
-    await sql`
-      UPDATE brand_agent_connectors
-      SET can_patrol = ${input.canPatrol}, updated_at = now()
-      WHERE brand_id = ${brandId}::uuid
-        AND agent = (
-          SELECT CASE WHEN executor_agent = 'muse' THEN 'muse' ELSE 'grokbot' END
-          FROM brands WHERE id = ${brandId}::uuid
-        )
-    `;
+  const clean = (value: string | null | undefined) => value?.trim().replace(/^@/, '') || null;
+  const wanted = clean(input.threadsAccountName);
+  const accounts = await sql`
+    SELECT id, account_name, is_primary, access_token_enc IS NOT NULL AS connected, patrol_keywords
+    FROM brand_social_accounts WHERE brand_id = ${brandId}::uuid AND platform = 'threads' ORDER BY is_primary DESC, created_at
+  ` as Array<{ id: string; account_name: string | null; is_primary: boolean; connected: boolean; patrol_keywords: string[] | null }>;
+  const same = (name: string | null) => Boolean(wanted) && clean(name)?.toLowerCase() === wanted!.toLowerCase();
+  const primary = accounts.find((row) => row.is_primary);
+  // 沒有主要帳號時，用同名的那個；沒指定名稱而且只有一個時就用它。都沒有才新增。
+  const target = primary ?? accounts.find((row) => same(row.account_name)) ?? (!wanted && accounts.length === 1 ? accounts[0] : undefined);
+  if (!target && !wanted) return { ok: false, error: '請先填這個品牌的 Threads 帳號' };
+  if (primary && wanted && primary.account_name && !same(primary.account_name) && (primary.connected || accounts.some((row) => row.id !== primary.id && same(row.account_name)))) {
+    return { ok: false, error: `這個品牌目前使用 @${clean(primary.account_name)}，要換帳號請到「社群帳號」` };
   }
   const count = Math.max(1, Math.min(6, Math.round(input.patrolDailyCount ?? 2) || 2));
   const times = input.patrolTimes ? normalizePatrolTimes(input.patrolTimes, count) : null;
-  const keywords = input.patrolKeywords
-    ? input.patrolKeywords.map((k) => k.trim()).filter(Boolean).slice(0, 20)
-    : null;
-  await sql`
-    UPDATE brand_social_accounts
-    SET
-      patrol_daily_count = COALESCE(${input.patrolDailyCount != null ? count : null}, patrol_daily_count),
-      patrol_times = COALESCE(${times}::text[], patrol_times),
-      patrol_keywords = COALESCE(${keywords}::text[], patrol_keywords),
-      reply_daily_cap = COALESCE(${input.replyDailyCap != null ? Math.max(0, Math.min(50, Math.round(input.replyDailyCap))) : null}, reply_daily_cap),
-      reply_hourly_cap = COALESCE(${input.replyHourlyCap != null ? Math.max(0, Math.min(999, Math.round(input.replyHourlyCap))) : null}, reply_hourly_cap)
-    WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary
+  const keywords = input.patrolKeywords ? input.patrolKeywords.map((k) => k.trim()).filter(Boolean).slice(0, 20) : null;
+  const daily = input.replyDailyCap != null ? Math.max(0, Math.min(50, Math.round(input.replyDailyCap) || 0)) : null;
+  const hourly = input.replyHourlyCap != null ? Math.max(0, Math.min(999, Math.round(input.replyHourlyCap) || 0)) : null;
+  if (input.canPatrol) {
+    const brandRows = await sql`SELECT slug FROM brands WHERE id = ${brandId}::uuid`;
+    const known = keywords ?? target?.patrol_keywords ?? THREADS_REPLY_KEYWORDS[(brandRows[0] as { slug: string } | undefined)?.slug ?? ''] ?? [];
+    if (!known.length) return { ok: false, error: '開啟海巡前，請先填關鍵字' };
+    if (!wanted && !target?.account_name) return { ok: false, error: '開啟海巡前，請先填這個品牌的 Threads 帳號' };
+  }
+  const driver = input.patrolSearchDriver === 'go' || input.patrolSearchDriver === 'agent' ? input.patrolSearchDriver : null;
+  const rows = await sql`
+    WITH changed AS (
+      UPDATE brand_social_accounts SET
+        is_primary = true, account_name = coalesce(${wanted}, account_name),
+        patrol_daily_count = coalesce(${input.patrolDailyCount != null ? count : null}::int, patrol_daily_count),
+        patrol_times = coalesce(${times}::text[], patrol_times), patrol_keywords = coalesce(${keywords}::text[], patrol_keywords),
+        reply_daily_cap = coalesce(${daily}::int, reply_daily_cap), reply_hourly_cap = coalesce(${hourly}::int, reply_hourly_cap), updated_at = now()
+      WHERE id = ${target?.id ?? null}::uuid
+      RETURNING id
+    ), added AS (
+      INSERT INTO brand_social_accounts (brand_id, platform, account_name, is_primary, patrol_daily_count, patrol_times, patrol_keywords, reply_daily_cap, reply_hourly_cap)
+      SELECT ${brandId}::uuid, 'threads', ${wanted}, true, ${count}::int, coalesce(${times}::text[], ARRAY['10:00', '16:00']), ${keywords}::text[],
+        coalesce(${daily}::int, (SELECT reply_daily_limit FROM brands WHERE id = ${brandId}::uuid), 3), coalesce(${hourly}::int, 5)
+      WHERE ${target?.id ?? null}::uuid IS NULL
+      RETURNING id
+    )
+    UPDATE brands SET
+      patrol_enabled = coalesce(${typeof input.canPatrol === 'boolean' ? input.canPatrol : null}::boolean, patrol_enabled),
+      patrol_search_driver = coalesce(${driver}, patrol_search_driver), reply_daily_limit = coalesce(${daily}::int, reply_daily_limit), updated_at = now()
+    WHERE id = ${brandId}::uuid AND EXISTS (SELECT 1 FROM changed UNION ALL SELECT 1 FROM added)
+    RETURNING id
   `;
-  if (input.replyDailyCap != null) {
-    const daily = Math.max(0, Math.min(50, Math.round(input.replyDailyCap)));
-    await sql`UPDATE brands SET reply_daily_limit = ${daily}, updated_at = now() WHERE id = ${brandId}::uuid`;
-  }
-  if (input.patrolSearchDriver === 'go' || input.patrolSearchDriver === 'agent') {
-    await sql`
-      UPDATE brands SET patrol_search_driver = ${input.patrolSearchDriver}, updated_at = now()
-      WHERE id = ${brandId}::uuid
-    `;
-  }
-  const threadsName = input.threadsAccountName?.trim().replace(/^@/, '') || null;
-  if (threadsName) {
-    const existing = await sql`
-      SELECT id FROM brand_social_accounts
-      WHERE brand_id = ${brandId}::uuid AND platform = 'threads' AND is_primary LIMIT 1
-    `;
-    if (existing.length) {
-      await sql`UPDATE brand_social_accounts SET account_name = ${threadsName}, updated_at = now() WHERE id = ${(existing[0] as { id: string }).id}::uuid`;
-    } else {
-      await sql`
-        INSERT INTO brand_social_accounts (brand_id, platform, account_name, is_primary, status)
-        VALUES (${brandId}::uuid, 'threads', ${threadsName}, true, 'pending')
-      `;
-    }
-  }
+  return rows.length ? { ok: true } : { ok: false, error: '沒有寫進資料庫，請重新整理後再試' };
 }
 
 export async function approveReplyForMuse(env: Env, params: {
@@ -477,18 +469,21 @@ const PATROL_SCAN_INSTRUCTION = `Threads 熱門回覆（海巡專員）：
 4. 核准後等 GO 通知。用這個品牌的 Threads 帳號回覆，再 report_threads_reply。
 5. 若還沒到發送時間或已達上限，保持已核准，不要重送。`;
 
+/** 海巡 AI 的通知是否接好（跟品牌有沒有開海巡是兩回事） */
 export async function brandPatrolBotReady(env: Env, brandId: string): Promise<boolean> {
   const { brandPatrolBot } = await import('./bot-notify');
-  const bot = await brandPatrolBot(env, brandId);
-  return Boolean(bot.hasUrl && bot.hasAuth);
+  return Boolean(await brandPatrolBot(env, brandId));
 }
 
 export async function dispatchMuseThreadsScan(
   env: Env,
   params: { brandId: string; brandSlug: string; brandName: string; createdBy?: string | null },
 ): Promise<{ dispatched: boolean; detail: string }> {
+  if (!(await brandPatrolEnabled(env, params.brandId))) {
+    return { dispatched: false, detail: `${PATROL_OFF}，請先到海巡設定開啟` };
+  }
   if (!(await brandPatrolBotReady(env, params.brandId))) {
-    return { dispatched: false, detail: '請先在「連接我的 AI」設定海巡專員通知' };
+    return { dispatched: false, detail: '海巡 AI 的通知還沒接好，請組織管理者到「組織 AI 設定」完成' };
   }
   const sql = getSql(env);
   const active = await sql`
@@ -504,7 +499,7 @@ export async function dispatchMuseThreadsScan(
   }
   const { notifyPatrolScanWork } = await import('./bot-notify');
   const sent = await notifyPatrolScanWork(env, params.brandId, '請海巡專員搜尋公開貼文並提交候選回覆');
-  if (!sent) return { dispatched: false, detail: '海巡掃描通知沒有送出，請檢查海巡專員 webhook' };
+  if (!sent) return { dispatched: false, detail: '海巡掃描通知沒有送出，請到「組織 AI 設定」檢查海巡 AI 的通知' };
   return { dispatched: true, detail: '已通知海巡專員去 Threads 搜尋相關貼文，完成後會出現在待審核' };
 }
 
@@ -532,11 +527,9 @@ export async function dispatchDueMusePatrols(env: Env): Promise<number> {
   const rows = await sql`
     SELECT b.id, b.slug, b.name, a.patrol_times, a.patrol_daily_count
     FROM brands b
-    JOIN patrol_bots p ON p.id = b.patrol_bot_id
     LEFT JOIN brand_social_accounts a ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
-    WHERE b.is_active = true AND coalesce(b.patrol_search_driver, 'agent') = 'agent'
-      AND p.webhook_url IS NOT NULL AND p.webhook_auth IS NOT NULL
-      AND p.organization_id = b.organization_id
+    WHERE b.is_active = true AND b.patrol_enabled AND coalesce(b.patrol_search_driver, 'agent') = 'agent'
+      AND NOT coalesce(a.paused, false)
   ` as Array<{ id: string; slug: string; name: string; patrol_times: string[] | null; patrol_daily_count: number | null }>;
   const now = taipeiParts();
   let dispatched = 0;

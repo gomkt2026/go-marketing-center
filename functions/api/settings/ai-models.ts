@@ -3,13 +3,14 @@ import type { Env } from '../../_shared/env';
 import { requireSuperAdmin } from '../../_shared/auth';
 import { json, error } from '../../_shared/response';
 import { loadAiSettings, saveAiSetting, testAiModel } from '../../_shared/ai';
-import { AI_MODEL_CATALOG, AI_PURPOSES, DEFAULT_PURPOSE_MODEL, type AiPurpose } from '../../_shared/ai/models';
+import { AI_MODEL_CATALOG, AI_PURPOSES, IMAGE_MODEL_CATALOG, DEFAULT_PURPOSE_MODEL, type AiPurpose } from '../../_shared/ai/models';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
   const auth = await requireSuperAdmin(context.request, context.env);
   if (auth instanceof Response) return auth;
   return json({
     catalog: AI_MODEL_CATALOG,
+    imageCatalog: IMAGE_MODEL_CATALOG,
     defaults: DEFAULT_PURPOSE_MODEL,
     settings: await loadAiSettings(context.env),
   });

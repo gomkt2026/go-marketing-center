@@ -242,13 +242,17 @@ export function BrandSettingsCenter() {
               <select
                 value={settings.organizationId ?? ''}
                 disabled={saving}
-                onChange={(e) => void update({ organizationId: e.target.value || null })}
+                onChange={(e) => {
+                  const next = settings.organizations.find((o) => o.id === e.target.value)?.name ?? '未指定';
+                  if (window.confirm(`把${brand.name}移到「${next}」？\n\n原本組織的 AI 連線、額外通知和還沒送出的通知會立刻失效。製作會先暫停，等新組織的管理者到「AI 與通知」確認後才恢復。`)) void update({ organizationId: e.target.value || null });
+                }}
                 style={{ padding: '8px 10px', border: '1px solid var(--color-border)', borderRadius: 8, fontSize: 14 }}
               >
                 <option value="">未指定</option>
                 {settings.organizations.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
               </select>
-              <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>品牌沒填聯絡方式時，貼文文末用組織的。</span>
+              <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>AI 和審核都用組織的設定。品牌沒填聯絡方式時，貼文文末也用組織的。</span>
+              {settings.note && <span role="status" className="notice-warn">{settings.note}</span>}
             </label>
           )}
         </div>

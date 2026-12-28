@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -6,6 +7,8 @@ import { Tabs } from '@/components/ui/Tabs';
 import { useAuth } from '@/context/AuthContext';
 import { useBrand } from '@/context/BrandContext';
 import { api, ApiError } from '@/lib/api';
+import { copyText } from '@/lib/copy';
+import type { Brand } from '@/types';
 
 type ClientId = 'chatgpt' | 'claude' | 'grok' | 'gemini';
 
@@ -27,7 +30,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '在 ChatGPT 啟用開發者模式後新增 MCP 連接器，網址貼下方 MCP 網址。也可以先把貼上用語送進對話。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
+      '接上後可以問接下來要發什麼、哪些稿件待審、發文成效。',
     ],
   },
   {
@@ -38,7 +41,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '打開 Claude 的連接器，新增自訂連接器，網址貼下方 MCP 網址。若它要一段說明，貼上下方的話。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
+      '接上後可以問接下來要發什麼、哪些稿件待審、發文成效。',
     ],
   },
   {
@@ -49,7 +52,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '打開 Grok Bot 對話，貼上下方這段話送出。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
+      '接上後可以問接下來要發什麼、哪些稿件待審、發文成效。',
     ],
   },
   {
@@ -60,7 +63,7 @@ const CLIENTS: { id: ClientId; label: string; title: string; steps: string[] }[]
       '依上方按鈕產生金鑰並複製。',
       '在 Gemini 的擴充設定加入 MCP 伺服器，網址貼下方 MCP 網址。或把貼上用語送進對話。',
       '機器人確認連接器時，標頭用 x-api-key，值貼上 API Key。',
-      '接上後可問接下來要發什麼、發文成效，也可以請它把寫好的貼文和圖片送到待審。',
+      '接上後可以問接下來要發什麼、哪些稿件待審、發文成效。',
     ],
   },
 ];
@@ -69,31 +72,19 @@ function mcpUrl() {
   return `${window.location.origin}/mcp`;
 }
 
-function singleBrandPrompt(brand: { name: string; slug: string } | null) {
-  const focus = brand
-    ? `你只負責${brand.name}（${brand.slug}）。`
-    : '請先選定一個品牌，再複製這段話。';
+/** 依你看得到的組織和品牌產生說明，不寫死名稱。 */
+function personalPrompt(brands: Brand[]) {
+  const orgs = new Map<string, string[]>();
+  for (const brand of brands) {
+    const org = brand.organizationName ?? '其他';
+    orgs.set(org, [...(orgs.get(org) ?? []), `${brand.name}（${brand.slug}）`]);
+  }
   return [
     `加入這個 MCP 伺服器：${mcpUrl()}`,
-    '請用標頭 x-api-key 帶我的 Go Marketing API Key。連線後用繁體中文，只根據 Go Marketing 資料回答，不要編造數字。',
-    focus,
-    '可查接下來要發的行程、發文成效、市場情報，也可以討論想法。行程用 get_schedule 讀；你有想法時用 suggest_schedule_item 加成建議，等我採用。',
-    '行程上標 canClaim 的，是我交給你做的工作：先用 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回同一篇。待審中要重做，用 replace_pending_post 換同一篇的文案和全部圖片，不要另開新稿。',
-    '我是審核時：先 list_pending_posts，把品牌、組織、文案、圖片、平台和時間給我看。我說核准才 approve_and_schedule_post，說修改就 update_pending_post，說退件就 reject_or_revise_post。每次都要帶看到的 revision。審核金鑰只負責一個組織。',
-    `我說「送審」時，呼叫 submit_pending_post${brand ? `，brand 填 ${brand.slug}` : ''}。platforms 可以一次選 facebook、instagram、threads；多張圖片和影片照順序放進 media。送出後把 pendingId 和 notes 告訴我。被退回時用同一個 client_key 重送。`,
-    '圖片用公開網址，或先呼叫 save_image_asset 拿 asset id；影片先呼叫 create_video_upload。新稿把 asset id 照順序放進 submit_pending_post 的 media。只有要補到已經存在的貼文時，才用 attach_post_media。',
-    '只有我明確說要直接發或排程時，才可以呼叫 schedule_post 且 mode 設為 publish。沒說之前，一律送審。',
-  ].join('\n');
-}
-
-function portfolioPrompt() {
-  return [
-    `加入這個 MCP 伺服器：${mcpUrl()}`,
-    '請用標頭 x-api-key 帶我的 Go Marketing API Key。連線後用繁體中文，只根據 Go Marketing 資料回答，不要編造數字。',
-    '你是 TaskGo、Homigo、Washgo 的總和助理。用 get_portfolio 看三個品牌的行程、待審、近 7 日成效與下一檔。和居家居不在這份總覽裡。',
-    '寫入、產稿、存素材時必須指名 brand，只能是 taskgo、homigo 或 washgo。我說「送審」時用 submit_pending_post，圖片和影片照順序放進 media；只有要補到已經存在的貼文時才用 attach_post_media。',
-    '每個品牌一份行程：用 get_schedule 讀，用 suggest_schedule_item 加建議。標 canClaim 的工作先 claim_schedule_item 領取，做好後用 submit_pending_post 帶 schedule_item_id 交回。',
-    '只有我明確說要發或排程，而且指名品牌時，才可以呼叫 schedule_post 且 mode 設為 publish。',
+    '標頭名稱是 x-api-key，值由我自己填進連線設定。連線後用繁體中文，只根據 Go Marketing 的資料回答，不要編造數字。',
+    orgs.size ? `我看得到的品牌：\n${[...orgs].map(([org, names]) => `${org}：${names.join('、')}`).join('\n')}` : '我目前還沒有品牌。',
+    '每次查詢都要先確認是哪個品牌，brand 填括號裡的代號。不同組織的資料分開回答。',
+    '這條連線供我本人查行程、待審、成效和品牌資料，不能用來自動產稿、做影片、審核或海巡。',
   ].join('\n');
 }
 
@@ -104,10 +95,10 @@ function when(value: string | null) {
   return date.toLocaleString('zh-TW', { timeZone: 'Asia/Taipei', hour12: false });
 }
 
-/** 個人金鑰與貼上說明。放在「連接我的 AI」裡時不重複顯示標題。 */
-export function McpConnect({ embedded }: { embedded?: boolean }) {
+/** 個人金鑰，只供本人查詢。自動製作用的是組織連線。 */
+export function McpConnect() {
   const { user } = useAuth();
-  const { currentBrand } = useBrand();
+  const { brands } = useBrand();
   const [client, setClient] = useState<ClientId>('grok');
   const [keys, setKeys] = useState<McpKey[]>([]);
   const [name, setName] = useState('我的連接器');
@@ -129,26 +120,9 @@ export function McpConnect({ embedded }: { embedded?: boolean }) {
   }, []);
 
   async function copy(id: string, text: string) {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(text);
-      } else {
-        throw new Error('no clipboard');
-      }
-    } catch {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.left = '-9999px';
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand('copy');
-      area.remove();
-      if (!ok) {
-        setError('複製失敗，請手動選取文字');
-        return;
-      }
+    if (!(await copyText(text))) {
+      setError('複製失敗，請手動選取文字');
+      return;
     }
     setError('');
     setCopied(id);
@@ -182,14 +156,12 @@ export function McpConnect({ embedded }: { embedded?: boolean }) {
     }
   }
 
-  const brandPrompt = singleBrandPrompt(currentBrand ? { name: currentBrand.name, slug: currentBrand.slug } : null);
-  const allPrompt = portfolioPrompt();
+  const prompt = personalPrompt(brands);
 
   return (
     <div>
-      {!embedded && (
-        <PageHeader title="連接我的 AI" subtitle="產生金鑰，讓 ChatGPT、Claude、Grok、Gemini 讀你看得到的品牌資料。" />
-      )}
+      <PageHeader title="個人金鑰" subtitle="讓你自己的 ChatGPT、Claude、Grok、Gemini 查你看得到的品牌資料。" />
+      <p className="notice-warn" style={{ margin: '0 0 16px' }}>個人金鑰只供你本人查詢，不能用來自動產稿、做影片、審核或海巡。要接製作用的 AI，請到 <Link to="/settings/org-ai">組織 AI 設定</Link>。</p>
 
       <Card style={{ marginBottom: 16 }}>
         <h3 style={{ fontSize: 15, margin: '0 0 12px' }}>我的 AI 金鑰（ChatGPT、Claude、Grok、Gemini）</h3>
@@ -258,18 +230,7 @@ export function McpConnect({ embedded }: { embedded?: boolean }) {
         <ol style={{ margin: '0 0 16px', paddingLeft: 20, lineHeight: 1.75, fontSize: 14 }}>
           {active.steps.map((step) => <li key={step}>{step}</li>)}
         </ol>
-        <PromptBox
-          title={`貼給 ${active.label} 的訊息 · 單一品牌`}
-          text={brandPrompt}
-          copied={copied === 'brand'}
-          onCopy={() => copy('brand', brandPrompt)}
-        />
-        <PromptBox
-          title={`貼給 ${active.label} 的訊息 · 三品牌總和助理`}
-          text={allPrompt}
-          copied={copied === 'all'}
-          onCopy={() => copy('all', allPrompt)}
-        />
+        <PromptBox title={`貼給 ${active.label} 的說明`} text={prompt} copied={copied === 'prompt'} onCopy={() => copy('prompt', prompt)} />
         <p style={{ margin: '12px 0 0', fontSize: 13, color: 'var(--color-text-muted)' }}>
           MCP 網址：<a href={url}>{url}</a>
         </p>

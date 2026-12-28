@@ -9,7 +9,7 @@ import {
 } from './threads-replies';
 import { logActivity } from './activity';
 import { fetchGoogleTrendsTW } from './sources';
-import { getPatrolSearchDriver } from './threads-muse-replies';
+import { brandPatrolEnabled, getPatrolSearchDriver, PATROL_OFF } from './threads-muse-replies';
 
 // ============================================================================
 // 單一品牌 Threads 回覆輪:搜尋 → AI 挑文寫回覆 → 入庫 →(可)自動發布
@@ -37,7 +37,7 @@ export interface BrandReplyRoundResult {
   ok: boolean;
   /** cron 輪詢是否佔用「本輪品牌名額」;無帳號 / 失敗暫停 / 額度滿 不佔名額 */
   counted: boolean;
-  status: 'no_account' | 'failed_pause' | 'quota' | 'blocked_search' | 'empty' | 'queued' | 'published' | 'queue_full' | 'muse_scan';
+  status: 'no_account' | 'failed_pause' | 'quota' | 'blocked_search' | 'empty' | 'queued' | 'published' | 'queue_full' | 'muse_scan' | 'patrol_off';
   detail: string;
   canSearchPublic: boolean;
   autoReply: boolean;
@@ -178,11 +178,14 @@ export async function processBrandReplyRound(env: Env, params: {
   mode?: 'cron' | 'manual';
 }): Promise<BrandReplyRoundResult> {
   const mode = params.mode ?? 'cron';
+  if (!(await brandPatrolEnabled(env, params.brandId))) {
+    return emptyResult({ status: 'patrol_off', detail: `${PATROL_OFF}，請先到海巡設定開啟`, counted: false });
+  }
   const searchDriver = await getPatrolSearchDriver(env, params.brandId);
   if (searchDriver === 'agent') {
     const detail = mode === 'manual'
-      ? '此品牌由海巡專員／執行端搜尋，請用「立即掃文」排任務或等排程派單'
-      : '此品牌由海巡專員／執行端搜尋，GO 不自動 keyword 搜尋';
+      ? '此品牌由海巡 AI 搜尋，請用「立即掃文」排任務或等排程派單'
+      : '此品牌由海巡 AI 搜尋，GO 不自動 keyword 搜尋';
     return emptyResult({ status: 'muse_scan', detail, counted: false });
   }
   const account = await getThreadsAccount(env, params.brandId);

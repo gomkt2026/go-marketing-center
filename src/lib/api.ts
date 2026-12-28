@@ -659,6 +659,7 @@ export const api = {
       items: import('@/types').PublishEntry[]; plan?: import('@/types').PlanEntry[]; unscheduled?: number;
       weeklyRun?: { at: string; ok: boolean; created: number | null; summary: string | null } | null; from: string; to: string;
       weeklyPlanCount?: number; dailyPostCap?: number; replyDailyLimit?: number;
+      production?: ProductionInfo; reassignTo?: Array<{ id: string; name: string; kind: string }>;
     }>(
       `/api/brands/${slug}/schedule${suffix}`,
       { timeoutMs: WORKSPACE_TIMEOUT_MS },
@@ -1065,6 +1066,8 @@ export const api = {
       autoReplyReady: boolean;
       museReplyReady?: boolean;
       canPatrol?: boolean;
+      /** 海巡 AI 的通知有沒有接好 */
+      patrolNoticeReady?: boolean;
       patrolTimes?: string[];
       patrolDailyCount?: number;
       patrolKeywords?: string[];
@@ -1946,8 +1949,6 @@ export const interviewApi = {
 // ============================================================================
 
 export type AutomationMode = 'off' | 'draft_only' | 'auto';
-export type AgentKind = 'muse' | 'grokbot';
-export type ReplyPolicy = 'review_all' | 'review_risky' | 'auto';
 
 export interface Organization { id: string; slug: string; name: string; defaultCta: string | null }
 
@@ -1982,43 +1983,21 @@ export interface BrandSettings {
   /** Buffer 的連線狀態。品牌目前用 Buffer 時，和 connection 是同一份。 */
   bufferConnection: PublishConnection;
   channelHistory: Array<{ id: string; at: string; by: string | null; from: string | null; to: string | null }>;
-  reviewAgent?: 'muse' | 'grokbot';
-  executorAgent?: 'muse' | 'grokbot';
-  mediaAgent?: 'muse' | 'grokbot';
-  museReviewIntervalMin?: number;
-  museReviewPrompt?: string;
-  grokbotWebhook?: { hasUrl: boolean; hasAuth: boolean };
-  reviewBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
-  reviewBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
-  patrolBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
-  patrolBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
-  videoProduceBot?: { id: string | null; name: string | null; hasUrl: boolean; hasAuth: boolean };
-  videoProduceBots?: Array<{ id: string; name: string; hasUrl: boolean; hasAuth: boolean }>;
+  organizationName?: string | null;
+  aiPaused?: boolean;
+  note?: string | null;
 }
 
-export interface AgentConnector {
-  id: string;
-  brandId: string;
-  agent: AgentKind;
-  label: string | null;
-  externalAgentId: string | null;
-  canPost: boolean;
-  canDraft: boolean;
-  canReply: boolean;
-  canPatrol: boolean;
-  platforms: string[];
-  monthlyPostQuota: number;
-  priority: number;
-  claimTimeoutMin: number;
-  replyPolicy: ReplyPolicy;
-  enabled: boolean;
-  paused: boolean;
-  lastSeenAt: string | null;
-  keyPrefix: string | null;
-  postsThisMonth: number;
+/** 目前由誰製作。設定只在組織，品牌沒有自己的 */
+export interface ProductionInfo {
+  organizationId: string | null;
+  organizationName: string | null;
+  status: 'legacy' | 'switching' | 'active' | null;
+  mode: 'go' | 'external' | null;
+  post: { name: string | null; problem: string | null };
+  video: { name: string | null; problem: string | null };
+  stopped: string | null;
 }
-
-export type ConnectorInput = Partial<Omit<AgentConnector, 'id' | 'brandId' | 'lastSeenAt' | 'keyPrefix' | 'postsThisMonth'>> & { agent: AgentKind };
 
 export interface AgentBrandSummary {
   id: string;
@@ -2034,6 +2013,10 @@ export interface AgentBrandSummary {
   pendingReview: number;
   published7d: number;
   failed7d: number;
+  ai: {
+    organizationId: string | null; organizationName: string | null; status: string | null; mode: string | null;
+    producer: string | null; videoProducer: string | null; stopped: string | null;
+  };
 }
 
 export interface AgentEvent {
@@ -2073,7 +2056,8 @@ export interface AgentTask {
   brandId: string;
   brandSlug: string;
   brandName: string;
-  agent: AgentKind;
+  agent: string;
+  assigneeName?: string | null;
   kind: string;
   title: string | null;
   instruction: string;
@@ -2088,47 +2072,8 @@ export interface AgentTask {
 export const brandSettingsApi = {
   organizations: () => request<{ organizations: Organization[] }>('/api/organizations'),
   get: (slug: string) => request<BrandSettings>(`/api/brands/${slug}/settings`),
-  update: (slug: string, body: {
-    automationMode?: AutomationMode;
-    organizationId?: string | null;
-    reviewAgent?: 'muse' | 'grokbot';
-    executorAgent?: 'muse' | 'grokbot';
-    mediaAgent?: 'muse' | 'grokbot';
-    museReviewIntervalMin?: number;
-    grokbotWebhookUrl?: string;
-    grokbotWebhookAuth?: string;
-    reviewBotId?: string | null;
-    reviewBotName?: string;
-    reviewBotWebhookUrl?: string;
-    reviewBotWebhookAuth?: string;
-    patrolBotId?: string | null;
-    patrolBotName?: string;
-    patrolBotWebhookUrl?: string;
-    patrolBotWebhookAuth?: string;
-    videoProduceBotId?: string | null;
-    videoProduceBotName?: string;
-    videoProduceBotWebhookUrl?: string;
-    videoProduceBotWebhookAuth?: string;
-  }) =>
+  update: (slug: string, body: { automationMode?: AutomationMode; organizationId?: string | null }) =>
     request<BrandSettings>(`/api/brands/${slug}/settings`, { method: 'PATCH', body: JSON.stringify(body) }),
-  connectors: (slug: string) => request<{ connectors: AgentConnector[] }>(`/api/brands/${slug}/connectors`),
-  saveConnector: (slug: string, connector: ConnectorInput) =>
-    request<{ connector: AgentConnector }>(`/api/brands/${slug}/connectors`, {
-      method: 'POST', body: JSON.stringify({ action: 'save', connector }),
-    }),
-  issueKey: (slug: string, connectorId: string) =>
-    request<{
-      connector: AgentConnector;
-      token: string;
-      setup: { mcpUrl: string; mcpSteps: string[]; systemInstructions: string };
-      configPack: string;
-    }>(`/api/brands/${slug}/connectors`, {
-      method: 'POST', body: JSON.stringify({ action: 'issue_key', connectorId }),
-    }),
-  connectorAction: (slug: string, connectorId: string, action: 'pause' | 'resume' | 'delete') =>
-    request<{ ok?: boolean; connector?: AgentConnector }>(`/api/brands/${slug}/connectors`, {
-      method: 'POST', body: JSON.stringify({ action, connectorId }),
-    }),
   botNotices: (slug: string) =>
     request<{ notices: unknown[]; missedPlan: unknown[] }>(`/api/brands/${slug}/bot-notices`),
   resendBotNotice: (slug: string, noticeId: string) =>
@@ -2182,19 +2127,15 @@ export const bufferApi = {
 };
 
 export const agentsApi = {
-  overview: () => request<{ brands: AgentBrandSummary[]; connectors: AgentConnector[]; events: AgentEvent[] }>('/api/agents/overview'),
+  overview: () => request<{ brands: AgentBrandSummary[]; events: AgentEvent[] }>('/api/agents/overview'),
   inbox: (status: 'pending' | 'all' = 'pending') => request<{ items: InboxItem[] }>(`/api/agents/inbox?status=${status}`),
   inboxAction: (id: string, action: 'approve' | 'takeover' | 'resolve' | 'save_knowledge', reply?: string) =>
     request<{ ok: boolean; message: string }>('/api/agents/inbox', { method: 'POST', body: JSON.stringify({ id, action, reply }) }),
   tasks: () => request<{ tasks: AgentTask[] }>('/api/agents/tasks'),
-  createTasks: (body: { brandIds: string[]; agent: AgentKind; kind?: string; title?: string; instruction: string }) =>
-    request<{ created: number; skipped: string[] }>('/api/agents/tasks', { method: 'POST', body: JSON.stringify({ action: 'create', ...body }) }),
+  createTasks: (body: { brandIds: string[]; kind?: string; title?: string; instruction: string }) =>
+    request<{ created: number; skipped: string[]; byGo?: number }>('/api/agents/tasks', { method: 'POST', body: JSON.stringify({ action: 'create', ...body }) }),
   taskAction: (taskId: string, action: 'cancel' | 'done' | 'retry') =>
     request<{ ok: boolean }>('/api/agents/tasks', { method: 'POST', body: JSON.stringify({ action, taskId }) }),
-  connectorPause: (connectorId: string, paused: boolean) =>
-    request<{ ok: boolean }>('/api/agents/tasks', {
-      method: 'POST', body: JSON.stringify({ action: paused ? 'pause_connector' : 'resume_connector', connectorId }),
-    }),
 };
 
 export interface MediaPostOption {
@@ -2205,18 +2146,11 @@ export interface MediaPostOption {
   scheduledAt: string | null;
 }
 
-export interface MediaAgentOption {
-  agent: AgentKind;
-  paused: boolean;
-  connected: boolean;
-  lastSeenAt: string | null;
-}
-
 export const mediaApi = {
   load: (slug: string) =>
-    request<{ tasks: AgentTask[]; agents: MediaAgentOption[]; posts: MediaPostOption[] }>(`/api/brands/${slug}/media`),
-  create: (slug: string, body: { kind: 'card' | 'video'; agent: AgentKind; instruction: string; contentId: string | null; count: number }) =>
-    request<{ created: number }>(`/api/brands/${slug}/media`, { method: 'POST', body: JSON.stringify({ action: 'create', ...body }) }),
+    request<{ tasks: AgentTask[]; production: ProductionInfo; posts: MediaPostOption[] }>(`/api/brands/${slug}/media`),
+  create: (slug: string, body: { kind: 'card' | 'video'; instruction: string; contentId: string | null; count: number }) =>
+    request<{ created: number; byGo?: number; skipped?: string[] }>(`/api/brands/${slug}/media`, { method: 'POST', body: JSON.stringify({ action: 'create', ...body }) }),
   action: (slug: string, taskId: string, action: 'done' | 'retry' | 'cancel') =>
     request<{ ok: boolean }>(`/api/brands/${slug}/media`, { method: 'POST', body: JSON.stringify({ action, taskId }) }),
 };
@@ -2354,9 +2288,12 @@ export const planApi = {
   update: (slug: string, id: string, fields: PlanFields) => planPost<{ id: string }>(slug, { action: 'update', id, ...fields }),
   remove: (slug: string, id: string) => planPost(slug, { action: 'remove', id }),
   takeBack: (slug: string, id: string) => planPost(slug, { action: 'take_back', id }),
-  adopt: (slug: string, mode: import('@/types').PlanMode, which: { ids: string[] } | { from: string; to: string }) => (
-    planPost<{ adopted: string[]; skipped: Array<{ id: string; title: string; reason: string }> }>(slug, { action: 'adopt', mode, ...which })
+  /** mode 只有還沒轉換的組織要帶；已轉換的由組織設定決定 */
+  adopt: (slug: string, mode: import('@/types').PlanMode | null, which: { ids: string[] } | { from: string; to: string }) => (
+    planPost<{ adopted: string[]; skipped: Array<{ id: string; title: string; reason: string }>; assigneeName: string | null }>(slug, { action: 'adopt', ...(mode ? { mode } : {}), ...which })
   ),
+  /** to：go 或 AI 的 id。只有組織管理者能改派 */
+  reassign: (slug: string, id: string, to: string) => planPost(slug, { action: 'reassign', id, to }),
   writeCopy: (slug: string, fields: PlanFields & { mediaNames?: string }) => (
     planPost<{ body: string; hashtags: string[] }>(slug, { action: 'write_copy', ...fields }, 90_000)
   ),
@@ -2381,7 +2318,13 @@ export interface PublishOptions {
   platforms: Record<SocialPlatform, { ready: boolean; account: string | null; reason: string | null; suggestedAt: string }>;
 }
 
+/** 審核通知送到哪裡、有沒有送到 */
+export interface ReviewNotice { id: string; status: string; channel: string; to: string | null; error: string | null; at: string | null }
+
 export interface PendingConfirmation {
+  notice?: ReviewNotice | null;
+  source?: 'go' | 'external' | 'existing';
+  assigneeName?: string | null;
   id: string;
   kind: 'post' | 'seo_article' | 'reply';
   status: string;
@@ -2406,7 +2349,7 @@ export interface PendingConfirmation {
 }
 
 export const pendingApi = {
-  list: (slug: string) => request<{ items: PendingConfirmation[]; publish?: PublishOptions }>(`/api/brands/${slug}/pending`),
+  list: (slug: string) => request<{ items: PendingConfirmation[]; returned?: import('@/types').PlanEntry[]; publish?: PublishOptions }>(`/api/brands/${slug}/pending`),
   decide: (slug: string, pendingId: string, decision: 'approve' | 'reject' | 'revise', extra: { comment?: string; scheduledAt?: string; revision?: number } = {}) =>
     request<{ ok: boolean; scheduledAt?: string; sendLabel?: string; sendState?: string }>(`/api/brands/${slug}/pending`, {
       method: 'POST', body: JSON.stringify({ pendingId, decision, ...extra }), timeoutMs: 60_000,
@@ -2491,6 +2434,7 @@ export const orgApi = {
 export const aiModelsApi = {
   get: () => request<{
     catalog: Array<{ id: string; provider: string; label: string }>;
+    imageCatalog: Array<{ id: string; provider: string; label: string }>;
     settings: Array<{ purpose: string; provider: string; model: string }>;
     defaults: Record<string, { provider: string; model: string }>;
   }>('/api/settings/ai-models'),
@@ -2507,6 +2451,7 @@ export const aiModelsApi = {
 export type OutputPlatform = 'facebook' | 'instagram' | 'threads';
 
 export interface VideoOutput {
+  notice?: ReviewNotice | null;
   id: string;
   brandSlug: string;
   title: string;
@@ -2594,4 +2539,92 @@ export const videoOutputsApi = {
       xhr.onerror = () => reject(new ApiError(0, '網路中斷，請再試一次'));
       xhr.send(file);
     }),
+};
+
+// ---------------------------------------------------------------- 組織 AI 設定
+
+export type ProductionMode = 'go' | 'external';
+export type OrgBotKind = 'produce' | 'video' | 'review' | 'patrol';
+export type OrgKeyRole = 'produce' | 'review' | 'patrol';
+
+export interface OrgBot {
+  id: string; kind: OrgBotKind; name: string; hasUrl: boolean; hasAuth: boolean;
+  pingAt: string | null; listAt: string | null; testAt: string | null; testOk: boolean | null; testError: string | null;
+}
+export interface OrgKey {
+  id: string; name: string; keyPrefix: string; lastUsedAt: string | null; createdAt: string; role: OrgKeyRole; superseded: boolean; pingAt: string | null; createdBy: string | null;
+}
+export interface OrgCheck { id: string; label: string; done: boolean; hint: string }
+export interface OrgWork {
+  kind: 'plan' | 'draft' | 'task'; id: string; brandId: string; brandSlug: string; brandName: string; title: string; video: boolean;
+  stage: 'waiting' | 'working' | 'returned'; claimedAt: string | null; assigneeId: string | null; assigneeName: string | null; notified: boolean;
+}
+export interface OrgAiSettingsPatch {
+  reviewChannel?: 'line' | 'review_bot'; reviewUserId?: string | null; reviewLineEnabled?: boolean; paused?: boolean; canDraft?: boolean; platforms?: string[];
+  weeklySuggestions?: boolean; autoProduceWeekly?: boolean; notifyPublishSuccess?: boolean; monthlyBudgetTwd?: number | null;
+  botIds?: Partial<Record<OrgBotKind, string | null>>; targetMode?: ProductionMode | null;
+}
+interface OrgAiHead {
+  organization: { id: string; slug: string; name: string }; status: 'legacy' | 'switching' | 'active'; mode: ProductionMode;
+}
+export interface OrgAiSummary extends OrgAiHead {
+  canManage: false; reviewChannel: 'line' | 'review_bot'; paused: boolean; makers: { post: string | null; video: string | null };
+}
+export interface OrgAiView extends OrgAiHead {
+  canManage: true; targetMode: ProductionMode | null; switchedAt: string | null; me: string;
+  settings: Required<Omit<OrgAiSettingsPatch, 'targetMode' | 'botIds'>> & { botIds: Record<OrgBotKind, string | null> };
+  bots: OrgBot[];
+  reviewers: Array<{ id: string; name: string; member: boolean; bound: boolean }>;
+  reviewTest: { userId?: string; ok?: boolean; error?: string | null; at?: string } | null;
+  line: { configured: boolean; sentThisMonth: number; quota: { limit: number | null; used: number; remaining: number | null; warn: boolean } | null };
+  keys: OrgKey[];
+  usage: { month: string; usedTwd: number; reservedTwd: number; limitTwd: number | null; brands: Array<{ brandId: string; name: string; twd: number }> };
+  brands: Array<{ id: string; slug: string; name: string; aiPaused: boolean; patrolEnabled: boolean; knowledgeReady: boolean; publishReady: boolean; publishChannel: string | null; publishSummary: string }>;
+  work: OrgWork[];
+  switching: {
+    target: ProductionMode; checks: OrgCheck[]; oldBrandKeys: number;
+    before: Array<{ id: string; slug: string; name: string; aiPaused: boolean; patrolEnabled: boolean; before: { produce: string | null; video: string | null; review: string | null; patrol: string | null } }>;
+    personalKeys: Array<{ id: string; name: string; keyPrefix: string; owner: string; mine: boolean; lastAt: string }>;
+  } | null;
+  todo: OrgCheck[];
+  note?: string | null; token?: string; tokenRole?: OrgKeyRole;
+}
+
+export const orgAiApi = {
+  get: (organizationId: string) => request<OrgAiView | OrgAiSummary>(`/api/organizations/${organizationId}/ai-settings`),
+  act: (organizationId: string, body: {
+    action: 'save' | 'save_bot' | 'test_bot' | 'test_line' | 'create_key' | 'revoke_key' | 'start_switch' | 'cancel_switch' | 'complete_switch' | 'reassign';
+    settings?: OrgAiSettingsPatch;
+    bot?: { kind: OrgBotKind; id?: string | null; name?: string; webhookUrl?: string; webhookAuth?: string };
+    key?: { role?: OrgKeyRole; replace?: boolean; id?: string };
+    target?: ProductionMode; unfinished?: 'keep' | 'reassign';
+    work?: { kind: OrgWork['kind']; id: string; to: string };
+  }) => request<OrgAiView>(`/api/organizations/${organizationId}/ai-settings`, { method: 'POST', body: JSON.stringify(body), timeoutMs: 60_000 }),
+};
+
+export interface BrandAiView {
+  organization: { id: string; name: string } | null;
+  canManageOrg: boolean;
+  canManage: boolean;
+  production: ProductionInfo;
+  review: { channel: 'line' | 'review_bot'; name: string | null; ready: boolean } | null;
+  connection: { connected: boolean; lastAt: string | null; noticeOk: boolean | null } | null;
+  paused: { brand: boolean; organization: boolean; reason: string | null };
+  patrolEnabled: boolean; patrolName: string | null;
+  missing: string[];
+  line: { configured: boolean; me: { id: string; bound: boolean; displayName: string | null; addFriendUrl: string } };
+  subscribers: Array<{
+    id: string; userId: string; name: string; status: 'pending' | 'active' | 'paused'; statusReason: string | null; bound: boolean;
+    notifyReview: boolean; notifyFailed: boolean; lastTestAt: string | null; lastTestOk: boolean | null; lastTestError: string | null;
+  }>;
+  people: Array<{ id: string; name: string; bound: boolean }>;
+  note?: string;
+}
+
+export const brandAiApi = {
+  get: (slug: string) => request<BrandAiView>(`/api/brands/${slug}/ai`),
+  act: (slug: string, body: {
+    action: 'pause' | 'add' | 'update' | 'test' | 'disable' | 'enable' | 'remove';
+    paused?: boolean; userId?: string; subscriberId?: string; notifyReview?: boolean; notifyFailed?: boolean;
+  }) => request<BrandAiView>(`/api/brands/${slug}/ai`, { method: 'POST', body: JSON.stringify(body) }),
 };

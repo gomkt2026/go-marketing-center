@@ -5,6 +5,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { videoOutputsApi, type OutputPlatform, type VideoOutput } from '@/lib/api';
 import { formatTaipei } from '@/lib/time';
+import { NoticeLine } from '@/pages/content/NoticeLine';
 import { PLATFORM_LABEL } from '@/pages/content/review-items';
 
 const SOCIAL: OutputPlatform[] = ['facebook', 'instagram', 'threads'];
@@ -57,6 +58,7 @@ export function OutputReview({ slug, output, canReview, refreshing, onBack, onDo
         <p style={{ fontSize: 13 }}>
           {output.crewName ? `${output.crewName}，` : ''}{output.via === 'skill' ? '剪輯 Skill 上傳' : '從後台上傳'}{output.uploader ? `，${output.uploader}` : ''}，{formatTaipei(output.createdAt)}
         </p>
+        <NoticeLine slug={slug} notice={output.notice} canReview={canReview} />
       </div>
       {output.videoUrl && <video key={output.videoUrl} className="out-video" src={output.videoUrl} poster={output.coverUrl ?? undefined} controls playsInline preload="metadata" />}
       <div className="review-body">

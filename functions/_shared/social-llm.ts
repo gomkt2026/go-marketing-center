@@ -3,16 +3,27 @@ import { claudeChatJson } from './claude';
 import { chatCompleteJson, OpenAIError, type ChatMessage } from './openai';
 
 /**
- * 三品牌發文文案：有 Claude 金鑰就走 Haiku，失敗才退回 OpenAI 文字模型。
+ * 社群文案：用「AI 模型」頁選的模型，預設 Claude Haiku，失敗才退回 OpenAI 文字模型。
  * 圖片仍走 OpenAI，不經過這裡。
  */
 export async function socialChatJson<T>(
   env: Env,
   params: { messages: ChatMessage[]; temperature?: number; maxTokens?: number },
 ): Promise<T> {
+  const { resolvePurposeModel } = await import('./ai');
+  const chosen = await resolvePurposeModel(env, 'social_copy');
+  if (chosen.provider === 'openai') {
+    try {
+      return await chatCompleteJson<T>(env, { ...params, model: chosen.model });
+    } catch (e) {
+      if (!env.ANTHROPIC_API_KEY) throw e;
+      console.error('[social-llm] OpenAI 產文失敗，改走 Claude', e instanceof Error ? e.message : e);
+      return claudeChatJson<T>(env, params);
+    }
+  }
   if (!env.ANTHROPIC_API_KEY) return chatCompleteJson<T>(env, params);
   try {
-    return await claudeChatJson<T>(env, params);
+    return await claudeChatJson<T>(env, { ...params, model: chosen.model });
   } catch (e) {
     console.error('[social-llm] Claude 產文失敗，改走 OpenAI', e instanceof Error ? e.message : e);
     return chatCompleteJson<T>(env, params);

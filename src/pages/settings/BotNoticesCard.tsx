@@ -13,7 +13,15 @@ type NoticeRow = {
   sentAt: string | null;
   createdAt: string;
   entityId: string | null;
+  channel?: string | null;
+  recipientName?: string | null;
 };
+
+const KIND: Record<string, string> = {
+  review: '待審', produce: '行程製作', video_produce: '影片製作', task: '任務', content_revise: '稿件修改', video_revise: '影片修改', publish_result: '發布結果',
+  publish_failed: '發布失敗', patrol: '海巡', social_inbox: '留言', reply: '回覆', reply_review: '回覆待審', budget: '費用提醒', podcast: 'Podcast', account_paused: '帳號暫停', test: '測試',
+};
+const STATUS: Record<string, string> = { pending: '等待送出', sent: '已送達', failed: '沒送到', cancelled: '已取消' };
 
 type MissedPlan = {
   id: string; title: string | null; scheduledAt: string | null; status: string; revision: number;
@@ -25,6 +33,7 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
   const [missedPlan, setMissedPlan] = useState<MissedPlan[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [all, setAll] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
   async function load() {
@@ -47,7 +56,7 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
     setMessage(null);
     try {
       await brandSettingsApi.resendBotNotice(slug, noticeId);
-      setMessage('已排入重送');
+      setMessage('已重送');
       await load();
     } catch (e) {
       setMessage(e instanceof Error ? e.message : '重送失敗');
@@ -71,55 +80,39 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
   }
 
   return (
-    <Card style={{ display: 'grid', gap: 12 }}>
-      <div>
-        <h3 style={{ fontSize: 16, margin: 0 }}>通知紀錄與漏送</h3>
-        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '6px 0 0' }}>
-          只列出通知未送達、且行程仍有效的項目。可逐筆重送。
-        </p>
-      </div>
-      {message && <p style={{ fontSize: 13, margin: 0 }}>{message}</p>}
-      {loading ? <p style={{ fontSize: 13, margin: 0 }}>載入中…</p> : (
-        <>
-          <div>
-            <strong style={{ fontSize: 13 }}>最近通知</strong>
-            {notices.length === 0 ? (
-              <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)' }}>尚無紀錄</p>
-            ) : (
-              <ul style={{ listStyle: 'none', padding: 0, margin: '8px 0 0', display: 'grid', gap: 8 }}>
-                {notices.map((n) => (
-                  <li key={n.id} style={{ fontSize: 12.5, borderBottom: '1px solid var(--color-border)', paddingBottom: 6 }}>
-                    <Badge tone={n.status === 'sent' ? 'primary' : n.status === 'failed' ? 'danger' : 'accent'}>{n.status}</Badge>
-                    {' '}{n.kind} · {new Date(n.createdAt).toLocaleString('zh-TW')}
-                    {n.lastError && <span style={{ color: '#B85454' }}> · {n.lastError}</span>}
-                    {canManage && n.status !== 'sent' && (
-                      <Button variant="ghost" disabled={busyId === n.id} onClick={() => void resend(n.id)} style={{ marginLeft: 8 }}>
-                        重送
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-          {missedPlan.length > 0 && (
-            <div style={{ fontSize: 12.5 }}>
-              <strong>漏送且仍有效的行程 {missedPlan.length} 筆</strong>
-              {missedPlan.map((m) => (
-                <div key={m.id} style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 6, flexWrap: 'wrap' }}>
-                  <span style={{ color: 'var(--color-text-muted)' }}>
-                    {m.title ?? '（無標題）'} · {m.scheduledAt ? new Date(m.scheduledAt).toLocaleString('zh-TW') : '未排時間'} · {m.noticeStatus ?? m.status}
-                    {m.lastError ? ` · ${m.lastError}` : ''}
-                  </span>
-                  {canManage && (
-                    <Button variant="ghost" disabled={busyId === m.id} onClick={() => void resendPlan(m.id)}>重送</Button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-        </>
+    <Card className="settings-card">
+      <h2>通知紀錄</h2>
+      {message && <p role="status" className="muted">{message}</p>}
+      {missedPlan.length > 0 && (
+        <div className="settings-block">
+          <h3>還沒通知到 AI 的行程</h3>
+          <ul className="row-list">
+            {missedPlan.map((m) => (
+              <li key={m.id}>
+                <div>{m.title ?? '未命名'}<small>{m.scheduledAt ? new Date(m.scheduledAt).toLocaleString('zh-TW') : '還沒排時間'}{m.lastError ? `・${m.lastError}` : ''}</small></div>
+                {canManage && <Button variant="secondary" disabled={busyId === m.id} onClick={() => void resendPlan(m.id)}>重送通知</Button>}
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
+      {loading && notices.length === 0 ? <p className="muted">載入中…</p> : notices.length === 0 ? <p className="muted">還沒有通知。</p> : (
+        <ul className="row-list">
+          {notices.slice(0, all ? undefined : 8).map((n) => (
+            <li key={n.id}>
+              <div>
+                {KIND[n.kind] ?? '其他通知'}{n.recipientName ? ` → ${n.recipientName}` : ''}{n.channel === 'line' ? '（LINE）' : ''}
+                <small>{new Date(n.sentAt ?? n.createdAt).toLocaleString('zh-TW')}{n.lastError && n.status !== 'sent' ? `・${n.lastError}` : ''}</small>
+              </div>
+              <div className="review-buttons" style={{ alignItems: 'center' }}>
+                <Badge tone={n.status === 'sent' ? 'success' : n.status === 'failed' ? 'danger' : 'default'}>{STATUS[n.status] ?? n.status}</Badge>
+                {canManage && (n.status === 'failed' || n.status === 'pending') && <Button variant="ghost" disabled={busyId === n.id} onClick={() => void resend(n.id)}>重送</Button>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      {!all && notices.length > 8 && <div><Button variant="ghost" onClick={() => setAll(true)}>看全部 {notices.length} 則</Button></div>}
     </Card>
   );
 }

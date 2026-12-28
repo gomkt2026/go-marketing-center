@@ -445,3 +445,16 @@ export function describeAssetForPrompt(asset: {
     asset.caption ? `說明:${asset.caption}` : '',
   ].filter(Boolean).join('；');
 }
+
+/** 角色或畫風參考圖。只認使用中、而且名稱或用途寫明是參考的圖，標了「不拿去生圖」的不用。 */
+export async function brandReferenceImage(env: Env, brandId: string): Promise<{ id: string; fileUrl: string } | null> {
+  const rows = await getSql(env)`
+    SELECT id, file_url FROM brand_assets
+    WHERE brand_id = ${brandId}::uuid AND asset_type::text = 'image' AND asset_status = 'active' AND file_url IS NOT NULL
+      AND concat_ws(' ', name, usage_context, caption) ~ '(角色|人物|人設|畫風|風格)[^，。]{0,6}(參考|設定|定裝)|定裝照|三視圖'
+      AND concat_ws(' ', name, usage_context, caption) !~ '不拿去生圖|不進生圖'
+    ORDER BY (coalesce(usage_context, '') ~ '參考|設定') DESC, created_at DESC LIMIT 1
+  `.catch(() => []);
+  const row = rows[0] as { id: string; file_url: string } | undefined;
+  return row ? { id: row.id, fileUrl: row.file_url } : null;
+}

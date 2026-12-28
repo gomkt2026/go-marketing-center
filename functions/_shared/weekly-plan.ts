@@ -8,8 +8,11 @@ import { loadExistingProfile } from './brand-interview';
 import { getPlatformReadiness } from './publish-channel';
 import { SOCIAL_PLATFORMS } from './post-media';
 import { slotKindLabel, type PostingSlotKind } from './posting-slots';
+import { estimateTwd, releaseBudget, reserveBudget } from './ai-budget';
+import { ensureOrgAiSchema } from './org-ai-schema';
+import { productionStopped, resolveBrandAi } from './org-ai-settings';
 import {
-  createPlanItem, loadTaken, nearestFree, readFormat, readPlatforms, similarTopic, type Taken,
+  adoptPlanItems, createPlanItem, notifyAssigned, loadTaken, nearestFree, readFormat, readPlatforms, similarTopic, type Taken,
 } from './plan-items';
 
 // ============================================================================
@@ -114,14 +117,14 @@ interface Suggested {
   pillar?: string; topic?: string; hook?: string; cta?: string; reason?: string;
 }
 
-export interface WeeklyPlanResult { weekKey: string; created: number; kept: number; summary: string }
+export interface WeeklyPlanResult { weekKey: string; created: number; kept: number; summary: string; ids?: string[]; adopted?: number }
 
 /** 換掉的只有 Go 上次產、還沒採用也沒改過的建議；其他都保留。 */
 export async function generateWeeklyPlan(
   env: Env,
   brand: { id: string; slug: string; name: string },
   weekKey: string,
-  opts?: { fill?: boolean },
+  opts?: { fill?: boolean; noVideo?: boolean },
 ): Promise<WeeklyPlanResult> {
   const sql = getSql(env);
   const from = startMs(weekKey);
@@ -180,7 +183,9 @@ export async function generateWeeklyPlan(
           '規則：',
           '- 每篇只講一個主題、一個行動呼籲。主題要具體到看得出要寫什麼，不要寫「品牌介紹」這種大題目。',
           `- platforms 只能用：${platforms.join('、')}。同一個主題適合多個平台時可以一起發。`,
-          '- format 只能是 text、image、carousel、video。有步驟或清單用 carousel；要示範動作才用 video，一週最多 2 篇；Instagram 不能用 text。',
+          opts?.noVideo
+            ? '- format 只能是 text、image、carousel，不要排影片。有步驟或清單用 carousel；Instagram 不能用 text。'
+            : '- format 只能是 text、image、carousel、video。有步驟或清單用 carousel；要示範動作才用 video，一週最多 2 篇；Instagram 不能用 text。',
           `- 同一品牌兩篇至少隔 2 小時，一天最多 ${dailyCap} 篇，所有平台合計。一篇同時發多個平台算一篇。盡量分散在不同天。`,
           '- 照內容支柱的比例分配。表現好的貼文可以延伸切角，但不能重複主題。',
           '- 市場情報只有真的跟這個品牌的客人有關才用，不要硬扯。',
@@ -229,7 +234,8 @@ export async function generateWeeklyPlan(
     // 有一個平台撞期就先一起移開，整天都沒空檔才放棄這篇
     const at = nearestFree(taken, asked, where);
     if (!at) continue;
-    const format = readFormat(item.format) ?? 'image';
+    const asIs = readFormat(item.format) ?? 'image';
+    const format = opts?.noVideo && asIs === 'video' ? 'image' : asIs;
     ready.push({ at, platforms: where, item, format: format === 'text' && where.includes('instagram') ? 'image' : format });
     taken.push({ id: '', at, platforms: where, title: topic });
     if (ready.length >= want) break;
@@ -245,16 +251,17 @@ export async function generateWeeklyPlan(
         AND coalesce(payload->'plan'->>'edited', 'false') <> 'true'
     `;
   }
-  let created = 0;
+  const ids: string[] = [];
   for (const { at, platforms: where, item, format } of ready) {
     const result = await createPlanItem(env, brand.id, {
       origin: 'weekly', actor: 'go', weekKey, checked: true, at, platforms: where, format: format ?? 'image',
       title: item.topic, reason: item.reason, pillar: item.pillar, hook: item.hook, cta: item.cta,
     });
-    if (result.ok) created += 1;
+    if (result.ok) ids.push(result.item.id);
   }
+  const created = ids.length;
   if (!created && !opts?.fill) throw new Error('建議沒有存進行程');
-  return { weekKey, created, kept: inWeek.length, summary: String(raw.summary ?? '').slice(0, 200) };
+  return { weekKey, created, kept: inWeek.length, summary: String(raw.summary ?? '').slice(0, 200), ids };
 }
 
 /** 記錄每次執行，行程表看得到上次什麼時候產、有沒有失敗。同一週同時只跑一個。 */
@@ -265,6 +272,11 @@ export async function runWeeklyPlan(
   actor: { userId?: string },
   opts?: { fill?: boolean },
 ): Promise<WeeklyPlanResult> {
+  const ai = await resolveBrandAi(env, brand.id);
+  const stopped = productionStopped(ai);
+  if (stopped) throw new Error(stopped);
+  const org = ai!.org!;
+  const goOnly = org.status === 'active' && org.mode === 'go';
   const sql = getSql(env);
   const state = JSON.stringify({ weekKey });
   const lock = await sql`
@@ -287,8 +299,22 @@ export async function runWeeklyPlan(
     action, entityType: 'schedule', afterState: { weekKey, ...extra },
   });
   try {
-    const result = await generateWeeklyPlan(env, brand, weekKey, opts);
-    await note(DONE, { created: result.created, summary: result.summary });
+    const key = `weekly:${brand.id}`;
+    const budget = await reserveBudget(env, org.organizationId, key, estimateTwd(env, { kind: 'weekly' }));
+    if (!budget.ok) throw new Error(budget.error);
+    let result: WeeklyPlanResult;
+    try {
+      result = await generateWeeklyPlan(env, brand, weekKey, { ...opts, noVideo: goOnly });
+    } finally {
+      await releaseBudget(env, org.organizationId, key);
+    }
+    // 組織開了「自動製作每週建議」才直接交給 Go；使用者手動產生的一律先看過再採用
+    if (!actor.userId && goOnly && org.autoProduceWeekly && org.monthlyBudgetTwd !== null && result.ids?.length) {
+      const adopted = await adoptPlanItems(env, brand.id, { ids: result.ids });
+      result.adopted = adopted.adopted.length;
+      if (adopted.mode === 'external') await notifyAssigned(env, brand.id, adopted.adopted, `assigned:${Date.now()}`);
+    }
+    await note(DONE, { created: result.created, adopted: result.adopted ?? 0, summary: result.summary });
     return result;
   } catch (e) {
     await note(FAILED, { error: (e instanceof Error ? e.message : String(e)).slice(0, 200) }).catch(() => undefined);
@@ -316,9 +342,12 @@ export async function brandsDueForWeeklyPlan(env: Env, now = Date.now()): Promis
   const weekKey = weekStartOf(now, 1);
   const open = day === 6 || day === 0 || (day === 5 && local.getUTCHours() >= 10);
   if (!open) return { weekKey, brands: [] };
+  await ensureOrgAiSchema(env);
   const rows = await getSql(env)`
     SELECT b.id, b.slug, b.name FROM brands b
-    WHERE b.is_active = true
+    JOIN organization_ai_settings s ON s.organization_id = b.organization_id
+      AND (s.migration_status = 'legacy' OR (s.migration_status = 'active' AND s.weekly_suggestions_enabled AND NOT s.paused))
+    WHERE b.is_active = true AND NOT b.ai_paused
       AND NOT EXISTS (
         SELECT 1 FROM activity_logs a
         WHERE a.brand_id = b.id AND a.after_state->>'weekKey' = ${weekKey}

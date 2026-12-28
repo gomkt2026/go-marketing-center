@@ -24,7 +24,7 @@ const TOOLS = [
   },
   {
     name: 'suggest_schedule_item',
-    description: '在行程上新增一篇建議。只是建議，不會產內容也不會發布，要等使用者採用。同一個平台要隔 1 小時以上，主題不能和已有的重複；撞期時會回最近的空檔。',
+    description: '在行程上新增一篇建議。只是建議，不會產內容也不會發布，要等使用者採用。同一個平台要隔 2 小時以上，主題不能和已有的重複；撞期時會回最近的空檔。',
     properties: {
       scheduled_at: { type: 'string', description: '建議發布的 ISO 時間，例如 2027-01-05T20:00:00+08:00' },
       platforms: { type: 'array', items: { type: 'string', enum: ['facebook', 'instagram', 'threads'] } },
@@ -39,7 +39,7 @@ const TOOLS = [
   },
   {
     name: 'claim_schedule_item',
-    description: `領取行程上的一篇工作，領到後別的 AI 就不能領。${CLAIM_TTL_HOURS} 小時內做好，用 submit_pending_post 帶 schedule_item_id 交稿；做不了就用 release_schedule_item 還回去。`,
+    description: `領取行程上的一篇工作，領到後別的 AI 就不能領。${CLAIM_TTL_HOURS} 小時內做好，用 submit_pending_post 帶 schedule_item_id 交稿；做不了就用 release_schedule_item 還回去。只能領取交給你的工作。`,
     properties: ID,
     required: ['schedule_item_id'],
   },
@@ -73,12 +73,15 @@ const STAGE: Record<PlanEntry['stage'], string> = {
   review: '待審', revise: '退回修改', expired: '過期沒審',
 };
 
-function toolItem(entry: PlanEntry) {
+function toolItem(entry: PlanEntry, assigneeId: string | null) {
   const stale = entry.stage === 'working' && entry.claimedAt !== null && Date.parse(entry.claimedAt) < Date.now() - CLAIM_TTL_HOURS * 3600_000;
   const full = {
     id: entry.id, status: entry.stage, statusText: STAGE[entry.stage], scheduledAt: entry.at, platforms: entry.platforms, topic: entry.title,
     format: entry.format, formatText: entry.format ? FORMAT_LABEL[entry.format] : null,
-    canClaim: entry.source === 'plan' && entry.mode === 'external' && (entry.stage === 'assigned' || stale),
+    canClaim: entry.source === 'plan' && entry.mode === 'external' && (entry.stage === 'assigned' || stale) && (!assigneeId || entry.assigneeId === assigneeId),
+    // 換了連線也能接著做，不用重新領取給別人
+    inProgress: assigneeId && entry.stage === 'working' && entry.assigneeId === assigneeId ? true : null,
+    assigneeId: entry.assigneeId, assigneeName: entry.assigneeName,
     reason: entry.reason, hook: entry.hook, cta: entry.cta, note: entry.note,
     feedback: entry.feedback, previousBody: entry.body?.slice(0, 400) ?? null,
     revision: entry.revision,
@@ -95,6 +98,8 @@ export async function callPlanTool(
   agent: string,
   name: string,
   args: Record<string, unknown>,
+  /** 用組織共用連線時，負責的 AI */
+  assigneeId: string | null = null,
 ): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
   const fail = (error: string, extra: Record<string, unknown> = {}) => ({ ok: false, payload: { error, ...extra } });
   const id = str(args.schedule_item_id, 40);
@@ -109,7 +114,7 @@ export async function callPlanTool(
       listPlanEntries(env, brand.id, ...range),
       onlyClaimable ? null : listPublishEntries(env, { brandIds: [brand.id], from: range[0], to: range[1], order: 'asc', limit: 60 }),
     ]);
-    const all = planned.items.map(toolItem).filter((item) => !onlyClaimable || item.canClaim);
+    const all = planned.items.map((entry) => toolItem(entry, assigneeId)).filter((item) => !onlyClaimable || item.canClaim);
     const items = all.slice(0, 20);
     const published = ((posts?.items ?? []) as Array<Record<string, unknown>>);
     const waiting = all.filter((item) => item.canClaim).length;
@@ -147,22 +152,22 @@ export async function callPlanTool(
   }
 
   if (name === 'claim_schedule_item') {
-    const result = await claimPlanItem(env, brand.id, id, agent);
+    const result = await claimPlanItem(env, brand.id, id, agent, assigneeId, Boolean(assigneeId));
     if (!result.ok) return fail(result.error);
     const { item } = result;
     return {
       ok: true,
       payload: {
-        summary: '已領取。做好後用 submit_pending_post 帶 schedule_item_id 交稿，圖片和影片依序放進 media',
+        summary: `已領取。做好後用 submit_pending_post 帶 schedule_item_id 交稿，圖片和影片依序放進 media${item.decidedAt ? '。這是退回修改的稿，交稿要帶 revision' : ''}`,
         item: {
           schedule_item_id: item.id, scheduledAt: item.scheduledAt, platforms: item.platforms, topic: item.title,
           format: item.plan.format, formatText: FORMAT_LABEL[item.plan.format], reason: item.plan.reason, hook: item.plan.hook,
-          cta: item.plan.cta, note: item.plan.note, feedback: item.decisionComment, previousBody: item.body || null,
+          cta: item.plan.cta, note: item.plan.note, feedback: item.decisionComment, previousBody: item.body || null, revision: item.revision,
         },
       },
     };
   }
 
-  if (await releasePlanItem(env, brand.id, id, agent)) return { ok: true, payload: { summary: '已還回行程，其他 AI 可以領取' } };
+  if (await releasePlanItem(env, brand.id, id, agent, assigneeId)) return { ok: true, payload: { summary: assigneeId ? '已還回行程，仍由你負責。做不了請告訴管理者改派' : '已還回行程，其他 AI 可以領取' } };
   return fail('這篇不是你領的，或已經交稿');
 }

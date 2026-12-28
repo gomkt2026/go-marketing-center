@@ -2,6 +2,7 @@ import type { Env } from './env';
 import { getSql } from './db';
 import { canAccessBrand, forbidden, getAuthUser, requireAuth, requireReviewRole, type AuthUser } from './auth';
 import { allowMcpCall, authenticateMcp, readMcpToken, touchMcpKey } from './mcp-auth';
+import { orgBotDestination, productionStopped, resolveBrandAi } from './org-ai-settings';
 import { CREW_SLUGS } from './crew-leads';
 import { error } from './response';
 import { PRIVATE_PREFIX } from './voice-clip';
@@ -34,6 +35,9 @@ interface OutputPack {
   editLog: string;
   via: 'web' | 'skill';
   uploader: string;
+  /** 組織連線上傳時，負責製作的 AI；退回時送回給它 */
+  assigneeId?: string | null;
+  assigneeName?: string | null;
   decision: 'approved' | 'changes' | 'declined' | null;
   reviewer: string | null;
   reviewedAt: string | null;
@@ -99,18 +103,50 @@ export function publicOutput(row: OutputRow) {
   };
 }
 
-/** 登入的人或 gmc_ 金鑰都能上傳；金鑰只能上傳，不能審核。 */
-export async function outputCaller(request: Request, env: Env): Promise<{ user: AuthUser; viaKey: boolean } | Response> {
+export interface OutputCaller {
+  user: AuthUser;
+  viaKey: boolean;
+  /** 組織共用製作連線的組織；個人和舊品牌金鑰是 null */
+  organizationId: string | null;
+  /** 用連線上傳時，標頭 x-assignee-id 帶通知裡的 assigneeId */
+  assigneeId: string | null;
+}
+
+/** 登入的人或製作金鑰都能上傳；金鑰只能上傳，不能審核。 */
+export async function outputCaller(request: Request, env: Env): Promise<OutputCaller | Response> {
   const token = readMcpToken(request);
   if (token) {
     const principal = await authenticateMcp(env, token);
     if (!principal) return error('金鑰無效或已停用', 401);
-    if (!(await allowMcpCall(env, principal.keyId))) return error('呼叫太頻繁，請稍等一分鐘', 429);
+    if (principal.keyRole === 'review' || principal.keyRole === 'patrol') return error('這把金鑰不能用來製作影片，請用組織的共用製作連線', 403);
+    if (!(await allowMcpCall(env, principal.keyId, principal.keyRole))) return error('呼叫太頻繁，請稍等一分鐘', 429);
     await touchMcpKey(env, principal.keyId).catch(() => undefined);
-    return { user: principal.user, viaKey: true };
+    const assigneeId = request.headers.get('x-assignee-id')?.trim() ?? '';
+    return { user: principal.user, viaKey: true, organizationId: principal.organizationId, assigneeId: UUID_RE.test(assigneeId) ? assigneeId : null };
   }
   const user = await getAuthUser(request, env);
-  return user ? { user, viaKey: false } : error('請先登入', 401);
+  return user ? { user, viaKey: false, organizationId: null, assigneeId: null } : error('請先登入', 401);
+}
+
+/** 金鑰寫入前的檢查：品牌要還在這個組織、只能動自己負責的影片。回錯誤原因，可以就回 null。 */
+export async function outputWriteProblem(
+  env: Env, caller: OutputCaller, brandId: string, row?: OutputRow,
+): Promise<{ error: string } | { assignee: { id: string; name: string } | null }> {
+  if (!caller.viaKey) return { assignee: null };
+  const ai = await resolveBrandAi(env, brandId);
+  if (!ai?.org || !ai.isActive) return { error: '這個品牌已停用或沒有組織' };
+  if (!caller.organizationId) return ai.org.status === 'active' ? { error: '請改用組織的共用製作連線，個人金鑰和品牌金鑰不能製作影片' } : { assignee: null };
+  if (ai.org.organizationId !== caller.organizationId) return { error: '這條連線不屬於這個品牌的組織' };
+  if (ai.org.status === 'legacy') return { error: '這個組織還沒開始切換，請先用原本的連線' };
+  const bot = caller.assigneeId ? await orgBotDestination(env, caller.organizationId, ['video', 'produce'], caller.assigneeId) : null;
+  if (!bot) return { error: '請在標頭 x-assignee-id 帶通知裡的 assigneeId' };
+  if (row) {
+    if (row.edit_pack.assigneeId && row.edit_pack.assigneeId !== bot.botId) return { error: `這支影片由「${row.edit_pack.assigneeName ?? '另一個 AI'}」負責` };
+  } else {
+    const stopped = productionStopped(ai) ?? (ai.org.mode === 'external' && ai.org.canDraft ? null : '這個組織目前不收外部 AI 製作的影片');
+    if (stopped) return { error: stopped };
+  }
+  return { assignee: { id: bot.botId as string, name: bot.botName ?? '' } };
 }
 
 export function canUpload(user: AuthUser): boolean {
@@ -190,13 +226,14 @@ function cleanInput(body: OutputInput) {
 
 export async function createOutput(
   env: Env,
-  params: { brandId: string; user: AuthUser; viaKey: boolean; body: OutputInput },
+  params: { brandId: string; user: AuthUser; viaKey: boolean; body: OutputInput; assignee?: { id: string; name: string } | null },
 ): Promise<string> {
   const { title, ...rest } = cleanInput(params.body);
   if (!title) throw new Error('請填影片名稱');
   const pack: OutputPack = {
     kind: FINISHED_KIND, revision: 0, videoKey: null, coverKey: null, videoSize: 0, ...rest,
-    via: params.viaKey ? 'skill' : 'web', uploader: params.user.displayName ?? '',
+    via: params.viaKey ? 'skill' : 'web', uploader: params.assignee?.name || (params.user.displayName ?? ''),
+    assigneeId: params.assignee?.id ?? null, assigneeName: params.assignee?.name ?? null,
     decision: null, reviewer: null, reviewedAt: null, social: {}, crewPage: false, downloadToken: null,
   };
   const sql = getSql(env);
@@ -351,6 +388,8 @@ async function publishApprovedOutput(env: Env, row: OutputRow, user: AuthUser): 
     platforms,
     videoKind: pack.videoKind && pack.videoKind !== 'tutorial' ? pack.videoKind : 'short_drama',
     payload: { source: 'video_output', videoJobId: row.id },
+    productionMode: pack.via === 'skill' ? 'external' : 'existing',
+    assignee: pack.assigneeId ? { id: pack.assigneeId, name: pack.assigneeName ?? '' } : null,
     silent: true,
   });
   const decided = await decidePending(env, {
@@ -371,18 +410,21 @@ export async function returnOutput(
   if (decision === 'changes' && !reason) throw new Error('請寫下要改哪裡');
   const sql = getSql(env);
   const revision = Number(row.edit_pack.revision ?? 1);
-  await sql`
+  const saved = await sql`
     UPDATE video_jobs SET status = 'rejected', error_message = ${reason || null},
       edit_pack = edit_pack || ${JSON.stringify({ decision, reviewer: user.displayName ?? '', reviewedAt: new Date().toISOString() })}::jsonb,
       updated_at = now()
-    WHERE id = ${row.id}::uuid AND status = 'preview_review'
+    WHERE id = ${row.id}::uuid AND status = 'preview_review' AND coalesce((edit_pack->>'revision')::int, 1) = ${revision}
+    RETURNING id
   `;
+  if (!saved.length) throw new Error('這支影片剛被處理過或換了新版，請重新整理');
   const { revokeMobileReviewToken } = await import('./mobile-review');
   await revokeMobileReviewToken(env, 'video_output', row.id).catch(() => undefined);
-  if (decision === 'changes' && reason) {
+  // 使用者在網頁自己上傳的，留給使用者改
+  if (decision === 'changes' && reason && row.edit_pack.via === 'skill') {
     const { notifyVideoProduceRevise } = await import('./bot-notify');
     await notifyVideoProduceRevise(env, row.brand_id, {
-      id: row.id, title: row.title, revision, reason: reason.slice(0, 500),
+      id: row.id, title: row.title, revision, reason: reason.slice(0, 500), assigneeId: row.edit_pack.assigneeId ?? null,
     }).catch((e) => console.error('[video] 製作退回通知失敗', e));
   }
 }

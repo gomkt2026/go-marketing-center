@@ -38,6 +38,7 @@ const Analytics = lazyPage(() => import('@/pages/analytics/Analytics'), 'Analyti
 const Learning = lazyPage(() => import('@/pages/learning/Learning'), 'Learning');
 const Timeline = lazyPage(() => import('@/pages/timeline/Timeline'), 'Timeline');
 const Settings = lazyPage(() => import('@/pages/settings/Settings'), 'Settings');
+const OrgAiSettings = lazyPage(() => import('@/pages/settings/OrgAiSettings'), 'OrgAiSettings');
 const McpConnect = lazyPage(() => import('@/pages/settings/McpConnect'), 'McpConnect');
 const MetaThreadsPlaybook = lazyPage(() => import('@/pages/settings/MetaThreadsPlaybook'), 'MetaThreadsPlaybook');
 const SocialAccounts = lazyPage(() => import('@/pages/settings/SocialAccounts'), 'SocialAccounts');
@@ -115,13 +116,6 @@ function RetiredEditor() {
   return <Navigate to={brand ? `/${brand}/contents` : '/home'} replace />;
 }
 
-/** AI 連接器併進「連接我的 AI」；沒有品牌的帳號仍可在原網址管理金鑰。 */
-function McpRedirect() {
-  const { currentBrand, brandsLoading } = useBrand();
-  if (brandsLoading) return <LoadingState />;
-  return currentBrand ? <Navigate to={`/${currentBrand.slug}/ai-connect`} replace /> : <McpConnect />;
-}
-
 function PersonaRedirect() {
   const { currentBrand, brandsLoading } = useBrand();
   if (brandsLoading) return <LoadingState />;
@@ -190,7 +184,8 @@ function AppRoutes() {
 
         <Route path="/timeline" element={<AdminOnly><Timeline /></AdminOnly>} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/settings/mcp" element={<McpRedirect />} />
+        <Route path="/settings/mcp" element={<McpConnect />} />
+        <Route path="/settings/org-ai" element={<OrgAiSettings />} />
         <Route path="/settings/notifications" element={<NotificationSettings />} />
         <Route path="/admin" element={<AdminOnly><AdminTools /></AdminOnly>} />
         <Route path="/settings/meta-threads" element={<MetaThreadsPlaybook />} />

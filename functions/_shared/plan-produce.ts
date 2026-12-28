@@ -4,11 +4,14 @@ import { buildBrandContext, type BrandContext } from './prompts';
 import { generatePlanSlide, generatePlatformPost } from './generate';
 import { runWithUsage } from './llm-usage';
 import { socialChatJson } from './social-llm';
+import { ensurePendingSchema } from './pending-flow';
 import { submitPostForReview } from './post-submit';
 import { SOCIAL_PLATFORMS, type SocialPlatformId } from './post-media';
-import { FORMAT_LABEL, readPlatforms, settlePlanItem, startPlanItem, type PlanItem } from './plan-items';
+import { blockPlanItem, FORMAT_LABEL, getPlanItem, readPlatforms, settlePlanItem, startPlanItem, type PlanItem } from './plan-items';
+import { estimateTwd, releaseBudget, reserveBudget } from './ai-budget';
+import { productionStopped, resolveBrandAi } from './org-ai-settings';
 
-// Go 照行程產內容。只處理使用者採用、並選了「Go 產生」的項目；產完送待審，不會自己排程或發布。
+// Go 照行程產內容。只處理已採用、由 Go 製作的項目；產完送待審，不會自己排程或發布。
 
 const MAX_TRIES = 2;
 const STUCK_MINUTES = 30;
@@ -27,6 +30,21 @@ function instructionOf(item: PlanItem): string {
 
 /** 使用者自己選素材時，請 AI 先寫一版文案 */
 export async function writePlanCopy(env: Env, brandId: string, params: { topic: string; note?: string; platform: SocialPlatformId; media?: string }): Promise<{ body: string; hashtags: string[] }> {
+  const ai = await resolveBrandAi(env, brandId);
+  const stopped = productionStopped(ai);
+  if (stopped) throw new Error(stopped);
+  const orgId = ai!.org!.organizationId;
+  const key = `copy:${crypto.randomUUID()}`;
+  const budget = await reserveBudget(env, orgId, key, estimateTwd(env, { kind: 'copy' }));
+  if (!budget.ok) throw new Error(budget.error);
+  try {
+    return await draftCopy(env, brandId, params);
+  } finally {
+    await releaseBudget(env, orgId, key);
+  }
+}
+
+async function draftCopy(env: Env, brandId: string, params: { topic: string; note?: string; platform: SocialPlatformId; media?: string }): Promise<{ body: string; hashtags: string[] }> {
   const brandCtx = await buildBrandContext(env, brandId);
   const { post } = await generatePlatformPost(env, {
     brandCtx, platform: params.platform, topic: params.topic, skipImage: true, skipPrediction: true,
@@ -101,6 +119,25 @@ async function buildPost(env: Env, item: PlanItem): Promise<Record<string, unkno
 }
 
 export async function producePlanItem(env: Env, brandId: string, itemId: string): Promise<'submitted' | 'failed' | 'skipped'> {
+  // 排進佇列後才暫停或切換的也要擋下來，恢復後會再排
+  const ai = await resolveBrandAi(env, brandId);
+  if (productionStopped(ai)) return 'skipped';
+  const waiting = await getPlanItem(env, brandId, itemId);
+  if (!waiting || waiting.plan.stage !== 'assigned' || waiting.plan.mode !== 'go') return 'skipped';
+  const orgId = ai!.org!.organizationId;
+  const budget = await reserveBudget(env, orgId, itemId, estimateTwd(env, { kind: 'post', format: waiting.plan.format, platforms: waiting.platforms.length }));
+  if (!budget.ok) {
+    await blockPlanItem(env, itemId, budget.error);
+    return 'failed';
+  }
+  try {
+    return await produceNow(env, brandId, itemId);
+  } finally {
+    await releaseBudget(env, orgId, itemId);
+  }
+}
+
+async function produceNow(env: Env, brandId: string, itemId: string): Promise<'submitted' | 'failed' | 'skipped'> {
   const item = await startPlanItem(env, brandId, itemId, 'go', 'go');
   if (!item) return 'skipped';
   try {
@@ -121,6 +158,7 @@ export async function producePlanItem(env: Env, brandId: string, itemId: string)
 
 /** 背景排程每 10 分鐘拿一次，照發文時間先後，一次最多 4 篇。中途斷掉的先放回來。 */
 export async function goPlanQueue(env: Env): Promise<Array<{ id: string; brandId: string }>> {
+  await ensurePendingSchema(env);
   const sql = getSql(env);
   await sql`
     UPDATE pending_confirmations
@@ -132,7 +170,9 @@ export async function goPlanQueue(env: Env): Promise<Array<{ id: string; brandId
   `;
   const rows = await sql`
     SELECT p.id, p.brand_id FROM pending_confirmations p
-    JOIN brands b ON b.id = p.brand_id AND b.is_active = true
+    JOIN brands b ON b.id = p.brand_id AND b.is_active = true AND b.ai_paused = false
+    JOIN organization_ai_settings s ON s.organization_id = b.organization_id
+      AND (s.migration_status = 'legacy' OR (s.migration_status = 'active' AND s.paused = false))
     WHERE p.status = 'revise' AND p.payload->'plan'->>'stage' = 'assigned' AND p.payload->'plan'->>'mode' = 'go'
     ORDER BY p.scheduled_at LIMIT 4
   `;

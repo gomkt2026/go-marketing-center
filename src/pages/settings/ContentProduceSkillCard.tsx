@@ -1,18 +1,12 @@
 import { Card } from '@/components/ui/Card';
 
-export function ContentProduceSkillCard({ slug }: { slug: string }) {
+/** 外部 AI 版才需要。同一份給組織所有製作 AI 用。 */
+export function ContentProduceSkillCard() {
   return (
-    <Card>
-      <h2 style={{ fontSize: 17, marginBottom: 6 }}>通用內容製作 Skill</h2>
-      <p style={{ fontSize: 14, lineHeight: 1.7 }}>
-        交給你自己的 AI：讀行程、領單、交回待審。新組織開通後可直接下載，不必沿用匠管內部 Skill。
-      </p>
-      <ol style={{ margin: '10px 0', paddingLeft: 20, fontSize: 14, lineHeight: 1.8 }}>
-        <li>下載後把 <code>SKILL.md</code> 交給製作 AI。</li>
-        <li>品牌代號：<code>{slug}</code></li>
-        <li>手動任務通知格式是 <code>agent_task</code>，請用 <code>list_tasks</code>／<code>claim_task</code>，不要當成行程。</li>
-      </ol>
-      <a className="chip" href="/downloads/go-content-produce-SKILL.md" download>下載內容製作 Skill</a>
+    <Card className="settings-card">
+      <h2>內容製作 Skill</h2>
+      <p>教製作 AI 怎麼收通知、領工作、交回待審和處理退回。產稿和影片都用同一份，換品牌不用改。</p>
+      <div className="review-buttons"><a className="chip" href="/downloads/go-content-produce-SKILL.md" download>下載內容製作 Skill</a></div>
     </Card>
   );
 }

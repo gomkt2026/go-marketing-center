@@ -107,7 +107,7 @@ export async function compileBrandIntelligence(env: Env, brandId: string, actorU
     `.catch(() => []),
     sql`
       SELECT name, caption FROM brand_assets
-      WHERE brand_id = ${brandId}::uuid AND asset_type = 'image'
+      WHERE brand_id = ${brandId}::uuid AND asset_type = 'image' AND asset_status = 'active'
       ORDER BY created_at DESC LIMIT 12
     `.catch(() => []),
     sql`

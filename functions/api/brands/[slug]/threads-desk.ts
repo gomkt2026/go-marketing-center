@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, requireBrandAccess } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { rowsToCamel } from '../../../_shared/case';
@@ -117,6 +117,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
 
     const brand = await getBrandBySlug(context.env, slug);
     if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
 
     const sql = getSql(context.env);
     const dayStart = slotAtToday(0);
@@ -242,10 +244,10 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       failedRecent: quota.failedRecent,
     });
 
-    const { getMuseReplyConnector } = await import('../../../_shared/threads-muse-replies');
-    const { brandPatrolBotReady } = await import('../../../_shared/threads-muse-replies');
-    const musePatrol = await brandPatrolBotReady(context.env, brand.id);
-    const { getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
+    const { brandPatrolBotReady, brandPatrolEnabled, getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
+    const [patrolNoticeReady, patrolEnabled] = await Promise.all([
+      brandPatrolBotReady(context.env, brand.id), brandPatrolEnabled(context.env, brand.id),
+    ]);
     const patrolSearchDriver = await getPatrolSearchDriver(context.env, brand.id);
     const pendingCount = slots.filter((s) => s.contentId && !s.skipped && (s.status === 'pending_review' || s.status === 'approved')).length;
     const scheduledCount = slots.filter((s) => s.jobStatus === 'scheduled').length;
@@ -268,7 +270,9 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       blockReason,
       pendingCount,
       scheduledCount,
-      musePatrol,
+      patrolEnabled,
+      patrolNoticeReady,
+      musePatrol: patrolEnabled && patrolNoticeReady,
       patrolSearchDriver,
     };
     await cacheSet(context.env, cacheKeys.desk(slug), payload, 15);
@@ -285,6 +289,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   const slug = context.params.slug as string;
   const brand = await getBrandBySlug(context.env, slug);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
 
   const body = await context.request.json().catch(() => ({})) as DeskAction;
   const action = body.action;
@@ -320,9 +326,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
 
   if (action === 'set_auto_reply') {
     if (typeof body.autoReply !== 'boolean') return error('需要 autoReply: true / false', 400);
-    const { getMuseReplyConnector } = await import('../../../_shared/threads-muse-replies');
-    if (body.autoReply && await getMuseReplyConnector(context.env, brand.id)) {
-      return error('這個品牌已改由海巡專員處理，舊的自動回覆先關閉', 400);
+    const { brandPatrolEnabled } = await import('../../../_shared/threads-muse-replies');
+    if (body.autoReply && await brandPatrolEnabled(context.env, brand.id)) {
+      return error('這個品牌已開啟海巡，回覆都要先審核，不能再開自動回覆', 400);
     }
     const accRows = await sql`
       SELECT id, access_token_enc FROM brand_social_accounts
@@ -375,11 +381,12 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   }
 
   if (action === 'scan') {
-    const { brandPatrolBotReady, dispatchMuseThreadsScan, getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
+    const { brandPatrolBotReady, brandPatrolEnabled, dispatchMuseThreadsScan, getPatrolSearchDriver } = await import('../../../_shared/threads-muse-replies');
+    if (!(await brandPatrolEnabled(context.env, brand.id))) return error('這個品牌的海巡已關閉，請先到海巡設定開啟', 400);
     const driver = await getPatrolSearchDriver(context.env, brand.id);
     if (driver === 'agent') {
       if (!(await brandPatrolBotReady(context.env, brand.id))) {
-        return error('已選「海巡專員搜尋」，請先在「連接我的 AI」設定海巡專員', 400);
+        return error('已選「海巡專員搜尋」，請組織管理者先在「組織 AI 設定」接好海巡 AI', 400);
       }
       const dispatched = await dispatchMuseThreadsScan(context.env, {
         brandId: brand.id, brandSlug: brand.slug, brandName: brand.name, createdBy: auth.id,

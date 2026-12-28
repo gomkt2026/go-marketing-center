@@ -1,7 +1,8 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, requireBrandAccess } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
+import { canManageOrg } from '../../../_shared/org-access';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { logActivity } from '../../../_shared/activity';
 import { json, error } from '../../../_shared/response';
@@ -9,7 +10,7 @@ import { submitPostForReview } from '../../../_shared/post-submit';
 import { writePlanCopy } from '../../../_shared/plan-produce';
 import { readWeekStart, runWeeklyPlan, weekStartOf } from '../../../_shared/weekly-plan';
 import {
-  adoptPlanItems, createPlanItem, getPlanItem, PLAN_MODES, readFormat, readPlatforms, releasePlanItem, removePlanItem,
+  adoptPlanItems, createPlanItem, getPlanItem, notifyAssigned, PLAN_MODES, readFormat, readPlatforms, reassignPlanItem, releasePlanItem, removePlanItem,
   settlePlanItem, startPlanItem, updatePlanItem, type PlanFailure, type PlanInput, type PlanMode,
 } from '../../../_shared/plan-items';
 
@@ -33,6 +34,8 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (auth.role === 'viewer') return error('唯讀帳號不能修改行程', 403);
   const brand = await getBrandBySlug(env, context.params.slug as string);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
   const body = await context.request.json().catch(() => ({})) as Record<string, unknown>;
   const actor = `user:${auth.id}`;
   const id = text(body.id) ?? '';
@@ -83,27 +86,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         return json({ ok: true });
       }
       case 'adopt': {
-        const mode = body.mode as PlanMode;
-        if (!PLAN_MODES.includes(mode)) return error('請選產內容的方式', 400);
+        // 已轉換的組織由組織設定決定，前端不用帶 mode
+        const mode = PLAN_MODES.includes(body.mode as PlanMode) ? body.mode as PlanMode : undefined;
         const ids = Array.isArray(body.ids) ? body.ids.map(String) : undefined;
         const from = text(body.from);
         const to = text(body.to);
         if (!ids && !(from && to && Date.parse(from) < Date.parse(to))) return error('請指定要採用哪幾篇或哪一週', 400);
         const result = await adoptPlanItems(env, brand.id, { mode, ids, from, to });
-        if (result.adopted.length) await note('plan.adopted', { mode, count: result.adopted.length });
-        if (mode === 'external' && result.adopted.length) {
-          const { notifyProduceWork } = await import('../../../_shared/bot-notify');
-          const { getPlanItem } = await import('../../../_shared/plan-items');
-          for (const itemId of result.adopted) {
-            const item = await getPlanItem(env, brand.id, itemId);
-            if (!item) continue;
-            await notifyProduceWork(env, brand.id, {
-              id: item.id, title: item.title, scheduledAt: item.scheduledAt, platforms: item.platforms,
-              format: item.plan.format, reason: item.plan.reason ?? null, feedback: item.decisionComment,
-              updatedAt: 'assigned',
-            }).catch((e) => console.error('[plan] 產稿通知失敗', e));
-          }
-        }
+        if (result.adopted.length) await note('plan.adopted', { mode: result.mode, count: result.adopted.length });
+        if (result.mode === 'external') await notifyAssigned(env, brand.id, result.adopted, mode ? 'assigned' : `assigned:${Date.now()}`);
         return json(result);
       }
       case 'take_back': {
@@ -112,6 +103,17 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         if (!by || by === 'go' || !(await releasePlanItem(env, brand.id, id, by))) return error('這篇現在不能收回，請重新整理', 409);
         await note('plan.item_updated', { takenBackFrom: by }, id);
         return json({ ok: true });
+      }
+      case 'reassign': {
+        const org = brand.organizationId ? await canManageOrg(env, auth, brand.organizationId) : false;
+        if (!org) return error('只有組織管理者可以改派', 403);
+        const to = body.to === 'go' ? { mode: 'go' as const } : text(body.to) && /^[0-9a-f-]{36}$/i.test(text(body.to) as string)
+          ? { mode: 'external' as const, botId: text(body.to) as string } : null;
+        if (!to) return error('請選要改派給誰', 400);
+        const result = await reassignPlanItem(env, brand.id, id, to);
+        if (!result.ok) return failed(result);
+        await note('plan.item_updated', { reassignedTo: result.item.assigneeName ?? 'go' }, id);
+        return json({ ok: true, id });
       }
       case 'write_copy': {
         const topic = (text(body.title) ?? '').trim();
@@ -133,7 +135,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
           return error('時間已過，請先改時間', 409);
         }
         const undo = async () => {
-          if (before) await settlePlanItem(env, itemId, actor, { stage: before.plan.stage, mode: before.plan.mode ?? null, error: before.plan.error ?? null });
+          if (before) await settlePlanItem(env, itemId, actor, { stage: before.plan.stage, mode: before.plan.mode ?? null, error: before.plan.error ?? null }, { id: before.assigneeId, name: before.assigneeName });
           else await getSql(env)`DELETE FROM pending_confirmations WHERE id = ${itemId}::uuid AND status = 'revise'`;
         };
         const item = await startPlanItem(env, brand.id, itemId, actor, 'existing');
@@ -144,7 +146,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
             brand, agent: actor, planItem: item,
             args: {
               title: item.title, body: body.body, hashtags: body.hashtags, video_kind: body.videoKind || undefined,
-              media: (Array.isArray(body.assetIds) ? body.assetIds : []).map((assetId) => ({ asset_id: assetId })),
+              // 退回後修改時，沿用這篇原本的圖片或影片；不是這篇原有的網址不收
+              media: (Array.isArray(body.assetIds) ? body.assetIds : []).map((ref) => {
+                const kept = before?.media.find((m) => `kept:${m.url}` === ref);
+                return kept ? { url: kept.url, kind: kept.kind === 'video' ? 'video' : 'image' } : { asset_id: ref };
+              }),
             },
           });
         } catch (e) {
@@ -164,6 +170,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   } catch (e) {
     console.error('[plan]', e);
     const message = e instanceof Error ? e.message : '';
-    return error(/[\u4e00-\u9fff]/.test(message) ? message.slice(0, 200) : '這次沒有成功，請再試一次', 500);
+    // 中文訊息是我們自己擋下來的（例如組織暫停、費用用完），不是系統錯誤
+    return /[\u4e00-\u9fff]/.test(message) ? error(message.slice(0, 200), 409) : error('這次沒有成功，請再試一次', 500);
   }
 };

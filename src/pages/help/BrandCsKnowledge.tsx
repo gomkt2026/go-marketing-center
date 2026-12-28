@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
 import { useAuth } from '@/context/AuthContext';
-import { api, ApiError, brandSettingsApi, type AgentConnector, type ReplyPolicy } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import type { CsKnowledgeDocument, HelpChatResult, HelpRoleOption, HelpTicket, HelpTicketStatus } from '@/types';
 
@@ -84,7 +84,6 @@ export function BrandCsKnowledge() {
         actions={newCount > 0 ? <Badge tone="danger">待聯繫 {newCount}</Badge> : undefined}
       />
 
-      <CustomerReplyCard slug={brand.slug} />
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 16 }}>
         {tabsFor(brand.slug).map((t) => (
@@ -700,78 +699,3 @@ const inputStyle: CSSProperties = {
   width: '100%', padding: '7px 12px', borderRadius: 8, border: '1px solid var(--color-border)',
   fontSize: 13, fontFamily: 'inherit', boxSizing: 'border-box',
 };
-
-const REPLY_POLICY_LABEL: Record<ReplyPolicy, string> = {
-  review_all: '每則都要人確認',
-  review_risky: '一般問題自動回，有風險才給人看',
-  auto: '除了高風險都自動回',
-};
-
-function CustomerReplyCard({ slug }: { slug: string }) {
-  const [connectors, setConnectors] = useState<AgentConnector[]>([]);
-  const [message, setMessage] = useState('');
-  const [busy, setBusy] = useState(false);
-
-  const load = async () => {
-    const data = await brandSettingsApi.connectors(slug);
-    setConnectors(data.connectors.filter((connector) => connector.agent === 'grokbot'));
-  };
-
-  useEffect(() => { void load().catch(() => setMessage('客服回覆設定載入失敗')); }, [slug]);
-
-  const save = async (connector: AgentConnector, patch: { canReply?: boolean; replyPolicy?: ReplyPolicy }) => {
-    setBusy(true);
-    setMessage('');
-    try {
-      await brandSettingsApi.saveConnector(slug, {
-        agent: connector.agent,
-        canReply: patch.canReply ?? connector.canReply,
-        replyPolicy: patch.replyPolicy ?? connector.replyPolicy,
-      });
-      await load();
-      setMessage('已儲存回覆客人設定。答案仍由 GO 客服資料庫產生，使用 GO 自己的模型。');
-    } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : '儲存失敗');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card style={{ marginBottom: 16 }}>
-      <strong style={{ fontSize: 14 }}>讓 Grokbot 回覆客人</strong>
-      <p style={{ fontSize: 13, marginTop: 6, color: 'var(--color-text-muted)' }}>
-        這是客服：別人來留言或私訊時，Agent 呼叫 GO 查客服資料庫。答案使用 GO 自己的模型 token。Threads 海巡請到品牌設定。
-      </p>
-      {connectors.length === 0 && <p style={{ fontSize: 13 }}>這個品牌還沒接 Grokbot。</p>}
-      {connectors.map((connector) => (
-        <div key={connector.id} style={{ display: 'grid', gap: 8, marginTop: 12, paddingTop: 12, borderTop: '1px solid var(--color-border)' }}>
-          <label style={{ fontSize: 14 }}>
-            <input
-              type="checkbox"
-              checked={connector.canReply}
-              disabled={busy}
-              onChange={(e) => void save(connector, { canReply: e.target.checked })}
-            /> 讓 Grokbot 回覆客人
-          </label>
-          {connector.canReply && (
-            <label style={{ fontSize: 13, display: 'grid', gap: 4 }}>
-              回覆規則
-              <select
-                value={connector.replyPolicy}
-                disabled={busy}
-                onChange={(e) => void save(connector, { replyPolicy: e.target.value as ReplyPolicy })}
-                style={inputStyle}
-              >
-                {(Object.keys(REPLY_POLICY_LABEL) as ReplyPolicy[]).map((p) => (
-                  <option key={p} value={p}>{REPLY_POLICY_LABEL[p]}</option>
-                ))}
-              </select>
-            </label>
-          )}
-        </div>
-      ))}
-      {message && <p style={{ fontSize: 13, marginTop: 10 }}>{message}</p>}
-    </Card>
-  );
-}

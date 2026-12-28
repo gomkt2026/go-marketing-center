@@ -10,7 +10,8 @@ import { api, pendingApi, videoOutputsApi, type PublishOptions } from '@/lib/api
 import { ThreadsDesk } from '@/pages/publishing/ThreadsDesk';
 import { OutputReview } from '@/pages/content/OutputReview';
 import { ReviewDetail } from '@/pages/content/ReviewDetail';
-import { fromContent, fromOutput, fromPending, kindLabel, PLATFORM_LABEL, type ReviewItem } from '@/pages/content/review-items';
+import { PlanDetail } from '@/pages/publishing/PlanDetail';
+import { fromContent, fromOutput, fromPending, fromReturned, kindLabel, PLATFORM_LABEL, type ReviewItem } from '@/pages/content/review-items';
 
 type Filter = 'all' | 'posts' | 'website' | 'video' | 'patrol';
 type View = 'review' | 'approved' | 'archived';
@@ -51,7 +52,7 @@ async function loadItems(slug: string, view: View): Promise<Loaded> {
   if (contents.status === 'rejected' && pending.status === 'rejected') throw contents.reason;
   const items = [
     ...(contents.status === 'fulfilled' ? contents.value.contents.map(fromContent) : []),
-    ...(pending.status === 'fulfilled' ? pending.value.items.map(fromPending) : []),
+    ...(pending.status === 'fulfilled' ? [...(pending.value.returned ?? []).map(fromReturned), ...pending.value.items.map(fromPending)] : []),
     ...(outputs.status === 'fulfilled' ? outputs.value.outputs.filter((o) => o.status === 'pending').map(fromOutput) : []),
   ];
   return {
@@ -93,7 +94,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
   const [busy, setBusy] = useState(false);
   const detailRef = useRef<HTMLDivElement>(null);
 
-  const { data, error, loading, reload } = useAsyncData(() => loadItems(slug, view), [slug, view]);
+  const { data, error, loading, reload, reloadQuiet } = useAsyncData(() => loadItems(slug, view), [slug, view]);
 
   const items = useMemo(() => (data?.items ?? []).filter((item) => (
     (filter === 'all' || kindOf(item) === filter)
@@ -106,6 +107,26 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
 
   useEffect(() => { setChecked([]); setTidying(false); }, [view, filter]);
 
+  // 在 LINE 或別人的畫面審過後，這裡自己更新
+  useEffect(() => {
+    if (view !== 'review') return;
+    const refresh = () => { if (!document.hidden) reloadQuiet(); };
+    const timer = window.setInterval(refresh, 30_000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => { window.clearInterval(timer); document.removeEventListener('visibilitychange', refresh); };
+  }, [view, reloadQuiet]);
+
+  const handled = useRef(new Set<string>());
+  useEffect(() => {
+    if (!data || loading) return;
+    // 先記住正在看的這篇，自動更新時才不會跳到別篇
+    if (!selectedId) { if (items[0]) setSelectedId(items[0].id); return; }
+    if (view === 'review' && !data.items.some((item) => item.id === selectedId)) {
+      if (!handled.current.has(selectedId)) setNotice('剛剛看的那篇已經處理過了，下面是其他待審的稿。');
+      setSelectedId(null);
+    }
+  }, [data, loading, selectedId, view]);
+
   function pick(id: string) {
     setSelectedId(id);
     setOpened(true);
@@ -116,6 +137,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
   /** 處理完一篇就接著看下一篇，不用再回清單點。 */
   function done(message: string, stay = false) {
     if (!stay && selected) {
+      handled.current.add(selected.id);
       const at = items.findIndex((item) => item.id === selected.id);
       setSelectedId((items[at + 1] ?? items[at - 1])?.id ?? null);
       if (items.length <= 1) setOpened(false);
@@ -158,10 +180,8 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
     return `已寫好「${res.title}」，請審核`;
   });
 
-  // Homigo 的新稿由 AI 執行端送來，不在這裡請 Go 寫
-  const agentWrites = slug === 'homigo' && view === 'review';
   /** 封存只適用 Go 產的稿；送審的稿和影片要按「不採用」。 */
-  const canTidy = (item: ReviewItem) => !item.pending && !item.output;
+  const canTidy = (item: ReviewItem) => !item.pending && !item.output && !item.returned;
 
   return (
     <div>
@@ -169,9 +189,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
 
       <div className="review-filters">
         <div className="chip-row" role="group" aria-label="內容類型">
-          {FILTERS.map((f) => (f.id === 'patrol' && slug === 'homigo' ? (
-            <Link key={f.id} className="chip" to={`/${slug}/thread-replies`}>{f.label}</Link>
-          ) : (
+          {FILTERS.map((f) => (
             <button
               key={f.id}
               type="button"
@@ -181,7 +199,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
             >
               {f.label}{f.id !== 'patrol' && data ? ` ${count(f.id)}` : ''}
             </button>
-          )))}
+          ))}
         </div>
         {filter !== 'patrol' && (
           <div className="review-tools">
@@ -237,8 +255,9 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
                     <button type="button" aria-current={item.id === selected?.id} onClick={() => pick(item.id)}>
                       <strong>{item.title}</strong>
                       <span>
-                        {kindLabel(item.website ? [] : item.platforms, item.output ? 'video' : item.pending ? 'submitted' : 'content')}
-                        {item.status === 'needs_revision' ? ' · 等修改' : item.status === 'published' ? ' · 已發布' : ''}
+                        {kindLabel(item.website ? [] : item.platforms, item.output ? 'video' : item.pending ? 'submitted' : 'content')} · {item.source}
+                        {item.returned ? ' · 待你修改' : item.status === 'needs_revision' ? ' · 待修改' : item.status === 'published' ? ' · 已發布' : ''}
+                        {item.notice && (item.notice.status === 'failed' || item.notice.status === 'cancelled') ? ' · 通知沒送到' : ''}
                       </span>
                       <span>{item.createdLabel}</span>
                     </button>
@@ -251,9 +270,11 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
                 )}
               </div>
               <div className="review-detail" ref={detailRef}>
-                {selected?.output ? (
+                {selected?.returned ? (
+                  <ReturnedDetail key={selected.id} slug={slug} item={selected} canEdit={user?.role !== 'viewer'} onBack={() => setOpened(false)} onDone={(message) => done(message)} />
+                ) : selected?.output ? (
                   <OutputReview
-                    key={selected.id}
+                    key={`${selected.id}:${selected.output.revision}`}
                     slug={slug}
                     output={selected.output}
                     canReview={canReview}
@@ -263,7 +284,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
                   />
                 ) : selected ? (
                   <ReviewDetail
-                    key={selected.id}
+                    key={`${selected.id}:${selected.pending?.revision ?? 0}`}
                     slug={slug}
                     item={selected}
                     publish={data.publish}
@@ -277,8 +298,8 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
               </div>
             </div>
           )}
-          {canReview && filter === 'website' && !agentWrites && <NewArticle slug={slug} busy={busy} onCreate={(topic) => void newArticle(topic)} />}
-          {canReview && agentWrites && (
+          {canReview && filter === 'website' && <NewArticle slug={slug} busy={busy} onCreate={(topic) => void newArticle(topic)} />}
+          {canReview && view === 'review' && filter === 'all' && (
             <details className="fold" style={{ marginTop: 16 }}>
               <summary>測試審核流程<span>建立一篇不會對外發文的測試稿</span></summary>
               <div className="fold-body">
@@ -291,6 +312,30 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
         </>
       )}
     </div>
+  );
+}
+
+/** 自己做的稿被退回：直接改完再送，不用回行程找。 */
+function ReturnedDetail({ slug, item, canEdit, onBack, onDone }: { slug: string; item: ReviewItem; canEdit: boolean; onBack: () => void; onDone: (message: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const entry = item.returned!;
+  return (
+    <Card style={{ display: 'grid', gap: 16 }}>
+      <div>
+        <button type="button" className="review-back" onClick={onBack}>回清單</button>
+        <h2 style={{ fontSize: 18, lineHeight: 1.5, overflowWrap: 'anywhere' }}>{item.title}</h2>
+        <p className="muted">自己上傳 · {item.createdLabel}</p>
+      </div>
+      <div className="notice-warn"><strong>審核意見</strong><p>{entry.feedback || '沒有填寫意見'}</p></div>
+      {entry.media.length > 0 && (
+        <div className="review-media" data-multi={entry.media.length > 1 || undefined}>
+          {entry.media.map((m, i) => <figure key={`${i}-${m.url}`}>{m.kind === 'video' ? <video src={m.url} controls playsInline preload="metadata" /> : <img src={m.url} alt={`第 ${i + 1} 個，圖片`} loading="lazy" />}</figure>)}
+        </div>
+      )}
+      <div className="review-body"><p>{entry.body}</p></div>
+      {canEdit && <div><Button onClick={() => setEditing(true)}>修改並重新送審</Button></div>}
+      {editing && <PlanDetail slug={slug} entry={entry} startAt={entry.at} onClose={() => setEditing(false)} onDone={(message) => { setEditing(false); onDone(message); }} />}
+    </Card>
   );
 }
 

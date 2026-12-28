@@ -2,6 +2,7 @@ import type { Env } from './env';
 import type { AuthUser } from './auth';
 import { getAuthUserById } from './auth';
 import { getSql } from './db';
+import { ensureOrgAiSchema } from './org-ai-schema';
 
 export interface McpKeyRow {
   id: string;
@@ -18,14 +19,16 @@ export interface McpPrincipal {
   /** 品牌 Agent 金鑰只綁一個品牌；個人金鑰為 null。 */
   brandId: string | null;
   brandSlug: string | null;
-  /** 審核金鑰只綁一個組織；其他金鑰為 null。 */
+  /** 組織金鑰（製作、審核、海巡）只綁一個組織；其他金鑰為 null。 */
   organizationId: string | null;
-  keyRole: 'review' | 'patrol' | null;
+  keyRole: OrgKeyRole | null;
   agent: 'muse' | 'grokbot' | null;
   connectorId: string | null;
 }
 
 const RATE_LIMIT = 60;
+/** 製作金鑰由整個組織的品牌共用，額度放寬 */
+const PRODUCE_RATE_LIMIT = 240;
 let tablesReady = false;
 
 function bytesToBase64Url(bytes: Uint8Array): string {
@@ -91,6 +94,8 @@ export async function ensureMcpTables(env: Env): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     )
   `;
+  // 金鑰用途的限制只在這裡建立，不會改回舊的
+  await ensureOrgAiSchema(env);
   tablesReady = true;
 }
 
@@ -133,84 +138,68 @@ export async function createMcpKey(env: Env, userId: string, name: string): Prom
   return { token, key: mapKey(rows[0] as Record<string, unknown>) };
 }
 
-export async function createBrandAgentKey(
-  env: Env,
-  userId: string,
-  brandId: string,
-  agent: 'muse' | 'grokbot',
-  name: string,
-): Promise<{ token: string; key: McpKeyRow }> {
+export type OrgKeyRole = 'review' | 'patrol' | 'produce';
+export interface OrgKeyRow extends McpKeyRow { role: OrgKeyRole; superseded: boolean; pingAt: string | null; listAt: string | null; createdBy: string | null }
+
+/** 換新的製作金鑰後，舊的最多再用幾天 */
+const SUPERSEDED_DAYS = 7;
+
+/**
+ * 組織金鑰。呼叫前要先確認是這個組織的管理者。
+ * 製作金鑰每個組織只有一把有效；replace 時舊的先留著，確認新連線後再撤銷。
+ */
+export async function createOrgKey(
+  env: Env, userId: string, organizationId: string, role: OrgKeyRole, name: string, replace = false,
+): Promise<{ ok: true; token: string; key: McpKeyRow } | { ok: false; error: string }> {
   await ensureMcpTables(env);
   const token = generateMcpToken();
   const keyHash = await hashToken(token);
   const sql = getSql(env);
-  const rows = await sql`
-    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, brand_id, agent)
-    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || agent}, ${keyHash}, ${token.slice(0, 12)}, ${brandId}::uuid, ${agent})
-    RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
-  `;
-  return { token, key: mapKey(rows[0] as Record<string, unknown>) };
+  const label = name.trim().slice(0, 40) || '組織連線';
+  try {
+    // 換新金鑰時，上一把還沒撤銷的舊金鑰先撤掉，最多只會有一新一舊
+    if (role === 'produce' && replace) {
+      await sql`UPDATE mcp_api_keys SET revoked_at = now() WHERE organization_id = ${organizationId}::uuid AND key_role = 'produce' AND superseded_at IS NOT NULL AND revoked_at IS NULL`;
+      await sql`UPDATE mcp_api_keys SET superseded_at = now() WHERE organization_id = ${organizationId}::uuid AND key_role = 'produce' AND superseded_at IS NULL AND revoked_at IS NULL`;
+    }
+    const rows = await sql`
+      INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id, key_role)
+      VALUES (${userId}::uuid, ${label}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid, ${role})
+      RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
+    `;
+    return { ok: true, token, key: mapKey(rows[0] as Record<string, unknown>) };
+  } catch (e) {
+    if (String((e as { message?: string }).message ?? e).includes('uq_mcp_api_keys_org_produce')) {
+      return { ok: false, error: '這個組織已經有一把有效的共用製作金鑰，要更換請按「重新產生」' };
+    }
+    throw e;
+  }
 }
 
-/** 審核 bot 用的金鑰。只能讀取和審核這一個組織底下的品牌。 */
-export async function createOrgReviewKey(
-  env: Env,
-  userId: string,
-  organizationId: string,
-  name: string,
-): Promise<{ token: string; key: McpKeyRow }> {
-  await ensureMcpTables(env);
-  const token = generateMcpToken();
-  const keyHash = await hashToken(token);
-  const sql = getSql(env);
-  const rows = await sql`
-    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id, key_role)
-    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || '審核'}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid, 'review')
-    RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
-  `;
-  return { token, key: mapKey(rows[0] as Record<string, unknown>) };
-}
-
-export async function createOrgPatrolKey(
-  env: Env,
-  userId: string,
-  organizationId: string,
-  name: string,
-): Promise<{ token: string; key: McpKeyRow }> {
-  await ensureMcpTables(env);
-  const token = generateMcpToken();
-  const keyHash = await hashToken(token);
-  const sql = getSql(env);
-  const rows = await sql`
-    INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id, key_role)
-    VALUES (${userId}::uuid, ${name.trim().slice(0, 40) || '海巡'}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid, 'patrol')
-    RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
-  `;
-  return { token, key: mapKey(rows[0] as Record<string, unknown>) };
-}
-
-export async function listOrgPatrolKeys(env: Env, userId: string, organizationId: string): Promise<McpKeyRow[]> {
+/** 同一個組織的管理者都看得到，不限建立的人。 */
+export async function listOrgKeys(env: Env, organizationId: string): Promise<OrgKeyRow[]> {
   await ensureMcpTables(env);
   const rows = await getSql(env)`
-    SELECT id, name, key_prefix, last_used_at, revoked_at, created_at
-    FROM mcp_api_keys
-    WHERE user_id = ${userId}::uuid AND organization_id = ${organizationId}::uuid
-      AND key_role = 'patrol' AND revoked_at IS NULL
-    ORDER BY created_at DESC LIMIT 10
+    SELECT k.id, k.name, k.key_prefix, k.last_used_at, k.revoked_at, k.created_at, k.key_role, k.superseded_at, k.ping_at, k.list_at, u.display_name
+    FROM mcp_api_keys k LEFT JOIN users u ON u.id = k.user_id
+    WHERE k.organization_id = ${organizationId}::uuid AND k.revoked_at IS NULL AND k.key_role IN ('review', 'patrol', 'produce')
+      AND (k.superseded_at IS NULL OR k.superseded_at > now() - make_interval(days => ${SUPERSEDED_DAYS}::int))
+    ORDER BY k.key_role, k.created_at DESC LIMIT 50
   `;
-  return (rows as Record<string, unknown>[]).map(mapKey);
+  return (rows as Record<string, unknown>[]).map((row) => ({
+    ...mapKey(row), role: row.key_role as OrgKeyRole, superseded: Boolean(row.superseded_at),
+    pingAt: row.ping_at ? String(row.ping_at) : null, listAt: row.list_at ? String(row.list_at) : null, createdBy: (row.display_name as string | null) ?? null,
+  }));
 }
 
-export async function listOrgReviewKeys(env: Env, userId: string, organizationId: string): Promise<McpKeyRow[]> {
+export async function revokeOrgKey(env: Env, organizationId: string, keyId: string): Promise<boolean> {
   await ensureMcpTables(env);
   const rows = await getSql(env)`
-    SELECT id, name, key_prefix, last_used_at, revoked_at, created_at
-    FROM mcp_api_keys
-    WHERE user_id = ${userId}::uuid AND organization_id = ${organizationId}::uuid AND coalesce(key_role, 'review') = 'review' AND revoked_at IS NULL
-    ORDER BY created_at DESC
-    LIMIT 10
+    UPDATE mcp_api_keys SET revoked_at = now()
+    WHERE id = ${keyId}::uuid AND organization_id = ${organizationId}::uuid AND revoked_at IS NULL
+    RETURNING id
   `;
-  return (rows as Record<string, unknown>[]).map(mapKey);
+  return rows.length > 0;
 }
 
 export async function revokeMcpKey(env: Env, userId: string, keyId: string): Promise<boolean> {
@@ -246,6 +235,7 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
     LEFT JOIN brands b ON b.id = k.brand_id
     LEFT JOIN brand_agent_connectors c ON c.mcp_key_id = k.id
     WHERE k.key_hash = ${await hashToken(token)} AND k.revoked_at IS NULL
+      AND (k.superseded_at IS NULL OR k.superseded_at > now() - make_interval(days => ${SUPERSEDED_DAYS}::int))
     LIMIT 1
   `;
   const row = rows[0] as {
@@ -253,7 +243,10 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
     organization_id: string | null; key_role: string | null; brand_slug: string | null; connector_id: string | null;
   } | undefined;
   if (!row) return null;
-  const keyRole = row.key_role === 'patrol' ? 'patrol' : row.key_role === 'review' ? 'review' : null;
+  // 沒見過的用途一律拒絕，不能退回成個人金鑰
+  if (row.key_role !== null && !['review', 'patrol', 'produce'].includes(row.key_role)) return null;
+  if (Boolean(row.organization_id) !== Boolean(row.key_role) || (row.organization_id && row.brand_id)) return null;
+  const keyRole = row.key_role as OrgKeyRole | null;
   const user = await getAuthUserById(env, row.user_id);
   if (!user) return null;
   const agent = row.agent === 'muse' || row.agent === 'grokbot' ? row.agent : null;
@@ -267,7 +260,7 @@ export async function authenticateMcp(env: Env, token: string | null): Promise<M
     return { keyId: row.id, user: scoped, brandId: row.brand_id, brandSlug: row.brand_slug, organizationId: null, keyRole, agent, connectorId: row.connector_id };
   }
   if (row.organization_id) {
-    // 審核金鑰不當成集團管理者，否則會看到其他組織
+    // 組織金鑰不當成集團管理者，否則會看到其他組織。每次都重新查，新增或移出的品牌立即生效
     const brands = await sql`
       SELECT id, slug FROM brands
       WHERE organization_id = ${row.organization_id}::uuid AND is_active = true
@@ -288,12 +281,13 @@ export async function touchMcpKey(env: Env, keyId: string): Promise<void> {
   await sql`UPDATE mcp_api_keys SET last_used_at = now() WHERE id = ${keyId}::uuid`;
 }
 
-export async function allowMcpCall(env: Env, keyId: string): Promise<boolean> {
+export async function allowMcpCall(env: Env, keyId: string, keyRole: OrgKeyRole | null = null): Promise<boolean> {
+  const limit = keyRole === 'produce' ? PRODUCE_RATE_LIMIT : RATE_LIMIT;
   const bucket = Math.floor(Date.now() / 60_000);
   if (env.CACHE) {
     const kvKey = `mcp:rl:${keyId}:${bucket}`;
     const current = Number(await env.CACHE.get(kvKey) ?? '0');
-    if (current >= RATE_LIMIT) return false;
+    if (current >= limit) return false;
     await env.CACHE.put(kvKey, String(current + 1), { expirationTtl: 120 });
     return true;
   }
@@ -302,7 +296,7 @@ export async function allowMcpCall(env: Env, keyId: string): Promise<boolean> {
     SELECT count(*)::int AS n FROM mcp_tool_calls
     WHERE key_id = ${keyId}::uuid AND created_at > now() - interval '1 minute'
   `;
-  return Number((rows[0] as { n?: number } | undefined)?.n ?? 0) < RATE_LIMIT;
+  return Number((rows[0] as { n?: number } | undefined)?.n ?? 0) < limit;
 }
 
 export async function logMcpCall(

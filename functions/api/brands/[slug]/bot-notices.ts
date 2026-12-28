@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, requireBrandAccess } from '../../../_shared/auth';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { json, error } from '../../../_shared/response';
 import { listBotNoticesForBrand, resendBotNotice, notifyProduceWork } from '../../../_shared/bot-notify';
@@ -12,6 +12,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (auth instanceof Response) return auth;
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('品牌不存在', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
   const notices = rowsToCamel(await listBotNoticesForBrand(context.env, brand.id) as Record<string, unknown>[]);
   const sql = getSql(context.env);
   const missedPlan = rowsToCamel(await sql`
@@ -23,7 +25,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
       WHERE entity_id = p.id AND brand_id = p.brand_id AND kind IN ('produce', 'video_produce')
       ORDER BY created_at DESC LIMIT 1
     ) n ON true
-    WHERE p.brand_id = ${brand.id}::uuid AND p.payload ? 'plan'
+    WHERE p.brand_id = ${brand.id}::uuid AND p.payload ? 'plan' AND p.payload->'plan'->>'mode' = 'external'
       AND p.status = 'revise'
       AND coalesce(p.payload->'plan'->>'stage', '') IN ('assigned', 'working', '')
       AND (p.expires_at IS NULL OR p.expires_at > now())
@@ -43,7 +45,9 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (auth instanceof Response) return auth;
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('品牌不存在', 404);
-  if (auth.role !== 'super_admin' && auth.role !== 'brand_manager') return error('沒有權限', 403);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
+  if (auth.role !== 'super_admin' && auth.role !== 'brand_manager') return error('只有品牌負責人可以重送通知', 403);
   const body = await context.request.json().catch(() => ({})) as { noticeId?: string; planItemId?: string };
   if (body.planItemId) {
     const sql = getSql(context.env);
@@ -55,7 +59,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     `;
     const item = rows[0] as {
       id: string; title: string | null; scheduled_at: string | null; platforms: string[] | null;
-      payload: { plan?: { format?: string; stage?: string } }; revision: number; updated_at: string;
+      payload: { plan?: { format?: string; stage?: string; mode?: string | null } }; revision: number; updated_at: string;
       status?: string;
     } | undefined;
     if (!item) return error('找不到這筆行程', 404);
@@ -64,6 +68,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (stage === 'submitted' || stage === 'dismissed' || stage === 'replaced') {
       return error('這筆行程已送審或取消，不用再重送', 409);
     }
+    if (item.payload?.plan?.mode === 'go' || item.payload?.plan?.mode === 'existing') return error('這篇不是外部 AI 製作的，不用通知', 409);
     const already = await sql`
       SELECT 1 FROM bot_notices
       WHERE brand_id = ${brand.id}::uuid AND entity_id = ${item.id}::uuid
@@ -87,7 +92,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     return json({ ok: true });
   }
   if (!body.noticeId) return error('需要 noticeId 或 planItemId', 400);
-  const ok = await resendBotNotice(context.env, body.noticeId, brand.id);
-  if (!ok) return error('重送失敗，請看通知紀錄的失敗原因', 502);
+  const sent = await resendBotNotice(context.env, body.noticeId, brand.id);
+  if (!sent.ok) return error(`沒有送出：${sent.error ?? '原因不明'}`, 502);
   return json({ ok: true });
 };

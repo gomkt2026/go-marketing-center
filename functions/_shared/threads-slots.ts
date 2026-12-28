@@ -134,7 +134,7 @@ async function writeTrafficDraft(
   const sql = getSql(env);
   if (slotKind === 'source_case') {
     const assets = await sql`
-      SELECT id FROM brand_assets WHERE brand_id = ${brand.id}::uuid LIMIT 1
+      SELECT id FROM brand_assets WHERE brand_id = ${brand.id}::uuid AND asset_status = 'active' LIMIT 1
     `.catch(() => []);
     if (!assets.length) return null;
   }
@@ -397,7 +397,7 @@ export async function generateThreadsOfftopicSlot(
 
   for (const slug of targetSlugs) {
     if (slug === 'homigo') {
-      result.skipped.push({ slug, reason: 'Homigo 已改由執行端產稿' });
+      result.skipped.push({ slug, reason: 'Homigo 改用行程產稿' });
       continue;
     }
     try {
@@ -470,7 +470,7 @@ export async function generateThreadsGameSlot(
 
   for (const slug of targetSlugs) {
     if (slug === 'homigo') {
-      result.skipped.push({ slug, reason: 'Homigo 已改由執行端產稿' });
+      result.skipped.push({ slug, reason: 'Homigo 改用行程產稿' });
       continue;
     }
     try {
@@ -519,7 +519,7 @@ export async function generateThreadsGameSlot(
       const assetRows = await sql`
         SELECT id, file_url FROM brand_assets
         WHERE brand_id = ${brand.id}::uuid
-          AND asset_type = 'image'
+          AND asset_type = 'image' AND asset_status = 'active'
           AND (
             name ILIKE '%匠城%'
             OR coalesce(caption, '') ILIKE '%匠城%'
@@ -597,7 +597,7 @@ export async function generateThreadsDeskSlot(
   hourTW: number,
 ): Promise<ThreadsSlotBatchResult> {
   if (slug === 'homigo') {
-    return { generated: [], skipped: [{ slug, reason: 'Homigo 已改由執行端產稿' }] };
+    return { generated: [], skipped: [{ slug, reason: 'Homigo 改用行程產稿' }] };
   }
   const sql = getSql(env);
   const brandRows = await sql`SELECT id FROM brands WHERE slug = ${slug} AND is_active = true LIMIT 1`;

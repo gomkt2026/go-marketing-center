@@ -1,6 +1,6 @@
 import type { Env } from './env';
 import { getSql } from './db';
-import { generateImage } from './openai';
+import { generateImage, generateImageWithReference } from './openai';
 import { runWithUsage, usageActive } from './llm-usage';
 import { seoChatJson, socialChatJson } from './social-llm';
 import { loadOfficePack, type OfficePack } from './office-directive';
@@ -30,7 +30,7 @@ import { burnPainBar, burnPosterHeadline, sanitizePosterAdvantage, sanitizePoste
 import { loadBrandImagePromptPack } from './image-prompts';
 import { attachSystemShortVideo, systemShortFromAssetName, systemShortPrompt } from './system-shorts';
 import {
-  describeAssetForPrompt, pickBrandAsset, pickBrandScreenshot, markAssetUsed,
+  brandReferenceImage, describeAssetForPrompt, pickBrandAsset, pickBrandScreenshot, markAssetUsed,
   isJiangchengGameAsset,
   type BrandAssetPick, type PickBrandAssetQuery,
 } from './brand-assets';
@@ -735,7 +735,7 @@ export async function generatePlatformPost(
           : undefined,
       });
       const size = isFb ? '1536x1024' as const : isIg ? '1024x1536' as const : '1024x1024' as const;
-      let bytes = await generateImage(env, { prompt, size, quality: 'high' });
+      let bytes = await drawForBrand(env, brandCtx.brandId, prompt, size);
       const shouldOverlay = isFb || isIg || !!post.posterHeadline;
       if (shouldOverlay) {
         post.posterHeadline = sanitizePosterHeadline(post.posterHeadline, post.body);
@@ -1760,6 +1760,29 @@ export async function findEcosystemAgent(env: Env): Promise<string | null> {
   return rows.length ? (rows[0] as { id: string }).id : null;
 }
 
+/** 用設定的產圖模型畫。品牌有角色或畫風參考圖就帶著畫，參考圖讀不到或被拒絕時照原本的方式畫。 */
+async function drawForBrand(env: Env, brandId: string, prompt: string, size: '1024x1024' | '1024x1536' | '1536x1024'): Promise<Uint8Array> {
+  const { resolvePurposeModel } = await import('./ai');
+  const chosen = await resolvePurposeModel(env, 'social_image');
+  const model = env.OPENAI_IMAGE_MODEL?.trim() && chosen.model === 'gpt-image-2.5-sunburst' ? undefined : chosen.model;
+  const reference = await brandReferenceImage(env, brandId);
+  if (reference) {
+    try {
+      const key = mediaUrlToKey(reference.fileUrl);
+      const bytes = key ? await getMediaBytes(env, key) : null;
+      if (bytes) {
+        return await generateImageWithReference(env, {
+          prompt: `Keep the same character design, proportions and art style as the reference image. Do not copy its background or any text.\n${prompt}`,
+          reference: bytes, size, quality: 'high', model,
+        });
+      }
+    } catch (e) {
+      console.error('[generate] 帶參考圖產圖失敗，改用一般產圖', e instanceof Error ? e.message : e);
+    }
+  }
+  return generateImage(env, { prompt, size, quality: 'high', model });
+}
+
 /** 行程上「多圖」的內頁：直式，一張一個重點，風格和封面同一套。 */
 export async function generatePlanSlide(env: Env, params: {
   brandCtx: BrandContext; scene: string; headline: string; detail?: string; body: string;
@@ -1774,7 +1797,7 @@ export async function generatePlanSlide(env: Env, params: {
     brandSlug: brandCtx.slug, scene: params.scene, imageStyle: 'design', landscape: false, hasLogo: !!logo, emptyBanner: true,
     designStyle: pack?.designStyle, photoStyle: pack?.photoStyle,
   });
-  const bytes = await finishPosterImage(env, await generateImage(env, { prompt, size: '1024x1536', quality: 'high' }), {
+  const bytes = await finishPosterImage(env, await drawForBrand(env, brandCtx.brandId, prompt, '1024x1536'), {
     brandSlug: brandCtx.slug, landscape: false, headline: sanitizePosterHeadline(params.headline, params.body),
     advantage: sanitizePosterAdvantage(params.detail, brandCtx.slug), body: params.body, logo,
     logoPosition: brandCtx.slug === 'homigo' ? 'bottom-left' : 'bottom-right',

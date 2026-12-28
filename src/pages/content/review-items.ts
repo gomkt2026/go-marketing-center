@@ -1,6 +1,6 @@
-import type { PendingConfirmation, VideoOutput } from '@/lib/api';
+import type { PendingConfirmation, ReviewNotice, VideoOutput } from '@/lib/api';
 import { formatTaipei } from '@/lib/time';
-import type { ContentListItem } from '@/types';
+import type { ContentListItem, PlanEntry } from '@/types';
 
 export const PLATFORM_LABEL: Record<string, string> = {
   facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', website: '官網',
@@ -23,6 +23,12 @@ export interface ReviewItem {
   pending?: PendingConfirmation;
   /** 「剪短影音」送來的影片成品才有 */
   output?: VideoOutput;
+  /** 自己做的稿被退回，要自己改 */
+  returned?: PlanEntry;
+  /** 誰做的 */
+  source: string;
+  /** 審核通知送到哪裡 */
+  notice?: ReviewNotice | null;
 }
 
 export function fromContent(row: ContentListItem): ReviewItem {
@@ -37,6 +43,7 @@ export function fromContent(row: ContentListItem): ReviewItem {
     at: Date.parse(row.updatedAt ?? row.createdAt ?? '') || 0,
     plannedAt: row.slotAt ?? null,
     hasMedia: Boolean(row.hasImage || row.hasVideo),
+    source: 'Go 製作',
   };
 }
 
@@ -59,6 +66,8 @@ export function fromPending(row: PendingConfirmation): ReviewItem {
     plannedAt: row.scheduledAt,
     hasMedia: (row.media ?? []).length > 0,
     pending: row,
+    source: row.source === 'go' ? 'Go 製作' : row.source === 'existing' ? '自己上傳' : `外部 AI${row.assigneeName ? `：${row.assigneeName}` : ''}`,
+    notice: row.notice,
   };
 }
 
@@ -74,6 +83,15 @@ export function fromOutput(row: VideoOutput): ReviewItem {
     plannedAt: null,
     hasMedia: true,
     output: row,
+    source: row.via === 'skill' ? '外部 AI' : '自己上傳',
+    notice: row.notice,
+  };
+}
+
+export function fromReturned(row: PlanEntry): ReviewItem {
+  return {
+    id: row.id, title: row.title || '(無標題)', website: false, platforms: row.platforms, status: 'needs_revision',
+    createdLabel: `預計 ${formatTaipei(row.at)}`, at: Number.MAX_SAFE_INTEGER, plannedAt: row.at, hasMedia: row.media.length > 0, returned: row, source: '自己上傳',
   };
 }
 
@@ -81,5 +99,5 @@ export function fromOutput(row: VideoOutput): ReviewItem {
 export function kindLabel(platforms: string[], source: 'content' | 'submitted' | 'video'): string {
   if (source === 'video') return '影片成品';
   const where = !platforms.length || platforms.includes('website') ? '官網文章' : platforms.map((p) => PLATFORM_LABEL[p] ?? p).join('、');
-  return source === 'submitted' ? `${where} · 送審稿` : where;
+  return where;
 }

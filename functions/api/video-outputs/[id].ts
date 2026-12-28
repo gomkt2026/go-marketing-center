@@ -5,7 +5,7 @@ import { json, error } from '../../_shared/response';
 import { logActivity } from '../../_shared/activity';
 import { cacheDelete, cacheKeys } from '../../_shared/cache';
 import {
-  approveOutput, canUpload, deleteOutput, editOutput, loadOutput, outputCaller, publicOutput,
+  approveOutput, canUpload, deleteOutput, editOutput, loadOutput, outputCaller, outputWriteProblem, publicOutput,
   requireReviewer, returnOutput, sendToSocial, setCrewPage, setDownload, type OutputInput,
 } from '../../_shared/video-outputs';
 
@@ -24,6 +24,8 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const id = context.params.id as string;
   const row = await loadOutput(context.env, id, caller.user);
   if (row instanceof Response) return row;
+  const check = await outputWriteProblem(context.env, caller, row.brand_id, row);
+  if ('error' in check) return error(check.error, 403);
   try {
     await editOutput(context.env, row, await context.request.json().catch(() => ({})) as OutputInput);
   } catch (e) {

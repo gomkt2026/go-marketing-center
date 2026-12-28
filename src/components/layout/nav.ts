@@ -9,6 +9,8 @@ export interface MenuItem {
   onlyOrg?: string;
   hideFor?: string[];
   adminOnly?: boolean;
+  /** 簡易版組織沒開海巡時收起來。頁面和資料都還在 */
+  patrol?: boolean;
   /** 公開頁，另開分頁 */
   external?: boolean;
   /** 這些路徑也算在這個分頁底下 */
@@ -29,6 +31,7 @@ export interface NavContext {
   isAdmin: boolean;
   slug?: string;
   orgSlug?: string | null;
+  hidePatrol?: boolean;
 }
 
 const b = (label: string, path: string, extra: Partial<MenuItem> = {}): MenuItem => ({ label, path, brandScoped: true, ...extra });
@@ -84,7 +87,7 @@ export const navSections: NavSection[] = [
     id: 'engage',
     label: '留言與互動',
     group: 'operate',
-    tabs: [b('留言紀錄', '/thread-replies'), b('海巡設定', '/patrol')],
+    tabs: [b('留言紀錄', '/thread-replies'), b('海巡設定', '/patrol', { patrol: true })],
   },
   {
     id: 'analytics',
@@ -151,7 +154,8 @@ export const navSections: NavSection[] = [
     group: 'settings',
     tabs: [
       b('社群發文設定', '/brand-settings', { matchPaths: ['/social'] }),
-      b('連接我的 AI', '/ai-connect'),
+      b('AI 與通知', '/ai-connect'),
+      { label: '組織 AI 設定', path: '/settings/org-ai' },
       { label: '組織設定', path: '/settings', end: true },
       { label: '通知', path: '/settings/notifications' },
     ],
@@ -191,7 +195,8 @@ export function itemMatches(pathname: string, item: MenuItem, slug?: string) {
   return (item.matchPaths ?? []).some((path) => pathMatches(pathname, item.brandScoped && slug ? `/${slug}${path}` : path));
 }
 
-export function canSeeItem(item: MenuItem, { isAdmin, slug, orgSlug }: NavContext) {
+export function canSeeItem(item: MenuItem, { isAdmin, slug, orgSlug, hidePatrol }: NavContext) {
+  if (item.patrol && hidePatrol) return false;
   if (item.adminOnly && !isAdmin) return false;
   if (item.onlySlugs && !item.onlySlugs.includes(slug ?? '')) return false;
   if (item.onlyOrg && item.onlyOrg !== orgSlug) return false;

@@ -5,7 +5,7 @@ import { submitPending } from './pending-flow';
 import { VIDEO_KINDS } from './post-submit-tool';
 import { cacheDelete, cacheKeys } from './cache';
 import { brandPublishChannel } from './buffer-schema';
-import { claimPlanItem, FORMAT_LABEL, loadTaken, taipeiLabel, timeClash, type PlanItem } from './plan-items';
+import { claimPlanItem, FORMAT_LABEL, getPlanItem, loadTaken, taipeiLabel, timeClash, type PlanItem } from './plan-items';
 import {
   mediaNotes, mediaProblems, publicMediaProblem, SOCIAL_PLATFORMS, type PostMedia, type SocialPlatformId,
 } from './post-media';
@@ -22,6 +22,26 @@ function readPlatforms(args: Record<string, unknown>): SocialPlatformId[] | stri
   const unknown = wanted.find((p) => !(SOCIAL_PLATFORMS as string[]).includes(p));
   if (unknown) return `不支援的平台：${unknown}。只能是 facebook、instagram、threads`;
   return SOCIAL_PLATFORMS.filter((p) => wanted.includes(p));
+}
+
+/** 網址指到其他品牌的素材就擋下來。素材不能跨品牌使用。 */
+export async function mediaBelongsElsewhere(env: Env, brandId: string, urls: string[]): Promise<string | null> {
+  const paths = [...new Set(urls.flatMap((url) => {
+    try {
+      const path = decodeURIComponent(new URL(url, 'https://go.invalid').pathname);
+      return [url, path];
+    } catch { return [url]; }
+  }))];
+  if (!paths.length) return null;
+  const rows = await getSql(env)`
+    SELECT 1 FROM brand_assets a
+    WHERE a.file_url = ANY(${paths}::text[]) AND a.brand_id <> ${brandId}::uuid
+      AND NOT EXISTS (SELECT 1 FROM brand_assets mine WHERE mine.brand_id = ${brandId}::uuid AND mine.file_url = a.file_url)
+    LIMIT 1
+  `;
+  const folder = paths.map((path) => /\/brand-assets\/([^/]+)\//.exec(path)?.[1]).filter(Boolean) as string[];
+  const other = folder.length ? await getSql(env)`SELECT 1 FROM brands WHERE slug = ANY(${folder}::text[]) AND id <> ${brandId}::uuid LIMIT 1` : [];
+  return rows.length || other.length ? '這個素材屬於其他品牌，不能用在這一篇' : null;
 }
 
 export async function readMedia(env: Env, brandId: string, args: Record<string, unknown>): Promise<PostMedia[] | string> {
@@ -62,7 +82,8 @@ export async function readMedia(env: Env, brandId: string, args: Record<string, 
     if (!kind) return `第 ${i + 1} 個請填 kind：image 或 video`;
     media.push({ url, kind });
   }
-  return media;
+  const elsewhere = await mediaBelongsElsewhere(env, brandId, items.filter((item) => !str(item.asset_id, 40)).map((item) => str(item.url, 2000)));
+  return elsewhere ?? media;
 }
 
 /** 品牌金鑰和個人金鑰送審走同一套檢查。不合平台規定的當場退回，AI 才知道要改什麼。 */
@@ -74,6 +95,8 @@ export async function submitPostForReview(
     agent: string;
     /** Go 自己或使用者已經領好的行程；外部 AI 用 args.schedule_item_id，這裡會先幫它領 */
     planItem?: PlanItem;
+    /** 用組織共用連線交稿時，負責的 AI */
+    assignee?: { id: string; name: string } | null;
   },
 ): Promise<{ ok: boolean; payload: Record<string, unknown> }> {
   const { brand, args } = params;
@@ -82,13 +105,27 @@ export async function submitPostForReview(
   const planId = str(args.schedule_item_id, 40);
   let plan = params.planItem ?? null;
   if (!plan && planId) {
-    const claimed = await claimPlanItem(env, brand.id, planId, params.agent);
+    // 同一件工作重複交稿：回原本那篇，不新增也不改內容
+    const before = await getPlanItem(env, brand.id, planId);
+    const mine = before && (params.assignee ? before.assigneeId === params.assignee.id : before.plan.claimedBy === params.agent);
+    if (before && mine && (before.status === 'pending' || before.status === 'approved')) {
+      return {
+        ok: true,
+        payload: {
+          summary: before.status === 'pending' ? '這篇已經交過稿，正在待審，沒有新增或修改' : '這篇已經核准，沒有新增或修改',
+          duplicate: true, pendingId: before.id, status: before.status, revision: before.revision, platforms: before.platforms,
+          mediaCount: before.media.length, notes: [], issues: [], item: before,
+        },
+      };
+    }
+    const claimed = await claimPlanItem(env, brand.id, planId, params.agent, params.assignee?.id ?? null);
     if (!claimed.ok) return fail(claimed.error);
     plan = claimed.item;
   }
   const clientKey = plan?.clientKey ?? str(args.client_key, 180);
   if (!clientKey) return fail('請給 client_key，同一篇稿重送時才不會重複');
-  const revision = typeof args.revision === 'number' ? args.revision : Number(args.revision);
+  // Go 重做和使用者自己改時，手上拿的就是最新版
+  const revision = params.planItem ? params.planItem.revision : typeof args.revision === 'number' ? args.revision : Number(args.revision);
   const existingRows = await getSql(env)`
     SELECT status, revision, decided_at FROM pending_confirmations
     WHERE brand_id = ${brand.id}::uuid AND client_key = ${clientKey}
@@ -163,6 +200,8 @@ export async function submitPostForReview(
       scheduledAt: scheduled ? new Date(scheduled).toISOString() : null,
       sourceUrls: Array.isArray(args.source_urls) ? args.source_urls.map(String).slice(0, 8) : [],
       submittedByAgent: params.agent,
+      productionMode: plan?.plan.mode ?? (params.agent === 'go' ? 'go' : params.agent.startsWith('user:') ? 'existing' : 'external'),
+      assignee: params.assignee ?? null,
       videoKind,
       platforms,
       payload: variants.length ? { variants } : {},

@@ -11,9 +11,7 @@ import {
   ApiError,
   agentsApi,
   type AgentBrandSummary,
-  type AgentConnector,
   type AgentEvent,
-  type AgentKind,
   type AgentTask,
   type InboxItem,
 } from '@/lib/api';
@@ -25,7 +23,7 @@ const TABS = [
   { id: 'feed', label: '動態與產出' },
 ];
 
-const AGENT_LABEL: Record<string, string> = { muse: '舊執行端', grokbot: 'Grokbot' };
+const AGENT_LABEL: Record<string, string> = { muse: '舊執行端', grokbot: '外部 AI', go: 'Go' };
 const RISK_TONE: Record<string, BadgeTone> = { high: 'danger', medium: 'accent', low: 'success' };
 const RISK_LABEL: Record<string, string> = { high: '高風險', medium: '要確認', low: '一般' };
 const TASK_STATUS: Record<string, { label: string; tone: BadgeTone }> = {
@@ -58,27 +56,6 @@ function timeAgo(iso: string | null): string {
   return `${Math.round(hr / 24)} 天前`;
 }
 
-function AgentCell({ connector, onToggle }: { connector: AgentConnector | undefined; onToggle: (c: AgentConnector) => void }) {
-  if (!connector) return <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>未接</span>;
-  const online = connector.lastSeenAt && Date.now() - new Date(connector.lastSeenAt).getTime() < 6 * 3600_000;
-  return (
-    <div style={{ display: 'grid', gap: 4, fontSize: 12 }}>
-      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-        <span style={{ width: 8, height: 8, borderRadius: 4, background: connector.paused ? '#D9A441' : online ? '#5FA36B' : '#BDBDBD' }} />
-        <span>{connector.paused ? '暫停' : online ? '在線' : `最後 ${timeAgo(connector.lastSeenAt)}`}</span>
-      </div>
-      <span style={{ color: 'var(--color-text-muted)' }}>本月 {connector.postsThisMonth} 篇</span>
-      <button
-        type="button"
-        onClick={() => onToggle(connector)}
-        style={{ border: 'none', background: 'none', color: 'var(--color-primary-dark)', cursor: 'pointer', padding: 0, textAlign: 'left', fontSize: 12 }}
-      >
-        {connector.paused ? '恢復' : '暫停'}
-      </button>
-    </div>
-  );
-}
-
 function InboxCard({ item, canAct, onDone }: { item: InboxItem; canAct: boolean; onDone: (msg: string) => void }) {
   const [reply, setReply] = useState(item.draftReply ?? '');
   const [busy, setBusy] = useState(false);
@@ -107,7 +84,7 @@ function InboxCard({ item, canAct, onDone }: { item: InboxItem; canAct: boolean;
       <textarea rows={3} value={reply} onChange={(e) => setReply(e.target.value)} placeholder="AI 沒有草稿，請自己寫回覆" style={inputStyle} disabled={!canAct} />
       {canAct && (
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button disabled={busy || !reply.trim()} onClick={() => void act('approve')}>確認，讓 Agent 回覆</Button>
+          <Button disabled={busy || !reply.trim()} onClick={() => void act('approve')}>確認回覆</Button>
           <Button variant="secondary" disabled={busy} onClick={() => void act('takeover')}>我自己回</Button>
           <Button variant="ghost" disabled={busy || !reply.trim()} onClick={() => void act('save_knowledge')}>存成客服知識</Button>
           <Button variant="ghost" disabled={busy} onClick={() => void act('resolve')}>結案</Button>
@@ -125,7 +102,7 @@ function TaskCard({ task, onAction }: { task: AgentTask; onAction: (id: string, 
     <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, padding: 14, display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
         <strong>{task.brandName}</strong>
-        <span>{AGENT_LABEL[task.agent] ?? task.agent}</span>
+        <span>{task.assigneeName ?? AGENT_LABEL[task.agent] ?? task.agent}</span>
         <Badge tone={status.tone}>{status.label}</Badge>
         {task.step && <span style={{ color: 'var(--color-text-muted)' }}>目前：{task.step}</span>}
         <span style={{ marginLeft: 'auto', color: 'var(--color-text-muted)' }}>{timeAgo(task.updatedAt)}</span>
@@ -156,7 +133,7 @@ function TaskCard({ task, onAction }: { task: AgentTask; onAction: (id: string, 
       </div>
       {open && (
         <div style={{ display: 'grid', gap: 6, borderLeft: '2px solid var(--color-border)', paddingLeft: 12 }}>
-          {task.events.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>Agent 還沒回報</span>}
+          {task.events.length === 0 && <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>還沒有回報</span>}
           {task.events.map((e) => (
             <div key={e.id} style={{ fontSize: 13 }}>
               <span style={{ color: 'var(--color-text-muted)', marginRight: 8 }}>{new Date(e.createdAt).toLocaleString('zh-TW', { hour12: false })}</span>
@@ -170,22 +147,17 @@ function TaskCard({ task, onAction }: { task: AgentTask; onAction: (id: string, 
   );
 }
 
-function Instruct({ brands, connectors, onCreated }: {
-  brands: AgentBrandSummary[];
-  connectors: AgentConnector[];
-  onCreated: (msg: string) => void;
-}) {
-  const [agent, setAgent] = useState<AgentKind>('grokbot');
+function Instruct({ brands, onCreated }: { brands: AgentBrandSummary[]; onCreated: (msg: string) => void }) {
   const [picked, setPicked] = useState<string[]>([]);
   const [title, setTitle] = useState('');
   const [instruction, setInstruction] = useState('');
   const [busy, setBusy] = useState(false);
-  const available = brands.filter((b) => connectors.some((c) => c.brandId === b.id && c.agent === agent && c.enabled));
+  const available = brands.filter((b) => !b.ai.stopped);
   const submit = async () => {
     setBusy(true);
     try {
-      const res = await agentsApi.createTasks({ brandIds: picked, agent, title, instruction });
-      onCreated(`已派給 ${res.created} 個品牌${res.skipped.length ? `；${res.skipped.join('、')} 沒接 ${AGENT_LABEL[agent]}` : ''}`);
+      const res = await agentsApi.createTasks({ brandIds: picked, title, instruction });
+      onCreated(`已派給 ${res.created} 個品牌${res.byGo ? `，其中 ${res.byGo} 個由 Go 製作` : ''}${res.skipped.length ? `。沒有派出：${res.skipped.join('、')}` : ''}`);
       setInstruction('');
       setTitle('');
     } catch (e) {
@@ -198,17 +170,14 @@ function Instruct({ brands, connectors, onCreated }: {
     <Card style={{ display: 'grid', gap: 10 }}>
       <h3 style={{ fontSize: 15, margin: 0 }}>派任務</h3>
       <div style={{ display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap', fontSize: 14 }}>
-        <select value={agent} onChange={(e) => { setAgent(e.target.value as AgentKind); setPicked([]); }} style={{ ...inputStyle, width: 'auto' }}>
-          <option value="grokbot">Grokbot</option>
-        </select>
-        {available.length === 0 && <span style={{ color: 'var(--color-text-muted)' }}>還沒有品牌接 {AGENT_LABEL[agent]}，到各品牌的「連接我的 AI」接上。</span>}
+        {available.length === 0 && <span style={{ color: 'var(--color-text-muted)' }}>目前沒有品牌可以派任務。請看各品牌的「AI 與通知」。</span>}
         {available.map((b) => (
           <label key={b.id}>
             <input
               type="checkbox"
               checked={picked.includes(b.id)}
               onChange={() => setPicked(picked.includes(b.id) ? picked.filter((id) => id !== b.id) : [...picked, b.id])}
-            /> {b.name}
+            /> {b.name}<span className="muted">（{b.ai.producer ?? '外部 AI'}）</span>
           </label>
         ))}
         {available.length > 1 && (
@@ -233,7 +202,6 @@ export function AgentConsole() {
   const canAct = user?.role !== 'viewer';
   const [tab, setTab] = useState('grid');
   const [brands, setBrands] = useState<AgentBrandSummary[]>([]);
-  const [connectors, setConnectors] = useState<AgentConnector[]>([]);
   const [events, setEvents] = useState<AgentEvent[]>([]);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [tasks, setTasks] = useState<AgentTask[]>([]);
@@ -245,7 +213,6 @@ export function AgentConsole() {
     try {
       const [o, i, t] = await Promise.all([agentsApi.overview(), agentsApi.inbox(), agentsApi.tasks()]);
       setBrands(o.brands);
-      setConnectors(o.connectors);
       setEvents(o.events);
       setInbox(i.items);
       setTasks(t.tasks);
@@ -261,15 +228,6 @@ export function AgentConsole() {
     const timer = window.setInterval(() => void load(), 30_000);
     return () => window.clearInterval(timer);
   }, []);
-
-  const toggleConnector = async (c: AgentConnector) => {
-    try {
-      await agentsApi.connectorPause(c.id, !c.paused);
-      await load();
-    } catch (e) {
-      setNotice(e instanceof ApiError ? e.message : '操作失敗');
-    }
-  };
 
   const taskAction = async (id: string, action: 'cancel' | 'done' | 'retry') => {
     try {
@@ -293,7 +251,7 @@ export function AgentConsole() {
     <div style={{ display: 'grid', gap: 16 }}>
       <PageHeader
         title="主控台"
-        subtitle="所有品牌的 Grokbot 在這裡看進度、看回覆、派任務。每 30 秒自動更新。"
+        subtitle="看各品牌由誰製作、進度到哪裡，也可以派任務。每 30 秒自動更新。"
         actions={(
           <select value={brandFilter} onChange={(e) => setBrandFilter(e.target.value)} style={{ ...inputStyle, width: 'auto' }}>
             <option value="">全部品牌</option>
@@ -308,7 +266,7 @@ export function AgentConsole() {
         </div>
       )}
 
-      {canAct && <Instruct brands={brands} connectors={connectors} onCreated={(msg) => { setNotice(msg); void load(); }} />}
+      {canAct && <Instruct brands={brands} onCreated={(msg) => { setNotice(msg); void load(); }} />}
 
       <Card style={{ padding: 0 }}>
         <div style={{ padding: '4px 16px 0' }}>
@@ -321,7 +279,7 @@ export function AgentConsole() {
                 <thead>
                   <tr style={{ textAlign: 'left', color: 'var(--color-text-muted)' }}>
                     <th style={{ padding: 8 }}>品牌</th>
-                    <th style={{ padding: 8 }}>Grokbot</th>
+                    <th style={{ padding: 8 }}>由誰製作</th>
                     <th style={{ padding: 8 }}>待回覆</th>
                     <th style={{ padding: 8 }}>任務</th>
                     <th style={{ padding: 8 }}>待審稿</th>
@@ -335,7 +293,7 @@ export function AgentConsole() {
                         <Link to={`/${b.slug}/ai-connect`} style={{ fontWeight: 700 }}>{b.name}</Link>
                         {!b.interviewDone && <div style={{ fontSize: 12, color: 'var(--color-accent)' }}>品牌資料待補</div>}
                       </td>
-                      <td style={{ padding: 8 }}><AgentCell connector={connectors.find((c) => c.brandId === b.id && c.agent === 'grokbot')} onToggle={(c) => void toggleConnector(c)} /></td>
+                      <td style={{ padding: 8 }}>{b.ai.producer ?? (b.ai.status === 'active' ? '還沒設定' : '原本的 AI')}{b.ai.stopped && <div className="muted">{b.ai.stopped}</div>}</td>
                       <td style={{ padding: 8 }}>
                         {b.inboxOpen}
                         {b.inboxHigh > 0 && <span style={{ color: '#B85454', marginLeft: 4 }}>（高風險 {b.inboxHigh}）</span>}
@@ -371,7 +329,7 @@ export function AgentConsole() {
 
           {tab === 'feed' && (
             <div style={{ display: 'grid', gap: 8 }}>
-              {filteredEvents.length === 0 && <p style={{ fontSize: 14, color: 'var(--color-text-muted)' }}>Agent 還沒有回報。</p>}
+              {filteredEvents.length === 0 && <p style={{ fontSize: 14, color: 'var(--color-text-muted)' }}>還沒有回報。</p>}
               {filteredEvents.map((e) => (
                 <div key={e.id} style={{ display: 'flex', gap: 10, fontSize: 13, alignItems: 'flex-start' }}>
                   <span style={{ color: 'var(--color-text-muted)', minWidth: 80 }}>{timeAgo(e.createdAt)}</span>

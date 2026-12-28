@@ -5,7 +5,7 @@
   source .venv/bin/activate && python shorts.py <指令> ...
 
   python shorts.py doctor                         檢查 ffmpeg／字型／模型，缺的自動下載
-  python shorts.py brand  <品牌代號>               從 Go 讀品牌的標誌、顏色、片尾（要先設 GO_API_KEY）
+  python shorts.py brand  <品牌代號>               從 Go 讀品牌的標誌、顏色、片尾（要先設 GO_API_KEY、GO_ASSIGNEE_ID）
   python shorts.py asr    <原檔.MP4> <id>          逐字稿＋逐字時間戳 → <原檔資料夾>/_work/<id>_asr.json、<id>_逐字稿.txt
   python shorts.py words  <id_asr.json> <起> <迄>  印出某段每個字的秒數（決定剪點用）
   python shorts.py faces  <原檔.MP4>               每 3 秒找一次臉的位置（橫拍要裁直式時用）
@@ -431,8 +431,11 @@ def cmd_sheet(edit):
 def go(method, path, body=None, raw: Path | None = None, content_type="application/json"):
     key = os.environ.get("GO_API_KEY", "").strip()
     if not key:
-        raise SystemExit("還沒有金鑰。到 Go 後台的「連接我的 AI」產生一把，再執行：export GO_API_KEY=你的金鑰")
+        raise SystemExit("還沒有金鑰。請組織管理者到 Go 的「組織 AI 設定」提供共用製作金鑰，再執行：export GO_API_KEY=金鑰。用簡易版的組織請直接到「剪短影音」頁上傳")
     headers = {"x-api-key": key, "Content-Type": content_type, "User-Agent": "brand-shorts/1"}
+    assignee = os.environ.get("GO_ASSIGNEE_ID", "").strip()
+    if assignee:
+        headers["x-assignee-id"] = assignee
     fh = None
     if raw is not None:
         fh = raw.open("rb")

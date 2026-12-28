@@ -180,6 +180,10 @@ python gs.py sheet  projects/taskgo/04-xxx.json      # 每秒一張縮圖，逐�
 - `yt_desc`：2–3 句說明＋4–5 個 hashtag，含 `#Shorts`。
 - 行動呼籲統一「私訊我們」，不要寫不存在的優惠或試用方案。
 
+## 送到 Go 待審（要發到社群時）
+
+外部 AI 版的組織只用自己的共用製作連線交稿，步驟照 [通用內容製作 Skill](../go-content-produce/SKILL.md) 的「影片行程」。簡易版的組織由使用者在 Go 的「剪短影音」頁上傳。都不用個人金鑰，也不自行核准或發布。
+
 ## 發佈到行銷中心（簡報專區＋品牌素材庫）
 
 成片確認後，在 `tools/go-shorts` 執行：

@@ -11,19 +11,18 @@ import { LoadingState } from '@/hooks/useAsyncData';
 import {
   ApiError,
   mediaApi,
-  type AgentKind,
   type AgentTask,
-  type MediaAgentOption,
   type MediaPostOption,
+  type ProductionInfo,
 } from '@/lib/api';
 
 type MediaKind = 'card' | 'video';
 
-const AGENT_LABEL: Record<string, string> = { muse: '舊執行端', grokbot: 'Grokbot' };
+const AGENT_LABEL: Record<string, string> = { muse: '舊執行端', grokbot: '外部 AI', go: 'Go' };
 const KIND_LABEL: Record<string, string> = { card: '圖卡', video: '短影音' };
 const STATUS: Record<string, { label: string; tone: BadgeTone }> = {
-  queued: { label: '等 Agent 領單', tone: 'default' },
-  claimed: { label: '已領單', tone: 'secondary' },
+  queued: { label: '等待領取', tone: 'default' },
+  claimed: { label: '已領取', tone: 'secondary' },
   in_progress: { label: '製作中', tone: 'primary' },
   needs_review: { label: '待你確認', tone: 'accent' },
   done: { label: '完成', tone: 'success' },
@@ -72,7 +71,7 @@ function MediaTaskCard({ task, post, onAction }: {
       <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
         <Badge tone="secondary">{KIND_LABEL[task.kind] ?? task.kind}</Badge>
         <Badge tone={status.tone}>{status.label}</Badge>
-        <span style={{ color: 'var(--color-text-muted)' }}>{AGENT_LABEL[task.agent] ?? task.agent}</span>
+        <span style={{ color: 'var(--color-text-muted)' }}>{task.assigneeName ?? AGENT_LABEL[task.agent] ?? task.agent}</span>
       </div>
       {assets.length > 0 ? (
         <div style={{ display: 'grid', gap: 8 }}>
@@ -95,11 +94,11 @@ function MediaTaskCard({ task, post, onAction }: {
       )}
       <div style={{ fontSize: 13, whiteSpace: 'pre-wrap' }}>{task.instruction}</div>
       {post && <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>連到貼文：{postLabel(post)}</div>}
-      {lastMessage && <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>Agent：{lastMessage}</div>}
+      {lastMessage && <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>回報：{lastMessage}</div>}
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
         {task.status === 'needs_review' && <Button onClick={() => onAction(task.id, 'done')}>確認可以用</Button>}
         {(task.status === 'needs_review' || task.status === 'failed') && (
-          <Button variant="secondary" onClick={() => onAction(task.id, 'retry')}>請 Agent 重做</Button>
+          <Button variant="secondary" onClick={() => onAction(task.id, 'retry')}>重做</Button>
         )}
         {open && task.status !== 'needs_review' && <Button variant="ghost" onClick={() => onAction(task.id, 'done')}>標記完成</Button>}
         {open && <Button variant="ghost" onClick={() => onAction(task.id, 'cancel')}>取消</Button>}
@@ -114,14 +113,13 @@ export function MediaStudio() {
   const { user } = useAuth();
   const brand = slug ? brandBySlug(slug) : undefined;
   const [tasks, setTasks] = useState<AgentTask[]>([]);
-  const [agents, setAgents] = useState<MediaAgentOption[]>([]);
+  const [production, setProduction] = useState<ProductionInfo | null>(null);
   const [posts, setPosts] = useState<MediaPostOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState('review');
 
   const [kind, setKind] = useState<MediaKind>('card');
-  const [agent, setAgent] = useState<AgentKind>('grokbot');
   const [contentId, setContentId] = useState('');
   const [count, setCount] = useState(1);
   const [instruction, setInstruction] = useState('');
@@ -133,10 +131,8 @@ export function MediaStudio() {
     try {
       const data = await mediaApi.load(slug);
       setTasks(data.tasks);
-      const grokbotAgents = data.agents.filter((a) => a.agent === 'grokbot');
-      setAgents(grokbotAgents);
+      setProduction(data.production);
       setPosts(data.posts);
-      if (grokbotAgents.length && !grokbotAgents.some((a) => a.agent === agent)) setAgent('grokbot');
     } catch (e) {
       setNotice(e instanceof ApiError ? e.message : '載入失敗');
     } finally {
@@ -167,14 +163,17 @@ export function MediaStudio() {
   if (!brand) return <Navigate to="/" replace />;
 
   const canAct = user?.role !== 'viewer';
-  const activeAgent = agents.find((a) => a.agent === agent);
+  const who = kind === 'video' ? production?.video : production?.post;
+  const legacy = production?.status === 'legacy';
+  const maker = who?.name ?? (legacy ? '外部 AI' : null);
+  const problem = production?.stopped ?? (legacy ? null : who?.problem ?? null);
 
   const submit = async () => {
     setBusy(true);
     setNotice(null);
     try {
-      const res = await mediaApi.create(slug, { kind, agent, instruction, contentId: contentId || null, count: kind === 'card' ? count : 1 });
-      setNotice(`已派 ${res.created} 個${KIND_LABEL[kind]}給 ${AGENT_LABEL[agent]}，做好會出現在「待確認」。`);
+      const res = await mediaApi.create(slug, { kind, instruction, contentId: contentId || null, count: kind === 'card' ? count : 1 });
+      setNotice(`已派 ${res.created} 個${KIND_LABEL[kind]}給${maker}。${res.byGo ? '做好會出現在待審頁。' : '做好會出現在「待確認」。'}`);
       setInstruction('');
       setFilter('working');
       await load(true);
@@ -198,39 +197,20 @@ export function MediaStudio() {
     <div>
       <PageHeader
         title="圖卡與影片"
-        subtitle={`${brand.name} · 交給 Grokbot 做。它會照品牌智慧的色系、Logo、產圖風格和貼文內文製作，做好回到這裡給你確認。`}
+        subtitle={`${brand.name} · 照品牌智慧的色系、Logo 和產圖風格製作，做好給你確認。`}
       />
 
       {loading ? <LoadingState /> : (
         <div style={{ display: 'grid', gap: 16 }}>
-          {agents.length === 0 ? (
-            <Card style={{ display: 'grid', gap: 8 }}>
-              <strong>這個品牌還沒接 Grokbot</strong>
-              <span style={{ fontSize: 13, color: 'var(--color-text-muted)' }}>
-                到「連接我的 AI」接上 Grokbot、產生金鑰，把設定包貼給 Grokbot，就可以在這裡派圖卡與影片。
-              </span>
-              <div><Link to={`/${slug}/ai-connect`}><Button>去接 Grokbot</Button></Link></div>
-            </Card>
-          ) : canAct && (
+          {canAct && (
             <Card style={{ display: 'grid', gap: 12 }}>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                 {(['card', 'video'] as MediaKind[]).map((k) => (
                   <Button key={k} variant={kind === k ? 'primary' : 'ghost'} onClick={() => setKind(k)}>做{KIND_LABEL[k]}</Button>
                 ))}
-                {agents.length > 1 && (
-                  <select value={agent} onChange={(e) => setAgent(e.target.value as AgentKind)} style={{ ...inputStyle, width: 'auto' }}>
-                    {agents.map((a) => <option key={a.agent} value={a.agent}>{AGENT_LABEL[a.agent]}</option>)}
-                  </select>
-                )}
-                {activeAgent && (
-                  <span style={{ fontSize: 12, color: activeAgent.paused || !activeAgent.connected ? 'var(--color-accent)' : 'var(--color-text-muted)' }}>
-                    {activeAgent.paused ? `${AGENT_LABEL[agent]} 暫停中，派了也不會做`
-                      : !activeAgent.connected ? `${AGENT_LABEL[agent]} 還沒產生金鑰，到「連接我的 AI」完成連線`
-                        : activeAgent.lastSeenAt ? `${AGENT_LABEL[agent]} 最後上線 ${new Date(activeAgent.lastSeenAt).toLocaleString('zh-TW', { hour12: false })}`
-                          : `${AGENT_LABEL[agent]} 還沒連線過`}
-                  </span>
-                )}
+                <span className="muted">{maker ? `由${maker}製作` : ''}</span>
               </div>
+              {problem && <p className="notice-warn" style={{ margin: 0 }}>{problem}。{kind === 'video' && production?.mode === 'go' ? <Link to={`/${slug}/shorts`}>去上傳影片</Link> : <Link to={`/${slug}/ai-connect`}>看 AI 與通知</Link>}</p>}
               <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
                 幫哪篇貼文做（選填）
                 <select value={contentId} onChange={(e) => setContentId(e.target.value)} style={inputStyle}>
@@ -257,8 +237,8 @@ export function MediaStudio() {
                     </select>
                   </label>
                 )}
-                <Button disabled={busy || (!contentId && !instruction.trim())} onClick={() => void submit()}>
-                  {busy ? '派送中…' : `派給 ${AGENT_LABEL[agent]}`}
+                <Button disabled={busy || Boolean(problem) || (!contentId && !instruction.trim())} onClick={() => void submit()}>
+                  {busy ? '派送中…' : maker ? `交給${maker}` : '派出'}
                 </Button>
                 {!contentId && !instruction.trim() && <span style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>選一篇貼文或寫一句需求</span>}
               </div>

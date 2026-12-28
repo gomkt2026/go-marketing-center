@@ -208,7 +208,7 @@ async function threadsReplyRound(env: Env): Promise<void> {
     FROM brands b
     LEFT JOIN brand_social_accounts a
       ON a.brand_id = b.id AND a.platform = 'threads' AND a.is_primary
-    WHERE b.is_active = true
+    WHERE b.is_active = true AND b.patrol_enabled
     ORDER BY COALESCE(a.auto_reply, false) DESC, last_at ASC NULLS FIRST
   `;
 
@@ -368,7 +368,7 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
     const brands = await sql`
       SELECT b.id, b.slug, b.name
       FROM brands b
-      WHERE b.is_active = true
+      WHERE b.is_active = true AND b.patrol_enabled
         AND coalesce(b.patrol_search_driver, 'agent') = 'go'
         AND b.slug = ANY(${autoPostSlugs()}::text[])
       ORDER BY b.slug

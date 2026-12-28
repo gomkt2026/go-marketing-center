@@ -1,453 +1,168 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { PageHeader } from '@/components/ui/PageHeader';
-import { Card } from '@/components/ui/Card';
-import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { PageHeader } from '@/components/ui/PageHeader';
+import { ErrorState, LoadingState } from '@/hooks/useAsyncData';
 import { useBrand } from '@/context/BrandContext';
-import { useAuth } from '@/context/AuthContext';
-import { LoadingState, ErrorState } from '@/hooks/useAsyncData';
-import {
-  ApiError,
-  brandSettingsApi,
-  type AgentConnector,
-  type AgentKind,
-  type BrandSettings,
-  type ConnectorInput,
-} from '@/lib/api';
-import { ReviewBotCard } from '@/pages/settings/ReviewBotCard';
-import { PatrolBotCard } from '@/pages/settings/PatrolBotCard';
-import { ProduceNoticeCard } from '@/pages/settings/ProduceNoticeCard';
-import { VideoProduceBotCard } from '@/pages/settings/VideoProduceBotCard';
-import { McpConnect } from '@/pages/settings/McpConnect';
+import { brandAiApi, type BrandAiView } from '@/lib/api';
+import { BotNoticesCard } from './BotNoticesCard';
+import { ContentProduceSkillCard } from './ContentProduceSkillCard';
+import { LineBindBox } from './LineBindBox';
 import { ShortsSkillCard } from '@/pages/shorts/ShortsSkillCard';
-import { BotNoticesCard } from '@/pages/settings/BotNoticesCard';
-import { ContentProduceSkillCard } from '@/pages/settings/ContentProduceSkillCard';
 
-const AGENT_INFO: Record<AgentKind, { label: string; hint: string }> = {
-  muse: { label: '舊執行端', hint: '這個接線已停用。請改接 Grokbot。' },
-  grokbot: { label: 'Grokbot', hint: '負責審核推播，也可做圖和影片。接上後請在 Grokbot 裡說：「請呼叫 GO 的 ping_go。」' },
-};
+type Act = (body: Parameters<typeof brandAiApi.act>[1]) => Promise<void>;
 
-const PLATFORMS = [
-  { id: 'threads', label: 'Threads' },
-  { id: 'facebook', label: 'Facebook' },
-  { id: 'instagram', label: 'Instagram' },
-];
-
-const inputStyle: CSSProperties = {
-  padding: '8px 10px',
-  border: '1px solid var(--color-border)',
-  borderRadius: 8,
-  fontSize: 14,
-  fontFamily: 'inherit',
-};
-
-function connectionState(c: AgentConnector): { label: string; tone: 'success' | 'accent' | 'default' | 'danger' } {
-  if (!c.enabled) return { label: '停用', tone: 'default' };
-  if (c.paused) return { label: '暫停中', tone: 'accent' };
-  if (!c.keyPrefix) return { label: '還沒產金鑰', tone: 'default' };
-  if (!c.lastSeenAt) return { label: '等待第一次連線', tone: 'accent' };
-  return { label: '已連線', tone: 'success' };
+/** AI 與通知：製作方式只在組織設定，這裡唯讀。品牌自己能調的只有暫停和額外的 LINE 通知。 */
+export function AiConnect() {
+  const { brand: slug } = useParams();
+  const { brandBySlug, brandsLoading } = useBrand();
+  const brand = slug ? brandBySlug(slug) : undefined;
+  if (!brand || !slug) return brandsLoading ? <LoadingState /> : <Navigate to="/home" replace />;
+  return <Panel key={slug} slug={slug} brandName={brand.name} />;
 }
 
-type IssuedConnectorSetup = {
-  token: string;
-  mcpUrl: string;
-  mcpSteps: string[];
-  systemInstructions: string;
-  verifyOk: boolean;
-};
-
-async function verifyMcpToken(mcpUrl: string, token: string): Promise<boolean> {
-  try {
-    const res = await fetch(mcpUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-api-key': token },
-      body: JSON.stringify({
-        jsonrpc: '2.0',
-        id: 1,
-        method: 'initialize',
-        params: { protocolVersion: '2025-03-26' },
-      }),
-    });
-    const data = await res.json() as { result?: { serverInfo?: unknown }; error?: { message?: string } };
-    return Boolean(data.result?.serverInfo && !data.error);
-  } catch {
-    return false;
-  }
-}
-
-async function copyText(id: string, text: string, onCopied: (id: string) => void, onError: (msg: string) => void) {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const area = document.createElement('textarea');
-      area.value = text;
-      area.setAttribute('readonly', '');
-      area.style.position = 'fixed';
-      area.style.left = '-9999px';
-      document.body.appendChild(area);
-      area.select();
-      const ok = document.execCommand('copy');
-      area.remove();
-      if (!ok) throw new Error('copy failed');
-    }
-    onCopied(id);
-    window.setTimeout(() => onCopied(''), 1600);
-  } catch {
-    onError('複製失敗，請手動選取文字');
-  }
-}
-
-function ConnectorCard({ slug, agent, connector, canManage, onChanged, compact }: {
-  slug: string;
-  agent: AgentKind;
-  connector: AgentConnector | undefined;
-  canManage: boolean;
-  onChanged: () => void;
-  compact?: boolean;
-}) {
-  const [draft, setDraft] = useState<ConnectorInput>(() => connector ?? {
-    agent,
-    canPost: true,
-    canDraft: agent === 'grokbot',
-    canReply: false,
-    canPatrol: false,
-    platforms: PLATFORMS.map((p) => p.id),
-    monthlyPostQuota: 0,
-    priority: agent === 'muse' ? 10 : 20,
-    claimTimeoutMin: 30,
-    replyPolicy: 'review_all',
-    enabled: true,
-  });
+function Panel({ slug, brandName }: { slug: string; brandName: string }) {
+  const [view, setView] = useState<BrandAiView | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [issued, setIssued] = useState<IssuedConnectorSetup | null>(null);
-  const [copied, setCopied] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
-  const issueGenRef = useRef(0);
 
-  useEffect(() => { if (connector) setDraft(connector); }, [connector]);
+  async function load() {
+    try { setView(await brandAiApi.get(slug)); setError(null); } catch (e) { setError(e instanceof Error ? e.message : '載入失敗'); }
+  }
+  useEffect(() => { void load(); }, [slug]);
 
-  const run = async (fn: () => Promise<void>) => {
+  const act: Act = async (body) => {
     setBusy(true);
     setMessage(null);
     try {
-      await fn();
+      const next = await brandAiApi.act(slug, body);
+      setView(next);
+      if (next.note) setMessage({ ok: true, text: next.note });
     } catch (e) {
-      setMessage(e instanceof ApiError ? e.message : '操作失敗');
+      setMessage({ ok: false, text: e instanceof Error ? e.message : '處理失敗，請再試一次' });
+      if (body.action === 'test') void load();
     } finally {
       setBusy(false);
     }
   };
 
-  const save = () => run(async () => {
-    await brandSettingsApi.saveConnector(slug, {
-      agent,
-      canPost: compact ? false : draft.canPost,
-      canDraft: compact ? true : draft.canDraft,
-      canPatrol: compact ? true : draft.canPatrol,
-      platforms: draft.platforms,
-      monthlyPostQuota: draft.monthlyPostQuota,
-      priority: draft.priority,
-      claimTimeoutMin: draft.claimTimeoutMin,
-      enabled: draft.enabled,
-    });
-    setIssued(null);
-    setMessage('已儲存');
-    onChanged();
-  });
-
-  const issueKey = () => run(async () => {
-    const gen = ++issueGenRef.current;
-    let target = connector;
-    if (!target) target = (await brandSettingsApi.saveConnector(slug, { ...draft, agent })).connector;
-    const res = await brandSettingsApi.issueKey(slug, target.id);
-    if (gen !== issueGenRef.current) return;
-    const verifyOk = await verifyMcpToken(res.setup.mcpUrl, res.token);
-    if (gen !== issueGenRef.current) return;
-    setIssued({
-      token: res.token,
-      mcpUrl: res.setup.mcpUrl,
-      mcpSteps: res.setup.mcpSteps,
-      systemInstructions: res.setup.systemInstructions,
-      verifyOk,
-    });
-    setMessage(verifyOk
-      ? '金鑰只會顯示這一次，已通過 GO 連線測試，請依下方步驟貼到 Agent。'
-      : '這把金鑰伺服器驗證失敗（常見是連按兩次產生）。請只按一次「重新產生金鑰」再試。');
-    if (verifyOk) await copyText('token', res.token, setCopied, setMessage);
-    onChanged();
-  });
-
-  const action = (a: 'pause' | 'resume' | 'delete') => run(async () => {
-    if (!connector) return;
-    if (a === 'delete' && !window.confirm(`確定移除 ${AGENT_INFO[agent].label}？金鑰會失效。`)) return;
-    await brandSettingsApi.connectorAction(slug, connector.id, a);
-    if (a === 'delete') setIssued(null);
-    onChanged();
-  });
-
-  const state = connector ? connectionState(connector) : null;
-  const togglePlatform = (id: string) => {
-    const list = draft.platforms ?? [];
-    setDraft({ ...draft, platforms: list.includes(id) ? list.filter((p) => p !== id) : [...list, id] });
-  };
-
+  const external = view?.production.mode === 'external';
   return (
-    <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, padding: 16, display: 'grid', gap: 12 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-        <strong style={{ fontSize: 16 }}>{AGENT_INFO[agent].label}</strong>
-        {state ? <Badge tone={state.tone}>{state.label}</Badge> : <Badge>未接</Badge>}
-        {connector && <span style={{ fontSize: 12, color: 'var(--color-text-muted)', marginLeft: 'auto' }}>本月代發 {connector.postsThisMonth} 篇</span>}
-      </div>
-      <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: 0 }}>
-        {compact
-          ? `${AGENT_INFO[agent].label} 負責這個品牌的圖文、影片與海巡。確認可在這裡或 GO 完成，同一篇只確認一次。`
-          : AGENT_INFO[agent].hint}
-      </p>
-      {connector?.keyPrefix && !connector.lastSeenAt && (
-        <p style={{ fontSize: 13, margin: 0 }}>
-          請在 {AGENT_INFO[agent].label} 裡說：「請呼叫 GO 的 ping_go。」成功後，狀態會變成「已連線」。
-        </p>
-      )}
-
-      {!compact && (
+    <div className="stack">
+      <PageHeader title="AI 與通知" subtitle={`${brandName}由誰製作、在哪裡審核、誰會收到通知。`} />
+      {error && !view && <ErrorState message={error} onRetry={() => void load()} />}
+      {!view && !error && <LoadingState />}
+      {message && <p role={message.ok ? 'status' : 'alert'} className={message.ok ? 'review-notice' : 'notice-danger'} style={{ margin: 0 }}>{message.text}</p>}
+      {view && (
         <>
-          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
-            <label><input type="checkbox" checked={false} disabled /> 代發貼文（已改由 GO 送 Buffer）</label>
-            <label><input type="checkbox" checked={draft.canDraft ?? false} disabled={!canManage} onChange={(e) => setDraft({ ...draft, canDraft: e.target.checked })} /> 交稿</label>
-          </div>
-          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: 0 }}>
-            回覆客人請到 <Link to={`/${slug}/help`}>客服資料庫</Link>；Threads 海巡規則在 <Link to={`/${slug}/patrol`}>海巡設定</Link>。
-          </p>
+          <StatusCard view={view} busy={busy} act={act} />
+          <SubscribersCard view={view} brandName={brandName} busy={busy} act={act} onRefresh={() => void load()} />
+          <BotNoticesCard slug={slug} canManage={view.canManage} />
+          {external && (
+            <details className="fold">
+              <summary>給你的 AI 用的 Skill<span>選用</span></summary>
+              <div className="fold-body stack"><ContentProduceSkillCard /><ShortsSkillCard slug={slug} /></div>
+            </details>
+          )}
         </>
       )}
-
-      {!compact && draft.canPost && (
-        <div style={{ display: 'grid', gap: 8 }}>
-          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 14 }}>
-            <span style={{ color: 'var(--color-text-muted)' }}>代發平台：</span>
-            {PLATFORMS.map((p) => (
-              <label key={p.id}>
-                <input type="checkbox" checked={(draft.platforms ?? []).includes(p.id)} disabled={!canManage} onChange={() => togglePlatform(p.id)} /> {p.label}
-              </label>
-            ))}
-          </div>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', fontSize: 14, alignItems: 'center' }}>
-            <label>優先順序 <input type="number" min={1} max={99} value={draft.priority ?? 10} disabled={!canManage} onChange={(e) => setDraft({ ...draft, priority: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /></label>
-            <label>每月上限 <input type="number" min={0} value={draft.monthlyPostQuota ?? 0} disabled={!canManage} onChange={(e) => setDraft({ ...draft, monthlyPostQuota: Number(e.target.value) })} style={{ ...inputStyle, width: 80 }} /> 篇（0＝不限）</label>
-            <label>逾時 <input type="number" min={5} value={draft.claimTimeoutMin ?? 30} disabled={!canManage} onChange={(e) => setDraft({ ...draft, claimTimeoutMin: Number(e.target.value) })} style={{ ...inputStyle, width: 64 }} /> 分鐘沒領就改由 GO 送 Buffer</label>
-          </div>
-        </div>
-      )}
-
-      {canManage && (
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <Button disabled={busy} onClick={() => void save()}>儲存</Button>
-          <Button variant="secondary" disabled={busy} onClick={() => void issueKey()}>{connector?.keyPrefix ? '重新產生金鑰' : '產生金鑰'}</Button>
-          {connector && (
-            <>
-              <Button variant="ghost" disabled={busy} onClick={() => void action(connector.paused ? 'resume' : 'pause')}>{connector.paused ? '恢復' : '暫停'}</Button>
-              <Button variant="danger" disabled={busy} onClick={() => void action('delete')}>移除</Button>
-            </>
-          )}
-        </div>
-      )}
-      {message && <p style={{ fontSize: 13, margin: 0 }}>{message}</p>}
-      {issued && (
-        <div style={{ display: 'grid', gap: 12, padding: 14, borderRadius: 12, background: 'var(--color-bg-soft)' }}>
-          <div style={{ fontSize: 13, fontWeight: 700 }}>
-            連到 GO 行銷中心（金鑰只顯示這一次）
-            <span style={{ marginLeft: 8, fontWeight: 600, color: issued.verifyOk ? 'var(--color-primary-dark)' : '#B85454' }}>
-              {issued.verifyOk ? '· 已通過連線測試' : '· 這把金鑰無效，請重新產生'}
-            </span>
-          </div>
-          <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13, lineHeight: 1.75 }}>
-            {issued.mcpSteps.map((step) => <li key={step}>{step}</li>)}
-          </ol>
-
-          <CopyField
-            label="API 金鑰（貼到標頭 x-api-key）"
-            value={issued.token}
-            mono
-            copied={copied === 'token'}
-            onCopy={() => void copyText('token', issued.token, setCopied, setMessage)}
-          />
-          <CopyField
-            label="MCP 網址"
-            value={issued.mcpUrl}
-            mono
-            copied={copied === 'url'}
-            onCopy={() => void copyText('url', issued.mcpUrl, setCopied, setMessage)}
-          />
-          <CopyField
-            label="系統指示（貼到 Agent 的 instructions）"
-            value={issued.systemInstructions}
-            copied={copied === 'instructions'}
-            onCopy={() => void copyText('instructions', issued.systemInstructions, setCopied, setMessage)}
-          />
-        </div>
-      )}
     </div>
   );
 }
 
-function CopyField({
-  label,
-  value,
-  mono,
-  copied,
-  onCopy,
-}: {
-  label: string;
-  value: string;
-  mono?: boolean;
-  copied: boolean;
-  onCopy: () => void;
-}) {
-  return (
-    <div style={{ display: 'grid', gap: 6 }}>
-      <span style={{ fontSize: 13, fontWeight: 700 }}>{label}</span>
-      <code
-        style={{
-          display: 'block',
-          fontSize: mono ? 12.5 : 13,
-          lineHeight: 1.65,
-          wordBreak: 'break-all',
-          whiteSpace: mono ? 'pre-wrap' : 'pre-wrap',
-          fontFamily: mono ? 'ui-monospace, monospace' : 'inherit',
-        }}
-      >
-        {value}
-      </code>
-      <button
-        type="button"
-        onClick={onCopy}
-        style={{
-          justifySelf: 'start',
-          background: 'none',
-          border: 'none',
-          color: 'var(--color-primary-dark)',
-          fontWeight: 700,
-          cursor: 'pointer',
-          padding: 0,
-          fontSize: 13,
-        }}
-      >
-        {copied ? '已複製' : '複製'}
-      </button>
-    </div>
-  );
-}
+const MODE = { go: '簡易版', external: '外部 AI 版' };
 
-function HomigoExecutorCard({
-  slug,
-  connectors,
-  canManage,
-  onChanged,
-}: {
-  slug: string;
-  connectors: AgentConnector[];
-  canManage: boolean;
-  onChanged: () => void;
-}) {
+function StatusCard({ view, busy, act }: { view: BrandAiView; busy: boolean; act: Act }) {
+  const { production, review, connection, paused, organization } = view;
   return (
-    <Card style={{ display: 'grid', gap: 16 }}>
-      <div>
-        <h3 style={{ fontSize: 16, margin: 0 }}>執行端</h3>
-        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', margin: '6px 0 0', lineHeight: 1.7 }}>
-          圖文、影片由 Grokbot 製作。產稿通知在上面另外設定。貼文核准後由 GO 送 Buffer。
-        </p>
+    <Card className="settings-card">
+      <div className="notice-warn settings-block">
+        <p>{organization ? production.status === 'legacy'
+          ? <><strong>{organization.name}</strong>還沒改用組織設定，這個品牌現在照原本的方式運作。</>
+          : <>AI 由<strong>{organization.name}</strong>組織統一設定，這個品牌會自動使用。</> : '這個品牌還沒有組織，請聯絡 Go 管理者指定。'}</p>
+        {organization && (view.canManageOrg
+          ? <div><Link className="chip" to={`/settings/org-ai?org=${organization.id}`}>前往組織 AI 設定</Link></div>
+          : <p className="muted">如需更改，請聯絡組織管理者。</p>)}
       </div>
-      <ConnectorCard
-        slug={slug}
-        agent="grokbot"
-        connector={connectors.find((c) => c.agent === 'grokbot')}
-        canManage={canManage}
-        onChanged={onChanged}
-        compact
-      />
+      <h2>目前設定</h2>
+      <ul className="row-list">
+        <li><div>製作方式</div><span>{production.mode ? MODE[production.mode] : production.status === 'switching' ? '切換中，新工作會等切換完成再派出' : '還沒改用組織設定'}</span></li>
+        <li><div>圖文</div><span>{production.post.name ?? (production.mode ? '還沒設定' : '照原本的設定')}</span></li>
+        <li><div>短影音</div><span>{production.video.name ?? (production.mode === 'go' ? '自己上傳' : production.mode ? '還沒設定' : '照原本的設定')}</span></li>
+        {!review && organization && <li><div>審核</div><span>照原本的設定</span></li>}
+        {review && <li><div>審核</div><span>{review.channel === 'line' ? 'LINE' : '審核 bot'}{review.name ? `・${review.name}` : ''}{review.ready ? '' : '・還沒接好'}</span></li>}
+        {connection && <li><div>AI 連線</div><span>{connection.connected ? '已連線' : '還沒連線'}{connection.lastAt ? `・${new Date(connection.lastAt).toLocaleString('zh-TW')}` : ''}</span></li>}
+        {view.patrolEnabled && <li><div>海巡</div><span>已開啟{view.patrolName ? `・${view.patrolName}` : ''}</span></li>}
+        <li>
+          <div>製作狀態<small>{paused.brand ? '這個品牌已暫停。待審和已核准的稿件照常處理' : paused.organization ? '整個組織已暫停製作' : paused.reason ?? ''}</small></div>
+          {paused.brand || paused.organization || paused.reason ? <Badge tone="accent">{paused.brand || paused.organization ? '暫停中' : '停止中'}</Badge> : <Badge tone="success">正常</Badge>}
+        </li>
+      </ul>
+      {view.missing.length > 0 && <div className="notice-warn"><strong>還沒完成</strong>{view.missing.map((line) => <p key={line}>{line}</p>)}</div>}
+      {organization && view.canManage && (paused.brand
+        ? view.canManageOrg
+          ? <div><Button disabled={busy} onClick={() => void act({ action: 'pause', paused: false })}>恢復這個品牌的製作</Button></div>
+          : <p className="muted">恢復製作要由組織管理者確認。</p>
+        : <div><Button variant="ghost" disabled={busy} onClick={() => { if (window.confirm('暫停後，這個品牌不會開始新的製作。待審和已核准的稿件照常處理。確定暫停？')) void act({ action: 'pause', paused: true }); }}>暫停這個品牌的製作</Button></div>)}
     </Card>
   );
 }
 
-export function AiConnect() {
-  const { brand: slug } = useParams();
-  const { brandBySlug, brandsLoading } = useBrand();
-  const { user } = useAuth();
-  const brand = slug ? brandBySlug(slug) : undefined;
-  const canManage = user?.role === 'super_admin' || user?.role === 'brand_manager';
-  const [settings, setSettings] = useState<BrandSettings | null>(null);
-  const [connectors, setConnectors] = useState<AgentConnector[]>([]);
-  const [error, setError] = useState<string | null>(null);
+const SUB_STATE = { pending: '等本人綁定 LINE', active: '使用中', paused: '已停用' } as const;
 
-  const load = async () => {
-    if (!slug) return;
-    setError(null);
-    try {
-      const [s, c] = await Promise.all([brandSettingsApi.get(slug), brandSettingsApi.connectors(slug)]);
-      setSettings(s);
-      setConnectors(c.connectors);
-    } catch (e) {
-      setError(e instanceof ApiError ? e.message : '載入失敗');
-    }
-  };
-
-  useEffect(() => {
-    setSettings(null);
-    setConnectors([]);
-    void load();
-  }, [slug]);
-
-  if (!brand || !slug) return brandsLoading ? <LoadingState /> : <Navigate to="/home" replace />;
-
-  const connected = connectors.filter((c) => c.enabled && c.keyPrefix).map((c) => AGENT_INFO[c.agent].label);
-
+function SubscribersCard({ view, brandName, busy, act, onRefresh }: { view: BrandAiView; brandName: string; busy: boolean; act: Act; onRefresh: () => void }) {
+  const [userId, setUserId] = useState('');
+  const mine = view.subscribers.find((row) => row.userId === view.line.me.id);
+  const choices = view.people.filter((person) => !view.subscribers.some((row) => row.userId === person.id));
   return (
-    <div className="stack">
-      <PageHeader
-        title="連接我的 AI"
-        subtitle="讓你自己的 AI 讀品牌資料、寫稿、送待審。社群帳號和發文方式在「社群發文設定」。"
-      />
-
-      <McpConnect embedded />
-      <ContentProduceSkillCard slug={slug} />
-      <ShortsSkillCard slug={slug} />
-
-      {error && <ErrorState message={error} onRetry={() => void load()} />}
-      {!settings && !error && <LoadingState />}
-      {settings && <ReviewBotCard key={`review-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
-      {settings && <PatrolBotCard key={`patrol-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
-      {settings && <ProduceNoticeCard key={`produce-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
-      {settings && <VideoProduceBotCard key={`video-produce-${slug}`} slug={slug} settings={settings} canManage={canManage} onChanged={() => void load()} />}
-      {settings && <BotNoticesCard key={`bot-notices-${slug}`} slug={slug} canManage={canManage} />}
-
-      {settings && (
-        <details className="fold" key={slug}>
-          <summary>
-            進階：品牌執行端接線
-            <span>{connected.length ? `${brand.name} 已接 ${connected.join('、')}` : `${brand.name} 還沒接`}</span>
-          </summary>
-          <div className="fold-body">
-            <p style={{ fontSize: 13, lineHeight: 1.7 }}>
-              每個品牌各接一次，金鑰只看得到這個品牌。進度和派任務在 <Link to="/agents">AI 主控台</Link>。
-            </p>
-            {slug === 'homigo' ? (
-              <HomigoExecutorCard slug={slug} connectors={connectors} canManage={canManage} onChanged={() => void load()} />
-            ) : (
-              <ConnectorCard
-                slug={slug}
-                agent="grokbot"
-                connector={connectors.find((c) => c.agent === 'grokbot')}
-                canManage={canManage}
-                onChanged={() => void load()}
-              />
-            )}
-          </div>
-        </details>
+    <Card className="settings-card">
+      <h2>這個品牌的額外通知</h2>
+      <p className="muted">組織的審核者本來就會收到。這裡可以再加{brandName}自己的人，只收這個品牌的通知。有審核權限的人也能在 LINE 按核准或退回。</p>
+      {view.subscribers.length === 0 && <p>還沒有人。</p>}
+      {view.subscribers.length > 0 && (
+        <ul className="row-list">
+          {view.subscribers.map((row) => (
+            <li key={row.id}>
+              <div>
+                <strong>{row.name}</strong>
+                <small>
+                  {!row.bound && row.status !== 'paused' ? '還沒綁定 LINE，請本人登入後到「設定 → 通知」綁定' : row.statusReason ?? SUB_STATE[row.status]}
+                  {row.lastTestAt ? `・${row.lastTestOk ? '測試成功' : `測試失敗：${row.lastTestError ?? '請再試一次'}`}` : ''}
+                </small>
+                {view.canManage && row.status !== 'paused' && (
+                  <div className="review-buttons" style={{ marginTop: 6 }}>
+                    <label className="check-field"><input type="checkbox" checked={row.notifyReview} disabled={busy} onChange={(e) => void act({ action: 'update', subscriberId: row.id, notifyReview: e.target.checked })} />待審</label>
+                    <label className="check-field"><input type="checkbox" checked={row.notifyFailed} disabled={busy} onChange={(e) => void act({ action: 'update', subscriberId: row.id, notifyFailed: e.target.checked })} />發布失敗</label>
+                  </div>
+                )}
+              </div>
+              {view.canManage && (
+                <div className="review-buttons">
+                  {row.status !== 'paused' && <Button variant="secondary" disabled={busy || !row.bound} onClick={() => void act({ action: 'test', subscriberId: row.id })}>測試</Button>}
+                  <Button variant="ghost" disabled={busy} onClick={() => void act({ action: row.status === 'paused' ? 'enable' : 'disable', subscriberId: row.id })}>{row.status === 'paused' ? '啟用' : '停用'}</Button>
+                  <Button variant="ghost" disabled={busy} onClick={() => { if (window.confirm(`把${row.name}從額外通知移除？`)) void act({ action: 'remove', subscriberId: row.id }); }}>移除</Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
       )}
-    </div>
+      {mine && !mine.bound && <LineBindBox onBound={onRefresh} />}
+      {view.canManage && view.organization && (
+        <form className="review-buttons" style={{ alignItems: 'end' }} onSubmit={(e) => { e.preventDefault(); if (userId) void act({ action: 'add', userId }).then(() => setUserId('')); }}>
+          <label className="field">
+            加入通知
+            <select value={userId} disabled={busy || !choices.length} onChange={(e) => setUserId(e.target.value)}>
+              <option value="">{choices.length ? '選擇看得到這個品牌的人' : '沒有其他人可以加入'}</option>
+              {choices.map((person) => <option key={person.id} value={person.id}>{person.name}{person.bound ? '' : '・還沒綁定 LINE'}</option>)}
+            </select>
+          </label>
+          <Button type="submit" variant="secondary" disabled={busy || !userId}>加入</Button>
+        </form>
+      )}
+    </Card>
   );
 }

@@ -4,6 +4,9 @@ import { requireAuth, requireBrandAccess, requireReviewRole } from '../../../../
 import { getBrandBySlug } from '../../../../_shared/queries';
 import { json, error } from '../../../../_shared/response';
 import { cacheDelete, cacheKeys } from '../../../../_shared/cache';
+import { listReturnedOwn } from '../../../../_shared/plan-items';
+import { reviewNoticeStates } from '../../../../_shared/bot-notify';
+import { producedBy } from '../../../../_shared/org-ai-settings';
 import { cancelScheduledPost, decidePending, listPending, submitPending } from '../../../../_shared/pending-flow';
 
 export const onRequestGet: PagesFunction<Env> = async (context) => {
@@ -14,12 +17,19 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const access = requireBrandAccess(auth, brand.id);
   if (access !== true) return access;
   const { getPublishOptions } = await import('../../../../_shared/publish-channel');
-  const [items, publish] = await Promise.all([
+  const [items, publish, returned] = await Promise.all([
     listPending(context.env, brand.id),
     getPublishOptions(context.env, brand.id),
+    listReturnedOwn(context.env, brand.id),
   ]);
+  const notices = await reviewNoticeStates(context.env, brand.id, items.map((item) => item.id)).catch(() => ({} as Awaited<ReturnType<typeof reviewNoticeStates>>));
   return json({
-    items,
+    items: items.map((item) => ({
+      ...item, notice: notices[item.id] ?? null,
+      source: producedBy({ productionMode: item.productionMode, planMode: (item.payload.plan as { mode?: string } | undefined)?.mode, submittedBy: item.submittedByAgent }),
+    })),
+    /** 使用者自己做的稿被退回，可以直接改 */
+    returned,
     publish,
     organization: brand.organizationSlug || brand.organizationName
       ? { slug: brand.organizationSlug ?? null, name: brand.organizationName ?? null }

@@ -2,7 +2,7 @@ import type { BadgeTone } from '@/components/ui/Badge';
 import type { PublishEntry } from '@/types';
 
 export const METHOD_LABEL: Record<PublishEntry['method'], string> = {
-  go: 'Go 直接發文', buffer: 'Buffer', agent: 'Grokbot 代發', manual: '人工標記', website: 'Go 官網',
+  go: 'Go 直接發文', buffer: 'Buffer', agent: '外部 AI 代發', manual: '人工標記', website: 'Go 官網',
 };
 export const PLATFORM_NAME: Record<string, string> = {
   facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', website: '官網', x: 'X',

@@ -203,6 +203,11 @@ export function canReviewBrand(user: AuthUser): boolean {
   return user.role === 'super_admin' || user.role === 'brand_manager';
 }
 
+/** 網頁和 LINE 共用：能審稿，而且看得到這個品牌 */
+export function canReviewThisBrand(user: AuthUser, brandId: string): boolean {
+  return canReviewBrand(user) && canAccessBrand(user, brandId);
+}
+
 export function requireReviewRole(user: AuthUser): true | Response {
   if (canReviewBrand(user)) return true;
   return forbidden('只有品牌負責人可以核准、發布或取消');
@@ -218,6 +223,12 @@ export async function requireSuperAdmin(request: Request, env: Env): Promise<Aut
   if (auth instanceof Response) return auth;
   if (!isSuperAdmin(auth)) return forbidden();
   return auth;
+}
+
+/** 不走 30 秒暫存。審核和送通知前要看到最新的權限。 */
+export function getFreshAuthUser(env: Env, userId: string): Promise<AuthUser | null> {
+  userRowCache.delete(userId);
+  return loadUserRowById(env, userId);
 }
 
 export function getAuthUserById(env: Env, userId: string): Promise<AuthUser | null> {

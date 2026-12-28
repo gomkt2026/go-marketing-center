@@ -1,6 +1,7 @@
 import type { Env } from './env';
 import { getSql } from './db';
-import { createTasks, type AgentKind } from './agent-hub';
+import { createTasks } from './agent-hub';
+import { ensureOrgAiSchema } from './org-ai-schema';
 
 export type ReviewAgent = 'muse' | 'grokbot';
 
@@ -27,6 +28,7 @@ export async function ensureReviewSchema(env: Env): Promise<void> {
     ALTER TABLE agent_tasks ADD CONSTRAINT agent_tasks_kind_check
     CHECK (kind IN ('instruction', 'post', 'draft', 'reply', 'card', 'video', 'review'))
   `;
+  await ensureOrgAiSchema(env);
   reviewSchemaReady = true;
 }
 
@@ -68,67 +70,6 @@ export async function saveBrandReviewSettings(
   return { reviewAgent, mediaAgent, museReviewIntervalMin: interval };
 }
 
-export async function saveGrokbotWebhook(
-  env: Env,
-  brandId: string,
-  webhookUrl: string,
-  webhookAuth: string,
-): Promise<void> {
-  await ensureReviewSchema(env);
-  const sql = getSql(env);
-  const { normalizeWebhookAuth } = await import('./webhook-auth');
-  const auth = normalizeWebhookAuth(webhookAuth) || null;
-  await sql`
-    UPDATE brand_agent_connectors
-    SET webhook_url = ${webhookUrl.trim() || null},
-        webhook_auth = ${auth},
-        updated_at = now()
-    WHERE brand_id = ${brandId}::uuid AND agent = 'grokbot'
-  `;
-}
-
-export async function grokbotWebhookStatus(env: Env, brandId: string): Promise<{ hasUrl: boolean; hasAuth: boolean }> {
-  await ensureReviewSchema(env);
-  const sql = getSql(env);
-  const rows = await sql`
-    SELECT webhook_url, webhook_auth FROM brand_agent_connectors
-    WHERE brand_id = ${brandId}::uuid AND agent = 'grokbot'
-    LIMIT 1
-  `;
-  const row = (rows[0] ?? {}) as { webhook_url?: string | null; webhook_auth?: string | null };
-  return { hasUrl: Boolean(row.webhook_url), hasAuth: Boolean(row.webhook_auth) };
-}
-
-export async function notifyGrokbotWebhook(
-  env: Env,
-  brandId: string,
-  payload: Record<string, unknown>,
-): Promise<boolean> {
-  await ensureReviewSchema(env);
-  const sql = getSql(env);
-  const rows = await sql`
-    SELECT webhook_url, webhook_auth FROM brand_agent_connectors
-    WHERE brand_id = ${brandId}::uuid AND agent = 'grokbot' AND enabled
-    LIMIT 1
-  `;
-  const row = (rows[0] ?? {}) as { webhook_url?: string | null; webhook_auth?: string | null };
-  if (!row.webhook_url || !row.webhook_auth) return false;
-  try {
-    const res = await fetch(row.webhook_url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: (await import('./webhook-auth')).webhookAuthorizationHeader(row.webhook_auth),
-      },
-      body: JSON.stringify(payload),
-    });
-    return res.ok;
-  } catch (e) {
-    console.error('[review] Grokbot webhook 失敗', e);
-    return false;
-  }
-}
-
 function sourceLabel(source: string | null | undefined): string {
   if (source === 'source_news') return '時事';
   if (source === 'source_knowledge') return '知識問答';
@@ -144,14 +85,15 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
   const sql = getSql(env);
   const rows = await sql`
     SELECT c.id, c.brand_id, c.title, c.target_platform, c.content_type, c.generation_prompt_meta,
-           b.slug, b.media_agent,
+           b.slug, b.name AS brand_name, s.migration_status,
            EXISTS (
              SELECT 1 FROM content_versions cv
              JOIN content_assets ca ON ca.content_version_id = cv.id
              WHERE cv.content_id = c.id
            ) AS has_media
     FROM contents c
-    JOIN brands b ON b.id = c.brand_id
+    JOIN brands b ON b.id = c.brand_id AND b.is_active = true
+    JOIN organization_ai_settings s ON s.organization_id = b.organization_id AND s.migration_status <> 'switching'
     WHERE c.status = 'pending_review'
       AND coalesce(b.approved_flow, false) = false
       AND b.slug <> 'homigo'
@@ -164,6 +106,7 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
         SELECT 1 FROM agent_tasks t
         WHERE t.content_id = c.id AND t.kind = 'review' AND t.status NOT IN ('cancelled', 'failed')
       )
+      AND NOT EXISTS (SELECT 1 FROM bot_notices n WHERE n.entity_id = c.id AND n.payload->>'event' = 'review_task')
     ORDER BY c.updated_at ASC
     LIMIT 20
   `;
@@ -176,16 +119,29 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
     content_type: string | null;
     generation_prompt_meta: { source?: string; why?: string; mediaKind?: string } | null;
     slug: string;
-    media_agent: string | null;
+    brand_name: string;
+    migration_status: string;
     has_media: boolean;
   }>) {
     const platform = row.target_platform ?? '';
     const mediaKind = row.generation_prompt_meta?.mediaKind
       ?? (platform === 'threads' || row.content_type === 'article' ? 'text' : 'image');
     const needsMedia = mediaKind === 'image' || mediaKind === 'video';
+    if (row.migration_status === 'active') {
+      // 用組織設定的審核管道通知，不再派任務給品牌執行端
+      const { queueReviewNotice } = await import('./bot-notify');
+      await queueReviewNotice(env, {
+        brandId: row.brand_id, entityId: row.id, versionKey: 'review_task', orgOnly: true,
+        payload: {
+          event: 'review_task', headline: `${row.brand_name}｜${row.title ?? '內容'} 待審`, contentId: row.id, title: row.title,
+          instruction: `${row.brand_name} 有一篇內容待審，請使用者到 Go 待審頁查看並決定。`,
+        },
+      }).catch((e) => console.error('[review] 待審通知失敗', e));
+      created += 1;
+      continue;
+    }
     if (needsMedia && !row.has_media) {
       const taskKind = mediaKind === 'video' ? 'video' : 'card';
-      const mediaAgent: AgentKind = row.media_agent === 'muse' ? 'muse' : 'grokbot';
       const mediaExists = await sql`
         SELECT id FROM agent_tasks
         WHERE content_id = ${row.id}::uuid AND kind = ${taskKind} AND status NOT IN ('cancelled', 'failed')
@@ -194,7 +150,7 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
       if (!mediaExists.length) {
         await createTasks(env, {
           brandIds: [row.brand_id],
-          agent: mediaAgent,
+          agent: 'grokbot',
           kind: taskKind,
           title: row.title,
           instruction: mediaKind === 'video'
@@ -203,23 +159,14 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
           contentId: row.id,
           createdBy: null,
         }).catch((e) => console.error('[review] 建圖影任務失敗', e));
-        if (mediaAgent === 'grokbot') {
-          await notifyGrokbotWebhook(env, row.brand_id, {
-            event: 'media_task',
-            brand: row.slug,
-            contentId: row.id,
-            kind: taskKind,
-          });
-        }
       }
       continue;
     }
-    const agent: AgentKind = 'grokbot';
     const source = sourceLabel(row.generation_prompt_meta?.source);
     const why = row.generation_prompt_meta?.why || `這篇依「${source}」產出，請品牌主決定要不要發。`;
     const result = await createTasks(env, {
       brandIds: [row.brand_id],
-      agent,
+      agent: 'grokbot',
       kind: 'review',
       title: row.title,
       instruction: [
@@ -237,13 +184,6 @@ export async function dispatchPendingReviews(env: Env): Promise<number> {
     });
     if (result.created) {
       created += 1;
-      if (agent === 'grokbot') {
-        await notifyGrokbotWebhook(env, row.brand_id, {
-          event: 'review_task',
-          brand: row.slug,
-          contentId: row.id,
-        });
-      }
     }
   }
   return created;
@@ -309,20 +249,4 @@ export async function submitReviewDecision(
     }).catch(() => undefined);
   }
   return { ok: true };
-}
-
-export function buildMuseReviewPrompt(brandName: string, intervalMin: number): string {
-  return [
-    `請建立一個重複任務，名稱：${brandName} GO 待審檢查。`,
-    '',
-    `每 ${intervalMin} 分鐘執行一次。`,
-    '每次只做這些事：',
-    '1. 呼叫 GO 的 list_tasks。',
-    '2. 若有 kind 為 review 的任務，就 claim_task。',
-    '3. 把圖文、來源、為什麼發這篇拿給品牌主看。',
-    '4. 品牌主回覆核准、不發或修改建議後，呼叫 submit_review_decision 寫回 GO。',
-    '5. 沒有任務就安靜結束，不要傳訊息給我。',
-    '',
-    '你不能自己決定發不發。',
-  ].join('\n');
 }

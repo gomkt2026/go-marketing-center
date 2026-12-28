@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/context/AuthContext';
-import { ApiError, planApi, type PlanFields, type PostMediaItem } from '@/lib/api';
+import { ApiError, brandSettingsApi, planApi, type PlanFields, type PostMediaItem, type ProductionInfo } from '@/lib/api';
 import { formatTaipei, fromTaipeiInput, toTaipeiInput } from '@/lib/time';
-import { FORMAT_NAME, MODE_NAME, SOCIAL, stageOf } from '@/pages/publishing/plan-entry';
+import { FORMAT_NAME, MODE_NAME, SOCIAL, makerOf, stageOf } from '@/pages/publishing/plan-entry';
 import { PLATFORM_NAME } from '@/pages/publishing/publish-entry';
 import type { PlanEntry, PlanFormat, PlanMode } from '@/types';
 
@@ -16,11 +16,14 @@ const MODE_HINT: Record<PlanMode, string> = {
 const VIDEO_KINDS = [['', '一般影片'], ['short_drama', '短劇'], ['pain_point_video', '痛點影片'], ['repair_weekly', '每週維修']];
 
 /** 還沒核准的行程：看原因、改時間主題、刪除、選怎麼產內容。entry 是空的代表新增。 */
-export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
+export function PlanDetail({ slug, entry, startAt, production, reassignTo = [], onClose, onDone }: {
   slug: string;
   entry: PlanEntry | null;
   /** 新增時預設的時間 */
   startAt: string;
+  production?: ProductionInfo;
+  /** 組織管理者才有：可以改派給哪些 AI */
+  reassignTo?: Array<{ id: string; name: string; kind: string }>;
   onClose: () => void;
   onDone: (message: string, at?: string) => void;
 }) {
@@ -36,9 +39,12 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
     format: entry?.format ?? 'image' as PlanFormat, note: entry?.note ?? '',
   };
   const [draft, setDraft] = useState(start);
-  const [composing, setComposing] = useState(false);
+  // 自己做的稿被退回：直接打開編輯，文案和素材都帶進來
+  const returned = Boolean(entry && entry.mode === 'existing' && entry.feedback && entry.stage === 'assigned');
+  const [composing, setComposing] = useState(returned);
   const [body, setBody] = useState(entry?.body ?? '');
-  const [chosen, setChosen] = useState<PostMediaItem[]>([]);
+  const [kept] = useState<PostMediaItem[]>(() => (returned ? entry!.media : []).map((m, i) => ({ id: `kept:${m.url}`, name: `原本的${m.kind === 'video' ? '影片' : '圖片'} ${i + 1}`, url: m.url, kind: m.kind === 'video' ? 'video' : 'image' } as PostMediaItem)));
+  const [chosen, setChosen] = useState<PostMediaItem[]>(kept);
   const [videoKind, setVideoKind] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +70,7 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
   const fields = { title: draft.title, at: at ?? '', platforms: draft.platforms, format: draft.format, note: draft.note };
 
   const close = () => {
-    const unsaved = (entry ? dirty : draft.title.trim() !== '') || (composing && (body !== (entry?.body ?? '') || chosen.length > 0));
+    const unsaved = (entry ? dirty : draft.title.trim() !== '') || (composing && (body !== (entry?.body ?? '') || chosen.map((c) => c.id).join() !== kept.map((c) => c.id).join()));
     if (busy || (unsaved && !window.confirm('內容還沒儲存，要關掉嗎？'))) return;
     onClose();
   };
@@ -98,12 +104,24 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
     ));
     if (saved) onDone(entry ? '已儲存' : `已加到行程，${formatTaipei(at)}。接著選怎麼產內容`, at ?? undefined);
   });
-  const adopt = (mode: PlanMode) => run(mode, async () => {
+  /** mode 是空的代表照組織設定 */
+  const adopt = (mode: PlanMode | null) => run(mode ?? 'maker', async () => {
     if (!entry) return;
     const res = await planApi.adopt(slug, mode, { ids: [entry.id] });
     if (!res.adopted.length) throw new Error(res.skipped[0]?.reason ?? '這篇剛剛被更新了，請重新整理');
-    onDone(mode === 'go' ? '已交給 Go，10 分鐘內開始，完成後會在待審' : '已開放給外部 AI 領取，交稿後會在待審');
+    const who = mode ? (mode === 'go' ? 'Go' : null) : (draft.format === 'video' ? production?.video.name : production?.post.name) ?? null;
+    onDone(!mode && production?.status === 'switching' ? '已採用，組織切換完成後自動開始製作'
+      : who === 'Go' ? '已交給 Go，10 分鐘內開始，完成後會在待審' : who ? `已交給「${who}」，交稿後會在待審` : '已開放給外部 AI 領取，交稿後會在待審');
   });
+  const resend = () => entry && run('resend', async () => {
+    await brandSettingsApi.resendPlanNotice(slug, entry.id);
+    onDone('已重送通知');
+  });
+  const reassign = (to: string) => {
+    const name = to === 'go' ? ' Go ' : `「${reassignTo.find((bot) => bot.id === to)?.name ?? ''}」`;
+    if (!entry || !window.confirm(`改由${name}製作？原本的一方就不能再交這篇。`)) return;
+    void run('reassign', async () => { await planApi.reassign(slug, entry.id, to); onDone(`已改派給${name}`); });
+  };
   const remove = () => {
     if (!entry || !window.confirm('要從行程刪除這篇嗎？')) return;
     void run('remove', async () => { await planApi.remove(slug, entry.id); onDone('已從行程刪除'); });
@@ -123,6 +141,15 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
   });
 
   const produce = canEdit && planned && !working;
+  const maker = makerOf(production, draft.format);
+  // 已經在等同一方製作時，不再顯示「交給誰製作」
+  const canHandOver = Boolean(entry) && (entry!.stage !== 'assigned' || entry!.mode === 'existing' || (production?.status === 'active' && entry!.mode !== production.mode));
+  const external = entry?.mode === 'external';
+  const movable = canEdit && planned && entry && reassignTo.length > 0 && ['assigned', 'working', 'failed'].includes(entry.stage) && entry.mode !== 'existing' && entry.by !== 'go';
+  const moveTo = [
+    ...(draft.format !== 'video' && entry?.mode !== 'go' ? [{ id: 'go', name: 'Go' }] : []),
+    ...reassignTo.filter((bot) => bot.id !== entry?.assigneeId && (draft.format === 'video' || bot.kind === 'produce')),
+  ];
   const hasVideo = chosen.some((item) => item.kind === 'video');
 
   return (
@@ -139,7 +166,7 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
             <div className="chip-row">
               <Badge tone={stage.tone}>{stage.label}</Badge>
               {entry.format && <Badge>{FORMAT_NAME[entry.format]}</Badge>}
-              {entry.mode && entry.stage !== 'suggested' && <Badge>{MODE_NAME[entry.mode]}</Badge>}
+              {entry.mode && entry.stage !== 'suggested' && <Badge>{external && entry.assigneeName ? `${entry.assigneeName}製作` : MODE_NAME[entry.mode]}</Badge>}
               {entry.origin === 'external' && <Badge>外部 AI 建議</Badge>}
             </div>
           ) : <h2>新增行程</h2>}
@@ -196,23 +223,50 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
           </dl>
         )}
 
-        {!planned && <p style={{ fontSize: 14 }}>這篇是外部 AI 送來的。它改好後用同一個編號重送，就會回到待審。</p>}
-        {working && entry?.by === 'external' && <p style={{ fontSize: 14 }}>外部 AI 在 {formatTaipei(entry.claimedAt)} 領取。交稿後會出現在待審。</p>}
-        {entry?.stage === 'assigned' && entry.mode === 'external' && (
-          <p style={{ fontSize: 14 }}>到你連接的 AI 說：「看 Go 行程，領取可以做的工作，做好後交回。」</p>
+        {!planned && <p style={{ fontSize: 14 }}>這篇是{entry?.assigneeName ? `「${entry.assigneeName}」` : '外部 AI'}送來的。它改好後用同一個編號重送，就會回到待審。</p>}
+        {working && external && <p style={{ fontSize: 14 }}>{entry?.assigneeName ?? '外部 AI'}在 {formatTaipei(entry?.claimedAt)} 領取。交稿後會出現在待審。</p>}
+        {entry?.stage === 'assigned' && external && (
+          <div className="settings-block">
+            <p style={{ fontSize: 14 }}>{entry.feedback ? `已把審核意見交給${entry.assigneeName ?? '外部 AI'}，等它改好再送審。` : `等${entry.assigneeName ?? '外部 AI'}來領取。`}</p>
+            {canEdit && <div><Button variant="secondary" disabled={busy !== null} onClick={() => void resend()}>{busy === 'resend' ? '送出中…' : '重送通知'}</Button></div>}
+          </div>
+        )}
+        {entry?.stage === 'assigned' && entry.mode === 'go' && <p style={{ fontSize: 14 }}>{entry.feedback ? 'Go 會照審核意見重做，完成後再送審。' : 'Go 會在 10 分鐘內開始，完成後送待審。'}</p>}
+        {entry?.stage === 'assigned' && !entry.mode && <p style={{ fontSize: 14 }}>組織正在切換 AI，切換完成後自動開始製作。</p>}
+        {movable && moveTo.length > 0 && (
+          <label className="field">改派給
+            <select value="" disabled={busy !== null} onChange={(e) => { if (e.target.value) reassign(e.target.value); }}>
+              <option value="">不改派</option>
+              {moveTo.map((to) => <option key={to.id} value={to.id}>{to.name}</option>)}
+            </select>
+          </label>
         )}
 
         {error && <p role="alert" style={{ color: 'var(--color-danger-text)', fontSize: 14 }}>{error}</p>}
 
         {produce && entry && !composing && !dirty && (
           <section className="plan-modes" aria-label="怎麼產內容">
-            <strong>{entry.stage === 'suggested' ? '採用這篇，內容怎麼來？' : '換個方式產內容'}</strong>
-            {(['go', 'external', 'existing'] as PlanMode[]).map((mode) => {
+            <strong>{entry.stage === 'suggested' ? '採用這篇' : maker ? '改用別的方式' : '換個方式產內容'}</strong>
+            {maker ? (
+              <>
+                {canHandOver && maker.label && (
+                  <button type="button" disabled={busy !== null || invalid || Boolean(maker.problem)} onClick={() => void adopt(null)}>
+                    <b>{busy === 'maker' ? '處理中…' : entry.stage === 'failed' ? `再次${maker.label}` : maker.label}</b>
+                    <span>{maker.problem ?? maker.hint}</span>
+                  </button>
+                )}
+                {canHandOver && !maker.label && draft.format !== 'video' && maker.problem && <p className="notice-warn">{maker.problem}</p>}
+                <button type="button" disabled={busy !== null || invalid} onClick={() => setComposing(true)}>
+                  <b>{draft.format === 'video' && !maker.label ? '上傳影片和文案' : '直接放素材和文案'}</b>
+                  <span>{draft.format === 'video' && !maker.label ? 'Go 不做短影音。上傳剪好的影片，寫好文案就送待審。' : MODE_HINT.existing}</span>
+                </button>
+              </>
+            ) : (['go', 'external', 'existing'] as PlanMode[]).map((mode) => {
               const noVideo = mode === 'go' && draft.format === 'video';
               return (
                 <button key={mode} type="button" disabled={busy !== null || invalid || noVideo} onClick={() => (mode === 'existing' ? setComposing(true) : void adopt(mode))}>
                   <b>{busy === mode ? '處理中…' : MODE_NAME[mode]}</b>
-                  <span>{noVideo ? 'Go 還不能做短影音，請選另外兩種。' : MODE_HINT[mode]}</span>
+                  <span>{noVideo ? 'Go 不做短影音，請選另外兩種。' : MODE_HINT[mode]}</span>
                 </button>
               );
             })}
@@ -220,8 +274,8 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
         )}
 
         {produce && composing && (
-          <section className="plan-compose" aria-label="使用現有素材">
-            <MediaPicker slug={slug} chosen={chosen} onChange={setChosen} disabled={busy !== null} />
+          <section className="plan-compose" aria-label="直接放素材和文案">
+            <MediaPicker slug={slug} kept={kept} chosen={chosen} onChange={setChosen} disabled={busy !== null} />
             {hasVideo && (
               <label className="field">影片類型
                 <select value={videoKind} onChange={(e) => setVideoKind(e.target.value)}>
@@ -258,8 +312,8 @@ export function PlanDetail({ slug, entry, startAt, onClose, onDone }: {
   );
 }
 
-function MediaPicker({ slug, chosen, onChange, disabled }: {
-  slug: string; chosen: PostMediaItem[]; onChange: (items: PostMediaItem[]) => void; disabled: boolean;
+function MediaPicker({ slug, kept, chosen, onChange, disabled }: {
+  slug: string; kept: PostMediaItem[]; chosen: PostMediaItem[]; onChange: (items: PostMediaItem[]) => void; disabled: boolean;
 }) {
   const [items, setItems] = useState<PostMediaItem[] | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -267,8 +321,8 @@ function MediaPicker({ slug, chosen, onChange, disabled }: {
 
   useEffect(() => {
     let gone = false;
-    planApi.media(slug).then((res) => { if (!gone) setItems(res.items); })
-      .catch((e: unknown) => { if (!gone) { setItems([]); setError(e instanceof Error ? e.message : '素材讀不到'); } });
+    planApi.media(slug).then((res) => { if (!gone) setItems([...kept, ...res.items]); })
+      .catch((e: unknown) => { if (!gone) { setItems(kept); setError(e instanceof Error ? e.message : '素材讀不到'); } });
     return () => { gone = true; };
   }, [slug]);
 

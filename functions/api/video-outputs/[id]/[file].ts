@@ -4,7 +4,7 @@ import { forbidden } from '../../../_shared/auth';
 import { json, error } from '../../../_shared/response';
 import { cacheDelete, cacheKeys } from '../../../_shared/cache';
 import { serveObject } from '../../../_shared/media-serve';
-import { canUpload, loadOutput, outputCaller, publicOutput, putOutputFile } from '../../../_shared/video-outputs';
+import { canUpload, loadOutput, outputCaller, outputWriteProblem, publicOutput, putOutputFile } from '../../../_shared/video-outputs';
 
 const kindOf = (value: unknown) => (value === 'video' || value === 'cover' ? value : null);
 
@@ -31,6 +31,8 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   const id = context.params.id as string;
   const row = await loadOutput(context.env, id, caller.user);
   if (row instanceof Response) return row;
+  const check = await outputWriteProblem(context.env, caller, row.brand_id, row);
+  if ('error' in check) return error(check.error, 403);
   try {
     await putOutputFile(context.env, row, kind, context.request as unknown as Request);
   } catch (e) {

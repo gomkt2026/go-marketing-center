@@ -34,12 +34,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (body.action === 'create') {
       const brandIds = (body.brandIds ?? []).filter((id) => allowed.includes(id));
       if (!brandIds.length) return error('請選至少一個品牌', 400);
-      if (body.agent !== 'muse' && body.agent !== 'grokbot') return error('請選 Muse 或 Grokbot', 400);
       const instruction = (body.instruction ?? '').trim();
-      if (instruction.length < 2) return error('請寫要 Agent 做什麼', 400);
+      if (instruction.length < 2) return error('請寫要做什麼', 400);
       const kind = TASK_KINDS.find((k) => k === body.kind) ?? 'instruction';
       const result = await createTasks(context.env, {
-        brandIds, agent: body.agent, kind, title: body.title, instruction: instruction.slice(0, 4000), createdBy: auth.id,
+        brandIds, kind, title: body.title, instruction: instruction.slice(0, 4000), createdBy: auth.id,
       });
       return json(result, 201);
     }

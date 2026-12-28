@@ -1406,4 +1406,11 @@ CREATE INDEX IF NOT EXISTS idx_llm_usage_time
 --   contents.source_agent
 --   brand_interviews
 --   websites / website_pages / website_sections / website_versions / website_domains / website_posts / website_redirects
+--
+-- 組織統一 AI 設定（2026-12-28）：完整定義見 db/migrations/101_org_wide_ai_settings.sql
+--   organization_ai_settings / organization_ai_bot_checks / produce_bots
+--   brand_line_subscribers / line_revise_drafts / line_webhook_events
+--   brands.ai_paused / patrol_enabled（預設關閉）/ reply_daily_limit 預設 3
+--   mcp_api_keys.key_role = 'produce'，每個組織只有一把有效的共用製作金鑰
+--   agent_tasks、pending_confirmations.assignee_id；bot_notices.channel = 'line'；llm_usage.organization_id
 -- ============================================================================

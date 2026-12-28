@@ -1,72 +1,18 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
+import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState } from '@/hooks/useAsyncData';
 
-function shiftTime(hhmm: string, deltaMin: number): string {
-  const [h, m] = hhmm.split(':').map((n) => Number(n));
-  const total = Math.max(0, Math.min(23 * 60 + 59, h * 60 + m + deltaMin));
-  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
-}
-
-function buildPatrolPrompt(params: {
-  brandName: string;
-  times: string[];
-  keywords: string[];
-}): string {
-  const windows = params.times.map((time) => `${shiftTime(time, -10)}–${shiftTime(time, 30)}`).join('、');
-  return [
-    `請建立一個重複任務，名稱：${params.brandName} GO 海巡檢查。`,
-    '',
-    `每 15 分鐘執行一次，時段限台灣時間 ${windows}。`,
-    '每次只做這些事：',
-    '1. 呼叫 GO 的 list_tasks。',
-    '2. 若有「Threads 海巡回覆」任務，就 claim_task，並依任務說明完成。',
-    '3. 搜尋公開貼文時，優先用這些關鍵字：' + (params.keywords.join('、') || '依 get_threads_reply_brief 回傳的關鍵字') + '。',
-    '4. 寫好的回覆先拿給品牌主看。你不能核准；品牌主同意後由審核 bot 用 approve_threads_reply（須 revision），或直接在 GO 審。',
-    '5. 只能略過 pending 時用 decide_threads_reply（decision=skip，須 revision）。核准後 list_approved_threads_replies，逐則 publish_threads_reply（須通知上的 revision）。',
-    '6. 沒有任務就安靜結束，不要傳訊息給我，也不要重講一次。',
-    '',
-    '不要搜尋無關內容，不要自己發布未核准的回覆。',
-    '這段檢查用的是目前執行端自己的資源，不是 GO 的模型。',
-  ].join('\n');
-}
-
-async function copyText(text: string, fallbackEl?: HTMLElement | null): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch { /* fallback below */ }
-  const area = document.createElement('textarea');
-  area.value = text;
-  area.setAttribute('readonly', '');
-  area.style.position = 'fixed';
-  area.style.left = '-9999px';
-  document.body.appendChild(area);
-  area.select();
-  const ok = document.execCommand('copy');
-  area.remove();
-  if (ok) return true;
-  if (fallbackEl) {
-    const range = document.createRange();
-    range.selectNodeContents(fallbackEl);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-  }
-  return false;
-}
-
-export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' }: { slug: string; brandName: string; executorLabel?: string }) {
+export function PatrolSettingsCard({ slug }: { slug: string }) {
   const { data, loading, error, reload } = useAsyncData(() => api.threadReplies(slug, 'pending'), [slug]);
+  const { reloadBrands } = useBrand();
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [draft, setDraft] = useState({
     canPatrol: false,
     times: '10:00, 16:00',
@@ -92,12 +38,6 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
     });
   }, [data, editing]);
 
-  const patrolPrompt = data ? buildPatrolPrompt({
-    brandName,
-    times: data.patrolTimes ?? ['10:00', '16:00'],
-    keywords: data.patrolKeywords ?? [],
-  }) : '';
-
   async function save() {
     setSaving(true);
     setNotice(null);
@@ -116,6 +56,7 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
       setNotice(res.detail ?? '已儲存海巡設定');
       setEditing(false);
       reload();
+      void reloadBrands();
     } catch (e) {
       setNotice(`儲存失敗：${e instanceof Error ? e.message : '未知錯誤'}`);
     } finally {
@@ -134,125 +75,50 @@ export function PatrolSettingsCard({ slug, brandName, executorLabel = 'Grokbot' 
   if (!data) return null;
 
   return (
-    <Card style={{ display: 'grid', gap: 12 }}>
+    <Card className="settings-card">
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'flex-start' }}>
-        <div>
-          <h2 style={{ fontSize: 16, margin: 0 }}>Threads 海巡</h2>
-          <p style={{ fontSize: 13, margin: '6px 0 0', color: 'var(--color-text-muted)' }}>
-            這裡設時段、關鍵字與上限。日常核准回覆請到
-            {' '}
-            <Link to={slug === 'homigo' ? `/${slug}/thread-replies` : `/${slug}/contents?queue=patrol`}>{slug === 'homigo' ? '留言紀錄' : '待審'}</Link>
-            。回覆客人請到
-            {' '}
-            <Link to={`/${slug}/help`}>客服資料庫</Link>
-            。
-          </p>
-        </div>
-        {!editing && (
-          <Button variant="secondary" onClick={() => { setNotice(null); setEditing(true); }}>
-            編輯
-          </Button>
-        )}
+        <h2>Threads 海巡</h2>
+        {!editing && <Button variant="secondary" onClick={() => { setNotice(null); setEditing(true); }}>編輯</Button>}
       </div>
-      {notice && (
-        <p style={{ fontSize: 13, margin: 0, color: notice.startsWith('儲存失敗') ? '#B85454' : 'var(--color-primary-dark)' }}>
-          {notice}
-        </p>
-      )}
+      <p className="muted">到 Threads 找公開貼文，寫好回覆給你審。核准後才會回。審核請到 <Link to={`/${slug}/contents?queue=patrol`}>待審</Link>。</p>
+      {notice && <p role="status" className={notice.startsWith('儲存失敗') ? 'notice-danger' : 'review-notice'} style={{ margin: 0 }}>{notice}</p>}
       {!editing ? (
-        <dl style={{ display: 'grid', gridTemplateColumns: '88px 1fr', gap: '6px 10px', fontSize: 13.5, margin: 0 }}>
-          <dt style={{ color: 'var(--color-text-muted)' }}>海巡</dt>
-          <dd style={{ margin: 0 }}>{data.canPatrol ? '已開啟' : '已關閉'}</dd>
-          <dt style={{ color: 'var(--color-text-muted)' }}>每天次數</dt>
-          <dd style={{ margin: 0 }}>{data.patrolDailyCount ?? 2} 次</dd>
-          <dt style={{ color: 'var(--color-text-muted)' }}>時段</dt>
-          <dd style={{ margin: 0 }}>{(data.patrolTimes ?? ['10:00', '16:00']).join('、')}（台灣時間）</dd>
-          <dt style={{ color: 'var(--color-text-muted)' }}>關鍵字</dt>
-          <dd style={{ margin: 0 }}>{(data.patrolKeywords ?? []).join('、') || '尚未設定'}</dd>
-          <dt style={{ color: 'var(--color-text-muted)' }}>Threads 帳號</dt>
-          <dd style={{ margin: 0 }}>{data.threadsUsername ? `@${data.threadsUsername}` : '尚未填寫'}</dd>
-          <dt style={{ color: 'var(--color-text-muted)' }}>公開搜尋</dt>
-          <dd style={{ margin: 0 }}>{data.patrolSearchDriver === 'go' ? '由 GO 關鍵字搜尋' : '由海巡專員／執行端搜尋'}</dd>
-          <dt style={{ color: 'var(--color-text-muted)' }}>回覆上限</dt>
-          <dd style={{ margin: 0 }}>每小時 {data.replyHourlyCap} 則 · 每天 {data.replyDailyCap} 則（0 表示停止回覆）</dd>
-        </dl>
+        <>
+          <ul className="row-list">
+            <li><div>海巡</div><Badge tone={data.canPatrol ? 'success' : 'default'}>{data.canPatrol ? '已開啟' : '已關閉'}</Badge></li>
+            <li><div>海巡 AI 的通知</div><span>{data.patrolNoticeReady ? '已接好' : <>還沒接好，請組織管理者到 <Link to="/settings/org-ai">組織 AI 設定</Link></>}</span></li>
+            <li><div>Threads 帳號</div><span>{data.threadsUsername ? `@${data.threadsUsername.replace(/^@/, '')}` : '還沒填'}</span></li>
+            <li><div>時段</div><span>每天 {data.patrolDailyCount ?? 2} 次・{(data.patrolTimes ?? ['10:00', '16:00']).join('、')}</span></li>
+            <li><div>關鍵字</div><span>{(data.patrolKeywords ?? []).join('、') || '還沒設定'}</span></li>
+            <li><div>誰搜尋</div><span>{data.patrolSearchDriver === 'go' ? 'Go' : '海巡 AI'}</span></li>
+            <li><div>回覆上限</div><span>每小時 {data.replyHourlyCap} 則・每天 {data.replyDailyCap} 則</span></li>
+          </ul>
+          {!data.canPatrol && <p className="muted">關閉時不會搜尋，也不會送出回覆。</p>}
+        </>
       ) : (
-        <div style={{ display: 'grid', gap: 10, fontSize: 14 }}>
-          <label>
-            <input
-              type="checkbox"
-              checked={draft.canPatrol}
-              onChange={(e) => setDraft((d) => ({ ...d, canPatrol: e.target.checked }))}
-            /> 開啟 Threads 海巡
+        <form className="settings-block" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <label className="check-field">
+            <input type="checkbox" checked={draft.canPatrol} onChange={(e) => setDraft((d) => ({ ...d, canPatrol: e.target.checked }))} />
+            <span>開啟 Threads 海巡<small>要先填好帳號和關鍵字</small></span>
           </label>
-          <label>每天次數
-            <input type="number" min={1} max={6} value={draft.dailyCount} onChange={(e) => setDraft((d) => ({ ...d, dailyCount: Number(e.target.value) || 1 }))} style={{ marginLeft: 8, width: 64 }} />
-          </label>
-          <label>海巡時段（台灣時間，逗號分隔，例如 10:00, 16:00）
-            <input value={draft.times} onChange={(e) => setDraft((d) => ({ ...d, times: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
-          </label>
-          <label>關鍵字（頓號或逗號分隔）
-            <input value={draft.keywords} onChange={(e) => setDraft((d) => ({ ...d, keywords: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
-          </label>
-          <label>Threads @帳號（海巡比對自家文用，可不填 OAuth）
-            <input value={draft.threadsAccount} placeholder="@brand" onChange={(e) => setDraft((d) => ({ ...d, threadsAccount: e.target.value }))} style={{ display: 'block', width: '100%', marginTop: 4, padding: '8px 10px' }} />
-          </label>
-          <fieldset style={{ border: '1px solid var(--color-border)', borderRadius: 8, padding: '8px 12px', margin: 0 }}>
-            <legend style={{ fontSize: 13, padding: '0 4px' }}>誰負責搜尋公開貼文？</legend>
-            <label style={{ display: 'block', marginBottom: 6 }}>
-              <input
-                type="radio"
-                name="patrol-search-driver"
-                checked={draft.searchDriver === 'go'}
-                onChange={() => setDraft((d) => ({ ...d, searchDriver: 'go' }))}
-              /> GO 關鍵字搜尋（排程與「立即掃文」都由 GO 執行）
-            </label>
-            <label style={{ display: 'block' }}>
-              <input
-                type="radio"
-                name="patrol-search-driver"
-                checked={draft.searchDriver === 'agent'}
-                onChange={() => setDraft((d) => ({ ...d, searchDriver: 'agent' }))}
-              /> 海巡專員／執行端搜尋（GO 只派任務，不重複搜尋）
-            </label>
-          </fieldset>
-          <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap' }}>
-            <label>每小時上限 <input type="number" min={0} max={999} value={draft.hourlyCap} onChange={(e) => setDraft((d) => ({ ...d, hourlyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>
-            <label>每天上限 <input type="number" min={0} max={999} value={draft.dailyCap} onChange={(e) => setDraft((d) => ({ ...d, dailyCap: Math.max(0, Math.min(999, Number(e.target.value) || 0)) }))} style={{ width: 72 }} /></label>
-            <small style={{ color: 'var(--color-text-muted)' }}>與品牌「每日海巡上限」連動；0 表示停止回覆。</small>
+          {draft.canPatrol && <p className="notice-warn">開啟前，請先在這個品牌的獨立瀏覽器登入同一個 Threads 帳號，避免用錯品牌回覆。</p>}
+          <label className="field">Threads 帳號<input value={draft.threadsAccount} placeholder="@brand" onChange={(e) => setDraft((d) => ({ ...d, threadsAccount: e.target.value }))} /></label>
+          <label className="field">關鍵字<input value={draft.keywords} onChange={(e) => setDraft((d) => ({ ...d, keywords: e.target.value }))} /><small>用頓號或逗號分開</small></label>
+          <label className="field">每天次數<input type="number" min={1} max={6} value={draft.dailyCount} onChange={(e) => setDraft((d) => ({ ...d, dailyCount: Number(e.target.value) || 1 }))} /></label>
+          <label className="field">時段<input value={draft.times} onChange={(e) => setDraft((d) => ({ ...d, times: e.target.value }))} /><small>台灣時間，用逗號分開，例如 10:00, 16:00</small></label>
+          <div className="field">誰搜尋公開貼文
+            <div className="chip-row" role="group" aria-label="誰搜尋公開貼文">
+              <button type="button" className="chip" aria-pressed={draft.searchDriver === 'agent'} onClick={() => setDraft((d) => ({ ...d, searchDriver: 'agent' }))}>海巡 AI</button>
+              <button type="button" className="chip" aria-pressed={draft.searchDriver === 'go'} onClick={() => setDraft((d) => ({ ...d, searchDriver: 'go' }))}>Go</button>
+            </div>
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <Button disabled={saving} onClick={() => void save()}>
-              {saving ? '儲存中...' : '儲存'}
-            </Button>
-            <Button variant="ghost" disabled={saving} onClick={() => { setEditing(false); setNotice(null); }}>
-              取消
-            </Button>
+          <label className="field">每小時最多回幾則<input type="number" min={0} max={50} value={draft.hourlyCap} onChange={(e) => setDraft((d) => ({ ...d, hourlyCap: Math.max(0, Math.min(50, Number(e.target.value) || 0)) }))} /></label>
+          <label className="field">每天最多回幾則<input type="number" min={0} max={50} value={draft.dailyCap} onChange={(e) => setDraft((d) => ({ ...d, dailyCap: Math.max(0, Math.min(50, Number(e.target.value) || 0)) }))} /><small>0 到 50。填 0 就不回</small></label>
+          <div className="review-buttons">
+            <Button type="submit" disabled={saving}>{saving ? '儲存中…' : '儲存'}</Button>
+            <Button variant="ghost" disabled={saving} onClick={() => { setEditing(false); setNotice(null); }}>取消</Button>
           </div>
-        </div>
-      )}
-      {!editing && data.canPatrol && (
-        <div style={{ padding: 12, borderRadius: 10, background: 'var(--color-bg-soft)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <strong style={{ fontSize: 13 }}>給 {executorLabel} 的設定文</strong>
-            <Button
-              variant="secondary"
-              onClick={() => {
-                void copyText(patrolPrompt, document.getElementById('patrol-prompt')).then((ok) => {
-                  setCopied(ok);
-                  setNotice(ok ? `已複製給 ${executorLabel} 的設定文，請貼到 ${executorLabel} 對話。` : `複製失敗，已幫你選取設定文，請按 Cmd+C 再貼給 ${executorLabel}`);
-                  window.setTimeout(() => setCopied(false), 1600);
-                });
-              }}
-            >
-              {copied ? '已複製' : '複製設定文'}
-            </Button>
-          </div>
-          <p style={{ fontSize: 12.5, color: 'var(--color-text-muted)', margin: '8px 0' }}>
-            依目前海巡時段產生。貼給 {executorLabel} 後，它會在這些時段定時來 GO 領任務。
-          </p>
-          <pre id="patrol-prompt" style={{ margin: 0, whiteSpace: 'pre-wrap', fontFamily: 'inherit', fontSize: 12.5, lineHeight: 1.7 }}>{patrolPrompt}</pre>
-        </div>
+        </form>
       )}
     </Card>
   );

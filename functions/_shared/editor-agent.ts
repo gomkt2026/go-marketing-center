@@ -306,7 +306,7 @@ export async function loadEditorContext(env: Env, brandId: string): Promise<Edit
   const [assets, schedule, planned, queue, submitted] = await Promise.all([
     sql`
       SELECT id, name, caption, file_url FROM brand_assets
-      WHERE brand_id = ${brandId}::uuid AND asset_type = 'image'
+      WHERE brand_id = ${brandId}::uuid AND asset_type = 'image' AND asset_status = 'active'
       ORDER BY created_at DESC LIMIT 8
     `.catch(() => []),
     loadSchedule(env, brandId).catch(() => []),

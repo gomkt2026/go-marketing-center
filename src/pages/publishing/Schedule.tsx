@@ -4,11 +4,11 @@ import { PageHeader } from '@/components/ui/PageHeader';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/context/AuthContext';
 import { useBrand } from '@/context/BrandContext';
-import { api, planApi } from '@/lib/api';
+import { api, planApi, type ProductionInfo } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import { formatTaipei } from '@/lib/time';
 import { PlanDetail } from '@/pages/publishing/PlanDetail';
-import { FORMAT_NAME, MODE_NAME, stageOf } from '@/pages/publishing/plan-entry';
+import { FORMAT_NAME, MODE_NAME, makerOf, stageOf } from '@/pages/publishing/plan-entry';
 import { PublishDetail } from '@/pages/publishing/PublishDetail';
 import { PLATFORM_NAME, statusOf, titleOf } from '@/pages/publishing/publish-entry';
 import type { PlanEntry, PlanMode, PublishEntry } from '@/types';
@@ -39,10 +39,19 @@ export function Schedule() {
   const { brandBySlug, brandsLoading } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
   if (!brand || !slug) return brandsLoading ? <LoadingState /> : <Navigate to="/" replace />;
-  return <WeekBoard key={slug} slug={slug} brandName={brand.name} />;
+  return <WeekBoard key={slug} slug={slug} brandName={brand.name} hidePatrol={brand.hidePatrol} />;
 }
 
-function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
+/** 目前由誰製作。缺設定或暫停時說清楚要去哪裡處理。 */
+function ProductionLine({ slug, production: p }: { slug: string; production: ProductionInfo }) {
+  const link = <Link to={`/${slug}/ai-connect`}>AI 與通知</Link>;
+  if (p.stopped) return <p className="notice-warn" style={{ marginBottom: 14 }}><strong>{p.stopped}。</strong>{p.status !== 'switching' && '可以先排行程、放自己的素材。'}{link}</p>;
+  if (p.status !== 'active') return null;
+  if (!p.post.name) return <p className="notice-warn" style={{ marginBottom: 14 }}><strong>{p.post.problem}。</strong>{link}</p>;
+  return <p style={{ marginBottom: 14, fontSize: 14 }}>圖文由<strong> {p.post.name} </strong>製作，短影音{p.video.name ? <>由<strong> {p.video.name} </strong>製作</> : '請自己上傳'}。{link}</p>;
+}
+
+function WeekBoard({ slug, brandName, hidePatrol }: { slug: string; brandName: string; hidePatrol?: boolean }) {
   const today = dayOf(Date.now());
   const [weekOffset, setWeekOffset] = useState(0);
   const [platform, setPlatform] = useState('all');
@@ -141,15 +150,17 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
     }
   }
 
-  async function adoptWeek(mode: PlanMode) {
-    const extra = mode === 'go' ? 'Go 會陸續產出，完成後送待審。' : mode === 'external' ? '會開放給你連接的 AI 領取。' : '之後逐篇放素材。';
-    if (!window.confirm(`這一週 ${suggested} 篇建議都用「${MODE_NAME[mode]}」？${extra}`)) return;
-    setBusy(mode);
+  /** mode 是空的代表照組織設定 */
+  async function adoptWeek(mode: PlanMode | null) {
+    const name = mode ? `用「${MODE_NAME[mode]}」` : maker?.label ?? '';
+    const extra = !mode ? `${maker?.hint ?? ''}${production?.mode === 'go' ? '短影音要自己上傳，會留在建議。' : ''}` : mode === 'go' ? 'Go 會陸續產出，完成後送待審。' : mode === 'external' ? '會開放給你連接的 AI 領取。' : '之後逐篇放素材。';
+    if (!window.confirm(`這一週 ${suggested} 篇建議都${mode ? name : '採用'}？${extra}`)) return;
+    setBusy(mode ?? 'maker');
     setNotice(null);
     setProblem(null);
     try {
       const res = await planApi.adopt(slug, mode, rangeOf(startOf(days[0])));
-      setNotice(`已採用 ${res.adopted.length} 篇，用「${MODE_NAME[mode]}」。${res.skipped.length ? `略過 ${res.skipped.length} 篇：${res.skipped.map((s) => `「${s.title}」${s.reason}`).join('；')}` : ''}`);
+      setNotice(`已採用 ${res.adopted.length} 篇。${res.skipped.length ? `略過 ${res.skipped.length} 篇：${res.skipped.map((s) => `「${s.title}」${s.reason}`).join('；')}` : ''}`);
       reload();
     } catch (e) {
       setProblem(e instanceof Error ? e.message : '沒有採用成功，請再試一次');
@@ -179,6 +190,8 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
 
   const label = (day: string) => `${Number(day.slice(5, 7))}/${Number(day.slice(8))}`;
   const suggested = (data?.plan ?? []).filter((p) => p.stage === 'suggested' && Date.parse(p.at) > Date.now()).length;
+  const production = data?.production;
+  const maker = makerOf(production, null);
   const run = data?.weeklyRun;
   /** 新增時先帶選到的那一天晚上 8 點；已經過了就帶一小時後 */
   const newAt = () => {
@@ -200,8 +213,10 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
         )}
       />
 
+      {production && <ProductionLine slug={slug} production={production} />}
+
       {canEdit && data && (
-        <section className="schedule-limits" aria-label="發文與海巡上限">
+        <section className="schedule-limits" aria-label="發文上限">
           <label className="schedule-limit" title="所有平台合計，一篇多平台算一篇。自動和手動產生都用這個數字">
             <span>每週建議</span>
             <input type="number" min={1} max={35} inputMode="numeric" value={limits.weekly} onChange={(e) => setLimits((cur) => ({ ...cur, weekly: e.target.value }))} onBlur={() => void saveLimits()} />
@@ -212,11 +227,11 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
             <input type="number" min={1} max={5} inputMode="numeric" value={limits.daily} onChange={(e) => setLimits((cur) => ({ ...cur, daily: e.target.value }))} onBlur={() => void saveLimits()} />
             <em>篇</em>
           </label>
-          <label className="schedule-limit" title="核准後才會通知海巡專員">
+          {!hidePatrol && <label className="schedule-limit" title="核准後才會回覆">
             <span>每天海巡</span>
             <input type="number" min={0} max={50} inputMode="numeric" value={limits.replies} onChange={(e) => setLimits((cur) => ({ ...cur, replies: e.target.value }))} onBlur={() => void saveLimits()} />
             <em>則</em>
-          </label>
+          </label>}
           <small className="schedule-limits-note">減少篇數不會刪掉現有行程</small>
         </section>
       )}
@@ -247,7 +262,8 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
         <section className="plan-adopt" aria-label="整週採用">
           <span>這一週有 <strong>{suggested} 篇建議</strong>。可以點一篇逐篇決定，或整週採用：</span>
           <div className="chip-row">
-            {(['go', 'external', 'existing'] as PlanMode[]).map((mode) => (
+            {maker ? maker.label && <Button disabled={busy !== null || Boolean(maker.problem)} onClick={() => void adoptWeek(null)}>{busy === 'maker' ? '處理中…' : production?.status === 'switching' ? '整週採用' : `整週${maker.label}`}</Button>
+              : (['go', 'external', 'existing'] as PlanMode[]).map((mode) => (
               <Button key={mode} variant="secondary" disabled={busy !== null} onClick={() => void adoptWeek(mode)}>{busy === mode ? '處理中…' : MODE_NAME[mode]}</Button>
             ))}
           </div>
@@ -307,6 +323,8 @@ function WeekBoard({ slug, brandName }: { slug: string; brandName: string }) {
           slug={slug}
           entry={planOpen === 'new' ? null : planOpen}
           startAt={newAt()}
+          production={production}
+          reassignTo={data?.reassignTo}
           onClose={() => setPlanOpen(null)}
           onDone={(message, at) => {
             setPlanOpen(null);

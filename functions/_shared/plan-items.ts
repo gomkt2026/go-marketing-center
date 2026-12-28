@@ -3,6 +3,7 @@ import { getSql } from './db';
 import { ensurePendingSchema, mapPending, type PendingItem } from './pending-flow';
 import { listPublishEntries } from './publish-log';
 import { SOCIAL_PLATFORMS, type SocialPlatformId } from './post-media';
+import { assignProduction, orgBotDestination, productionStopped, resolveBrandAi } from './org-ai-settings';
 
 // ============================================================================
 // 統一行程：每個品牌一份。
@@ -200,7 +201,7 @@ async function clashOf(env: Env, brandId: string, id: string | null, at: string,
     const free = nearestFree(taken, at, platforms);
     return {
       ok: false, conflict: { kind: 'time', suggestedAt: free },
-      error: `${taipeiLabel(busy.at as string)} 已經有「${busy.title.slice(0, 40)}」，同一個平台要隔 1 小時以上${free ? `。最近的空檔是 ${taipeiLabel(free)}` : ''}`,
+      error: `${taipeiLabel(busy.at as string)} 已經有「${busy.title.slice(0, 40)}」，同一個平台要隔 2 小時以上${free ? `。最近的空檔是 ${taipeiLabel(free)}` : ''}`,
     };
   }
   const same = title ? taken.find((row) => similarTopic(row.title, title)) : null;
@@ -328,14 +329,27 @@ export async function removePlanItem(env: Env, brandId: string, id: string, acto
 
 const ADOPTABLE = ['suggested', 'assigned', 'failed', 'submitted'];
 
+export interface AdoptResult { adopted: string[]; skipped: Array<{ id: string; title: string; reason: string }>; mode: PlanMode | null; assigneeName: string | null }
+
+/**
+ * 採用後交給誰做：
+ *   已轉換的組織一律照組織設定，mode 不看
+ *   還沒轉換的組織沿用每篇自己選
+ *   切換中只記下來，完成切換後才派
+ */
 export async function adoptPlanItems(env: Env, brandId: string, params: {
-  mode: PlanMode;
+  mode?: PlanMode;
   /** 指定哪幾篇；不給就是這段時間裡所有還沒採用的建議 */
   ids?: string[];
   from?: string;
   to?: string;
-}): Promise<{ adopted: string[]; skipped: Array<{ id: string; title: string; reason: string }> }> {
+}): Promise<AdoptResult> {
   await ensurePendingSchema(env);
+  const ai = await resolveBrandAi(env, brandId);
+  const status = ai?.org?.status ?? null;
+  const stopped = productionStopped(ai);
+  if (!ai || (stopped && status !== 'switching')) throw new Error(stopped ?? '找不到品牌');
+  if (status === 'legacy' && !params.mode) throw new Error('請選產內容的方式');
   const sql = getSql(env);
   const ids = (params.ids ?? []).filter((id) => UUID_RE.test(id));
   const rows = params.ids
@@ -347,37 +361,107 @@ export async function adoptPlanItems(env: Env, brandId: string, params: {
         ORDER BY scheduled_at LIMIT 60
       `;
   const adopted: string[] = [];
-  const skipped: Array<{ id: string; title: string; reason: string }> = [];
+  const skipped: AdoptResult['skipped'] = [];
   for (const item of rows.map(asPlan)) {
     const skip = (reason: string) => skipped.push({ id: item.id, title: item.title ?? '', reason });
     if (!isOpen(item)) { skip('已經交稿或刪除'); continue; }
     if (item.plan.stage === 'working') { skip('正在製作'); continue; }
     if (!item.scheduledAt || Date.parse(item.scheduledAt) < Date.now()) { skip('時間已過，請先改時間'); continue; }
-    if (params.mode === 'go' && item.plan.format === 'video') { skip('Go 還不能產短影音，請選外部 AI 或使用現有素材'); continue; }
-    const plan: Partial<PlanMeta> = { stage: 'assigned', mode: params.mode, claimedBy: null, claimedAt: null, attempts: 0, error: null };
+    let mode: PlanMode | null = params.mode ?? null;
+    let assignee: { id: string; name: string } | null = null;
+    if (status === 'active') {
+      const to = assignProduction(ai, item.plan.format);
+      if (!to.ok) { skip(to.error); continue; }
+      mode = to.mode;
+      assignee = to.mode === 'external' ? { id: to.botId, name: to.botName } : null;
+      if (item.plan.stage === 'assigned' && item.plan.mode === mode && item.assigneeId === (assignee?.id ?? null)) {
+        skip(mode === 'go' ? '已經在等 Go 製作' : `已經派給「${assignee?.name}」，沒收到通知時請按重送`);
+        continue;
+      }
+    } else if (status === 'switching') mode = null;
+    else if (mode === 'go' && item.plan.format === 'video') { skip('Go 不產短影音，請選外部 AI 或上傳現成影片'); continue; }
+    const plan: Partial<PlanMeta> = { stage: 'assigned', mode, claimedBy: null, claimedAt: null, attempts: 0, error: null };
     const updated = await sql`
       UPDATE pending_confirmations
-      SET status = 'revise', payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify(plan)}::jsonb), updated_at = now()
+      SET status = 'revise', payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify(plan)}::jsonb), updated_at = now(),
+          production_mode = ${mode}, assignee_id = ${assignee?.id ?? null}::uuid, assignee_name = ${assignee?.name ?? null}
       WHERE id = ${item.id}::uuid AND status IN ('revise', 'expired') AND payload->'plan'->>'stage' = ANY(${ADOPTABLE}::text[])
       RETURNING id
     `;
     if (updated[0]) adopted.push(item.id);
     else skip('剛剛被更新了');
   }
-  return { adopted, skipped };
+  const first = status === 'active' ? assignProduction(ai, null) : null;
+  return {
+    adopted, skipped, mode: status === 'active' ? ai.org!.mode : status === 'switching' ? null : params.mode ?? null,
+    assigneeName: first?.ok && first.mode === 'external' ? first.botName : null,
+  };
 }
 
-/** 外部 AI 領工作。同時有兩個 AI 來領，只有一個會成功。 */
-export async function claimPlanItem(env: Env, brandId: string, id: string, by: string): Promise<PlanResult> {
+/** 採用後通知負責的外部 AI。Go 做的不通知任何人。同一次派工只通知一次。 */
+export async function notifyAssigned(env: Env, brandId: string, ids: string[], versionKey = 'assigned'): Promise<void> {
+  const { notifyProduceWork } = await import('./bot-notify');
+  for (const id of ids) {
+    const item = await getPlanItem(env, brandId, id);
+    if (!item || item.plan.mode !== 'external' || item.plan.stage !== 'assigned') continue;
+    await notifyProduceWork(env, brandId, {
+      id: item.id, title: item.title, scheduledAt: item.scheduledAt, platforms: item.platforms,
+      format: item.plan.format, reason: item.plan.reason ?? null, feedback: item.decisionComment, updatedAt: versionKey, revision: item.revision,
+    }).catch((e) => console.error('[plan] 產稿通知失敗', e));
+  }
+}
+
+/** 管理者明確改派：原本的領取作廢，再只交給新的一方。交過稿的不能改派。 */
+export async function reassignPlanItem(env: Env, brandId: string, id: string, to: { mode: 'go' } | { mode: 'external'; botId: string }, fresh = false): Promise<PlanResult> {
+  const item = await getPlanItem(env, brandId, id);
+  const ai = await resolveBrandAi(env, brandId);
+  if (!item || !ai?.org) return { ok: false, error: '找不到這篇行程' };
+  if (item.status !== 'revise' || !(['assigned', 'working', 'failed'].includes(item.plan.stage) || (fresh && item.plan.stage === 'suggested'))) return { ok: false, error: '這篇已經交稿、刪除，或還沒採用，不能改派' };
+  if (item.plan.mode === 'go' && item.plan.stage === 'working') return { ok: false, error: 'Go 正在製作這篇，完成後會送審' };
+  if (to.mode === 'go' && item.plan.format === 'video') return { ok: false, error: 'Go 不產短影音，請上傳現成影片' };
+  const dest = to.mode === 'external' ? await orgBotDestination(env, ai.org.organizationId, ['produce', 'video'], to.botId) : null;
+  if (to.mode === 'external' && !dest) return { ok: false, error: '這個 AI 不屬於品牌目前的組織' };
+  const plan: Partial<PlanMeta> = { stage: 'assigned', mode: to.mode, claimedBy: null, claimedAt: null, attempts: 0, error: null };
+  const rows = await getSql(env)`
+    UPDATE pending_confirmations
+    SET payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify(plan)}::jsonb), updated_at = now(),
+        production_mode = ${to.mode}, assignee_id = ${dest?.botId ?? null}::uuid, assignee_name = ${dest?.botName ?? null}
+    WHERE id = ${id}::uuid AND brand_id = ${brandId}::uuid AND status = 'revise' AND payload->'plan'->>'stage' = ${item.plan.stage}
+    RETURNING *
+  `;
+  if (!rows[0]) return { ok: false, error: '這篇剛剛被更新了，請重新整理' };
+  // 舊的待重送通知不能再送給原本的 AI
+  await getSql(env)`
+    UPDATE bot_notices SET status = 'cancelled', last_error = '已改派', updated_at = now()
+    WHERE entity_id = ${id}::uuid AND kind IN ('produce', 'video_produce') AND status IN ('pending', 'failed')
+  `.catch(() => undefined);
+  if (to.mode === 'external') await notifyAssigned(env, brandId, [id], `reassign:${Date.now()}`);
+  return { ok: true, item: asPlan(rows[0]) };
+}
+
+/**
+ * 外部 AI 領工作。同時有兩個 AI 來領，只有一個會成功。
+ * assigneeId 有值代表用組織共用連線：只有這件工作記錄的負責 AI 能領。
+ * 切換前已領取的工作換了連線也認得同一個負責 AI，不用重做。
+ */
+export async function claimPlanItem(
+  env: Env, brandId: string, id: string, by: string, assigneeId: string | null = null,
+  /** 明確領取時用：已經有人領走就失敗，同一個通知送兩次也只有一次能開工 */
+  fresh = false,
+): Promise<PlanResult> {
   const item = await getPlanItem(env, brandId, id);
   if (!item) return { ok: false, error: '這個品牌的行程沒有這一篇' };
+  if (assigneeId && item.plan.mode === 'external' && item.assigneeId !== assigneeId) {
+    return { ok: false, error: item.assigneeId ? `這篇由「${item.assigneeName ?? '另一個 AI'}」負責，請停止製作` : '這篇還沒指定負責的 AI，請管理者在行程改派' };
+  }
   const plan = { stage: 'working', claimedBy: by, claimedAt: new Date().toISOString(), error: null };
   const rows = await getSql(env)`
     UPDATE pending_confirmations
     SET payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify(plan)}::jsonb), updated_at = now()
     WHERE id = ${id}::uuid AND brand_id = ${brandId}::uuid AND status = 'revise' AND payload->'plan'->>'mode' = 'external'
+      AND (${assigneeId}::uuid IS NULL OR assignee_id = ${assigneeId}::uuid)
       AND (payload->'plan'->>'stage' = 'assigned' OR (payload->'plan'->>'stage' = 'working' AND (
-        payload->'plan'->>'claimedBy' = ${by}
+        (NOT ${fresh}::boolean AND (payload->'plan'->>'claimedBy' = ${by} OR assignee_id = ${assigneeId}::uuid))
         OR (payload->'plan'->>'claimedAt')::timestamptz < now() - make_interval(hours => ${CLAIM_TTL_HOURS}::int)
       )))
     RETURNING *
@@ -389,19 +473,20 @@ export async function claimPlanItem(env: Env, brandId: string, id: string, by: s
     error: item.status === 'pending' ? '這篇已經交稿，正在待審'
       : item.status === 'approved' ? '這篇已經核准，不用再交'
         : !isOpen(item) ? '這篇已經從行程刪除'
-          : stage === 'suggested' ? '這篇還是建議，要等使用者採用並選「外部 AI 產生」'
-            : mode !== 'external' ? `使用者選了「${mode === 'go' ? 'Go 產生' : '使用現有素材'}」，不開放外部 AI 領取`
-              : '另一個 AI 已經領走這篇',
+          : stage === 'suggested' ? '這篇還是建議，要等使用者採用'
+            : mode !== 'external' ? `這篇由${mode === 'go' ? ' Go 製作' : mode === 'existing' ? '使用者自己做' : '組織重新分派中'}，不開放外部 AI 領取`
+              : fresh && assigneeId && item.assigneeId === assigneeId ? '這篇已被領取，請停止。如果是你自己先前領取、做到一半，直接做完交稿，不用再領取'
+                : '另一個 AI 已經領走這篇',
   };
 }
 
-export async function releasePlanItem(env: Env, brandId: string, id: string, by: string): Promise<boolean> {
+export async function releasePlanItem(env: Env, brandId: string, id: string, by: string, assigneeId: string | null = null): Promise<boolean> {
   if (!UUID_RE.test(id)) return false;
   const rows = await getSql(env)`
     UPDATE pending_confirmations
     SET payload = jsonb_set(payload, '{plan}', payload->'plan' || '{"stage":"assigned","claimedBy":null,"claimedAt":null}'::jsonb), updated_at = now()
     WHERE id = ${id}::uuid AND brand_id = ${brandId}::uuid AND status = 'revise'
-      AND payload->'plan'->>'stage' = 'working' AND payload->'plan'->>'claimedBy' = ${by}
+      AND payload->'plan'->>'stage' = 'working' AND (payload->'plan'->>'claimedBy' = ${by} OR assignee_id = ${assigneeId}::uuid)
     RETURNING id
   `;
   return rows.length > 0;
@@ -413,7 +498,8 @@ export async function startPlanItem(env: Env, brandId: string, id: string, by: s
   const plan = { stage: 'working', mode, claimedBy: by, claimedAt: new Date().toISOString(), error: null };
   const rows = await getSql(env)`
     UPDATE pending_confirmations
-    SET status = 'revise', updated_at = now(),
+    SET status = 'revise', updated_at = now(), production_mode = ${mode},
+        assignee_id = NULL, assignee_name = NULL,
         payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify(plan)}::jsonb
           || jsonb_build_object('attempts', coalesce((payload->'plan'->>'attempts')::int, 0) + 1))
     WHERE id = ${id}::uuid AND brand_id = ${brandId}::uuid AND payload ? 'plan'
@@ -425,10 +511,25 @@ export async function startPlanItem(env: Env, brandId: string, id: string, by: s
   return rows[0] ? asPlan(rows[0]) : null;
 }
 
-export async function settlePlanItem(env: Env, id: string, by: string, patch: Partial<PlanMeta>): Promise<void> {
+/** 還沒開工就被擋下（例如費用到上限）：留在行程上並顯示原因，由使用者決定要不要再做 */
+export async function blockPlanItem(env: Env, id: string, error: string): Promise<void> {
   await getSql(env)`
     UPDATE pending_confirmations
-    SET payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify({ claimedBy: null, claimedAt: null, ...patch })}::jsonb), updated_at = now()
+    SET payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify({ stage: 'failed', error })}::jsonb), updated_at = now()
+    WHERE id = ${id}::uuid AND status = 'revise' AND payload->'plan'->>'stage' = 'assigned' AND payload->'plan'->>'mode' = 'go'
+  `;
+}
+
+export async function settlePlanItem(
+  env: Env, id: string, by: string, patch: Partial<PlanMeta>,
+  /** 還原成交給外部 AI 時，負責的 AI 也要還原 */
+  assignee?: { id: string | null; name: string | null },
+): Promise<void> {
+  await getSql(env)`
+    UPDATE pending_confirmations
+    SET payload = jsonb_set(payload, '{plan}', payload->'plan' || ${JSON.stringify({ claimedBy: null, claimedAt: null, ...patch })}::jsonb), updated_at = now(),
+        production_mode = CASE WHEN ${patch.mode === undefined} THEN production_mode ELSE ${patch.mode ?? null} END,
+        assignee_id = coalesce(${assignee?.id ?? null}::uuid, assignee_id), assignee_name = coalesce(${assignee?.name ?? null}, assignee_name)
     WHERE id = ${id}::uuid AND status = 'revise'
       AND payload->'plan'->>'stage' = 'working' AND payload->'plan'->>'claimedBy' = ${by}
   `;
@@ -461,7 +562,11 @@ export interface PlanEntry {
   feedback: string | null;
   /** 退回修改的稿才有，方便接著改 */
   body: string | null;
+  media: Array<{ url: string; kind?: string }>;
   revision: number | null;
+  /** 外部 AI 製作時，負責的那個 AI */
+  assigneeId: string | null;
+  assigneeName: string | null;
 }
 
 function entryOf(item: PendingItem): PlanEntry {
@@ -489,8 +594,23 @@ function entryOf(item: PendingItem): PlanEntry {
     error: plan?.error ?? null,
     feedback: item.status === 'revise' ? item.decisionComment : null,
     body: item.status === 'revise' && item.body ? item.body : null,
+    media: item.status === 'revise' ? item.media : [],
     revision: item.revision,
+    assigneeId: item.assigneeId,
+    assigneeName: item.assigneeName,
   };
+}
+
+/** 使用者自己做的稿被退回，等他修改再送。待審頁直接列出來。 */
+export async function listReturnedOwn(env: Env, brandId: string): Promise<PlanEntry[]> {
+  await ensurePendingSchema(env);
+  const rows = await getSql(env)`
+    SELECT * FROM pending_confirmations
+    WHERE brand_id = ${brandId}::uuid AND kind = 'post' AND status = 'revise' AND decided_at IS NOT NULL AND scheduled_at IS NOT NULL
+      AND payload->'plan'->>'mode' = 'existing' AND payload->'plan'->>'stage' = 'assigned'
+    ORDER BY decided_at DESC LIMIT 30
+  `;
+  return (rows as Record<string, unknown>[]).map((row) => entryOf(mapPending(row)));
 }
 
 /** 還沒變成排程的都在這裡。沒有時間的放不進行程表，只回篇數。 */
@@ -531,8 +651,8 @@ export async function listPlanEntries(env: Env, brandId: string, from: string, t
     ...(contents as Array<{ id: string; title: string | null; platform: string; status: string; at: string }>).map((row): PlanEntry => ({
       id: row.id, source: 'content', stage: row.status === 'needs_revision' ? 'revise' : 'review', mode: null, origin: null, format: null,
       title: row.title || '(無標題)', platforms: [row.platform], at: new Date(row.at).toISOString(),
-      reason: null, pillar: null, hook: null, cta: null, note: null, edited: false, by: null, claimedAt: null, error: null, feedback: null, body: null,
-      revision: null,
+      reason: null, pillar: null, hook: null, cta: null, note: null, edited: false, by: null, claimedAt: null, error: null, feedback: null, body: null, media: [],
+      revision: null, assigneeId: null, assigneeName: null,
     })),
   ].sort((a, b) => a.at.localeCompare(b.at));
   return { items, unscheduled: Number((loose[0] as { n: number }).n) };

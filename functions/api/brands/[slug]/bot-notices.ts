@@ -14,7 +14,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (!brand) return error('品牌不存在', 404);
   const access = requireBrandAccess(auth, brand.id);
   if (access !== true) return access;
-  const notices = rowsToCamel(await listBotNoticesForBrand(context.env, brand.id) as Record<string, unknown>[]);
+  const { humanizeError } = await import('../../../_shared/notice-copy');
+  const notices = rowsToCamel(await listBotNoticesForBrand(context.env, brand.id) as Record<string, unknown>[]).map((row) => ({
+    ...row,
+    lastError: row.lastError ? humanizeError(String(row.lastError)) : row.lastError,
+  }));
   const sql = getSql(context.env);
   const missedPlan = rowsToCamel(await sql`
     SELECT p.id, p.title, p.scheduled_at, p.status, p.revision,

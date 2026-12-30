@@ -252,17 +252,47 @@ export async function claimReplyForPatrol(
   return claimed.length ? { ok: true } : { ok: false, error: '這則剛剛被其他人領取或版本已變更' };
 }
 
+function normalizeThreadsUsername(value: string | null | undefined): string {
+  return String(value ?? '').trim().replace(/^@/, '').toLowerCase();
+}
+
 export async function reportPatrolReply(
   env: Env,
   brandId: string,
-  params: { targetId: string; ok: boolean; permalink?: string | null; error?: string | null },
-): Promise<{ ok: boolean; error?: string }> {
+  params: { targetId: string; ok: boolean; permalink?: string | null; error?: string | null; threadsUsername?: string | null },
+): Promise<{ ok: boolean; error?: string; mismatch?: boolean }> {
   const sql = getSql(env);
+  await sql`ALTER TABLE threads_reply_targets ADD COLUMN IF NOT EXISTS reported_threads_username TEXT`.catch(() => undefined);
+  await sql`ALTER TABLE threads_reply_targets ADD COLUMN IF NOT EXISTS account_mismatch BOOLEAN NOT NULL DEFAULT false`.catch(() => undefined);
   if (params.ok) {
+    const reported = normalizeThreadsUsername(params.threadsUsername);
+    if (!reported) return { ok: false, error: '回報成功時請帶實際發送的 threads_username' };
+    const expected = normalizeThreadsUsername(await threadsUsernameForBrand(env, brandId));
+    const mismatch = Boolean(expected) && reported !== expected;
     const { notifyPublishResult } = await import('./bot-notify');
+    if (mismatch) {
+      const rows = await sql`
+        UPDATE threads_reply_targets
+        SET status = 'failed', reply_permalink = ${params.permalink ?? null},
+            reported_threads_username = ${params.threadsUsername ?? null}, account_mismatch = true,
+            error_message = ${`用錯 Threads 帳號：實際 @${reported}，品牌綁定 @${expected}。請立刻檢查是否需刪除誤發回覆。`},
+            handoff_detail = '帳號不符，未計入正常完成', updated_at = now()
+        WHERE id = ${params.targetId}::uuid AND brand_id = ${brandId}::uuid
+          AND status IN ('approved', 'sending', 'pending_confirm')
+        RETURNING id
+      `;
+      if (rows.length) {
+        await notifyPublishResult(env, brandId, {
+          id: params.targetId, ok: false, kind: 'reply',
+          error: `用錯 Threads 帳號：實際 @${reported}，應為 @${expected}。請立刻檢查是否需刪除誤發回覆。`,
+        }).catch(() => undefined);
+      }
+      return rows.length ? { ok: true, mismatch: true } : { ok: false, error: '這則不是待發送，或已經記錄過了' };
+    }
     const rows = await sql`
       UPDATE threads_reply_targets
       SET status = 'replied', reply_permalink = ${params.permalink ?? null}, replied_at = now(), error_message = NULL,
+          reported_threads_username = ${params.threadsUsername ?? null}, account_mismatch = false,
           handoff_detail = '已發送', updated_at = now()
       WHERE id = ${params.targetId}::uuid AND brand_id = ${brandId}::uuid
         AND status IN ('approved', 'sending', 'pending_confirm')

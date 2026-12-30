@@ -524,6 +524,8 @@ export const AGENT_MCP_TOOLS = [
         ok: { type: 'boolean' },
         permalink: { type: 'string' },
         error: { type: 'string' },
+        threads_username: { type: 'string', description: '實際發送這則回覆的 Threads 帳號' },
+        threadsUsername: { type: 'string', description: '跟 threads_username 一樣，擇一填' },
       },
       required: ['ok'],
       additionalProperties: false,
@@ -1299,9 +1301,10 @@ export async function callAgentTool(
       ok: args.ok === true,
       permalink: str(args.permalink, 500) || null,
       error: str(args.error, 500) || null,
+      threadsUsername: str(args.threads_username, 80) || str(args.threadsUsername, 80) || null,
     });
     if (!reported.ok) return { ok: false, brandSlug, payload: { error: reported.error ?? '沒有記錄成功' } };
-    return { ok: true, brandSlug, payload: { summary: args.ok === true ? '已記錄回覆連結和時間' : '已記錄失敗原因' } };
+    return { ok: true, brandSlug, payload: { summary: reported.mismatch ? '帳號不符，已標異常並通知負責人' : args.ok === true ? '已記錄回覆連結和時間' : '已記錄失敗原因', mismatch: Boolean(reported.mismatch) } };
   }
 
   if (name === 'publish_threads_reply') {
@@ -1330,7 +1333,9 @@ export async function callAgentTool(
     if (!claimed.ok) {
       return { ok: false, brandSlug, payload: { error: claimed.error ?? '這則不是待發送，或已經有人在發' } };
     }
-    return { ok: true, brandSlug, payload: { summary: '已領取。請用這個品牌的 Threads 帳號回覆，完成後呼叫 report_threads_reply', targetId, revision } };
+    const { threadsUsernameForBrand } = await import('./reply-limits');
+    const threadsUsername = await threadsUsernameForBrand(env, brandId);
+    return { ok: true, brandSlug, payload: { summary: '已領取。請用這個品牌的 Threads 帳號回覆，完成後呼叫 report_threads_reply', targetId, revision, threadsUsername } };
   }
 
   if (name === 'list_patrol_brands') {
@@ -1828,6 +1833,7 @@ export const PATROL_ORG_TOOL_NAMES = new Set([
   'list_approved_threads_replies',
   'publish_threads_reply',
   'report_threads_reply',
+  'ack_notice',
 ]);
 
 export async function callPatrolOrgTool(
@@ -1843,6 +1849,13 @@ export async function callPatrolOrgTool(
     return { ok: false, brandSlug: null, payload: { error: '海巡金鑰不能呼叫這個工具。' } };
   }
   const sql = getSql(env);
+  if (name === 'ack_notice') {
+    const { ackNotice } = await import('./notice-ack');
+    const noticeId = str(args.noticeId, 40) || str(args.notice_id, 40);
+    const acked = await ackNotice(env, noticeId, { organizationId: principal.organizationId, brandIds: principal.user.brandIds });
+    if (!acked.ok) return { ok: false, brandSlug: null, payload: { error: acked.error ?? '沒有回報成功' } };
+    return { ok: true, brandSlug: null, payload: { summary: acked.already ? '這則通知先前已接手' : '已回報接手', noticeId } };
+  }
   if (name === 'list_patrol_brands') {
     const rows = await sql`
       SELECT b.slug, b.name, coalesce(b.patrol_search_driver, 'agent') AS patrol_search_driver,
@@ -1947,7 +1960,9 @@ export async function callPatrolOrgTool(
     const { claimReplyForPatrol } = await import('./reply-handoff');
     const claimed = await claimReplyForPatrol(env, brandId, targetId, principal.keyId, revision);
     if (!claimed.ok) return { ok: false, brandSlug, payload: { error: claimed.error ?? '無法領取' } };
-    return { ok: true, brandSlug, payload: { summary: '已領取。請用該品牌 Threads 回覆，完成後呼叫 report_threads_reply', targetId, revision } };
+    const { threadsUsernameForBrand } = await import('./reply-limits');
+    const threadsUsername = await threadsUsernameForBrand(env, brandId);
+    return { ok: true, brandSlug, payload: { summary: '已領取。請用該品牌 Threads 回覆，完成後呼叫 report_threads_reply', targetId, revision, threadsUsername } };
   }
 
   if (name === 'report_threads_reply') {
@@ -1957,9 +1972,10 @@ export async function callPatrolOrgTool(
       ok: args.ok === true,
       permalink: str(args.permalink, 500) || null,
       error: str(args.error, 500) || null,
+      threadsUsername: str(args.threads_username, 80) || str(args.threadsUsername, 80) || null,
     });
     if (!reported.ok) return { ok: false, brandSlug, payload: { error: reported.error ?? '沒有記錄成功' } };
-    return { ok: true, brandSlug, payload: { summary: args.ok === true ? '已記錄回覆連結和時間' : '已記錄失敗原因' } };
+    return { ok: true, brandSlug, payload: { summary: reported.mismatch ? '帳號不符，已標異常並通知負責人' : args.ok === true ? '已記錄回覆連結和時間' : '已記錄失敗原因', mismatch: Boolean(reported.mismatch) } };
   }
 
   return { ok: false, brandSlug, payload: { error: '不支援的工具' } };

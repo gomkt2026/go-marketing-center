@@ -359,7 +359,11 @@ async function promotePost(env: Env, item: PendingItem): Promise<{ contentId: st
   const title = item.title || item.body.split('\n')[0].slice(0, 40);
   const scheduledAt = publishAt(item.scheduledAt);
   const variants = Array.isArray(item.payload.variants) ? item.payload.variants as PlatformVariant[] : [];
-  const meta = JSON.stringify({ source: 'approved_flow', pendingId: item.id, clientKey: item.clientKey });
+  const plan = item.payload.plan as { pillar?: string; origin?: string } | undefined;
+  const meta = JSON.stringify({
+    source: 'approved_flow', pendingId: item.id, clientKey: item.clientKey,
+    pillar: plan?.pillar ?? null, planOrigin: plan?.origin ?? null,
+  });
   const media = withPosition(files);
   let firstId = '';
   for (const platform of platforms) {

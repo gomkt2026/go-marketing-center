@@ -50,7 +50,7 @@ export function readWeekStart(value: unknown): string | null {
   return allowed.includes(String(value)) ? String(value) : null;
 }
 
-interface Post { title: string; platform: string; hour: number; views: number }
+interface Post { title: string; platform: string; hour: number; views: number; engagement: number; pillar: string }
 
 /** Go 直接發文和 Buffer 發的一起看，品牌換過發文方式也不會漏。 */
 async function loadPerformance(env: Env, brandId: string): Promise<Post[]> {
@@ -59,34 +59,66 @@ async function loadPerformance(env: Env, brandId: string): Promise<Post[]> {
   const [direct, buffer] = await Promise.all([
     sql`
       SELECT coalesce(nullif(c.title, ''), left(cv.body, 40)) AS title, pj.platform::text AS platform, coalesce(pr.impressions, 0)::int AS views,
+             (coalesce(pr.comments, 0) + coalesce(pr.shares, 0) + coalesce(pr.saves, 0))::int AS engagement,
+             coalesce(nullif(c.generation_prompt_meta->>'pillar', ''), p.payload->'plan'->>'pillar', '未分類') AS pillar,
              extract(hour FROM pj.published_at AT TIME ZONE 'Asia/Taipei')::int AS hour
       FROM publishing_jobs pj
       JOIN contents c ON c.id = pj.content_id
       LEFT JOIN content_versions cv ON cv.id = pj.content_version_id
+      LEFT JOIN pending_confirmations p ON p.id::text = c.generation_prompt_meta->>'pendingId'
       LEFT JOIN LATERAL (
-        SELECT impressions FROM performance_reports WHERE publishing_job_id = pj.id ORDER BY captured_at DESC LIMIT 1
+        SELECT impressions, comments, shares, saves FROM performance_reports WHERE publishing_job_id = pj.id ORDER BY captured_at DESC LIMIT 1
       ) pr ON true
       WHERE c.brand_id = ${brandId}::uuid AND pj.status = 'published'
-        AND pj.platform::text IN ('threads', 'facebook', 'instagram') AND pj.published_at >= now() - interval '45 days'
+        AND pj.platform::text IN ('threads', 'facebook', 'instagram') AND pj.published_at >= now() - interval '28 days'
       ORDER BY pj.published_at DESC LIMIT 120
-    `,
+    `.catch(() => []),
     sql`
       SELECT split_part(q.body, E'\n', 1) AS title, q.platform,
              coalesce((SELECT max(value::numeric) FROM jsonb_each_text(m.metrics)
                        WHERE key IN ('views', 'impressions', 'reach') AND value ~ '^[0-9.]+$'), 0)::int AS views,
+             coalesce((SELECT max(value::numeric) FROM jsonb_each_text(m.metrics)
+                       WHERE key IN ('likes', 'comments', 'shares', 'saves', 'engagements') AND value ~ '^[0-9.]+$'), 0)::int AS engagement,
+             coalesce(nullif(c.generation_prompt_meta->>'pillar', ''), p.payload->'plan'->>'pillar', '未分類') AS pillar,
              extract(hour FROM coalesce(q.published_at, q.scheduled_at) AT TIME ZONE 'Asia/Taipei')::int AS hour
       FROM buffer_publish_queue q
+      LEFT JOIN contents c ON c.id = q.content_id
+      LEFT JOIN pending_confirmations p ON p.id = q.pending_id
       LEFT JOIN LATERAL (
         SELECT metrics FROM buffer_metric_snapshots WHERE queue_id = q.id ORDER BY captured_at DESC LIMIT 1
       ) m ON true
-      WHERE q.brand_id = ${brandId}::uuid AND q.status = 'published' AND q.scheduled_at >= now() - interval '45 days'
+      WHERE q.brand_id = ${brandId}::uuid AND q.status = 'published' AND q.scheduled_at >= now() - interval '28 days'
       ORDER BY q.scheduled_at DESC LIMIT 120
     `.catch(() => []),
   ]);
   return [...direct, ...buffer].map((row) => {
-    const r = row as { title: string | null; platform: string; views: number; hour: number | null };
-    return { title: (r.title ?? '').slice(0, 60), platform: r.platform, views: Number(r.views), hour: Number(r.hour ?? 12) };
+    const r = row as { title: string | null; platform: string; views: number; engagement?: number; pillar?: string; hour: number | null };
+    return {
+      title: (r.title ?? '').slice(0, 60), platform: r.platform, views: Number(r.views),
+      engagement: Number(r.engagement ?? 0), pillar: String(r.pillar ?? '未分類').slice(0, 40), hour: Number(r.hour ?? 12),
+    };
   });
+}
+
+function summarizePillars(posts: Post[]): { lines: string[]; adjust: string } {
+  const groups = new Map<string, Post[]>();
+  for (const post of posts.filter((p) => p.views > 0 || p.engagement > 0)) {
+    groups.set(post.pillar, [...(groups.get(post.pillar) ?? []), post]);
+  }
+  const ranked = [...groups.entries()].map(([pillar, list]) => {
+    const views = list.reduce((n, p) => n + p.views, 0) / list.length;
+    const engagement = list.reduce((n, p) => n + p.engagement, 0) / list.length;
+    return { pillar, n: list.length, views, engagement, score: views + engagement * 8 };
+  }).filter((row) => row.n >= 2).sort((a, b) => b.score - a.score);
+  if (!ranked.length) return { lines: [], adjust: '' };
+  const best = ranked[0];
+  const worst = ranked[ranked.length - 1];
+  const lines = ranked.slice(0, 5).map((row) =>
+    `- ${row.pillar}：${row.n} 篇，平均觀看 ${Math.round(row.views)}、平均互動 ${row.engagement.toFixed(1)}`);
+  const adjust = ranked.length >= 2 && best.pillar !== worst.pillar
+    ? `這週只調整一個變因：效率較好的「${best.pillar}」可多給 1 個名額；效率較弱的「${worst.pillar}」減量或換切角。不要一次改主題、時段和平台。`
+    : '';
+  return { lines, adjust };
 }
 
 function readPerformance(posts: Post[]) {
@@ -157,6 +189,7 @@ export async function generateWeeklyPlan(
   const connected = SOCIAL_PLATFORMS.filter((p) => readiness?.platforms[p].ready);
   const platforms = connected.length ? connected : SOCIAL_PLATFORMS;
   const { best, hours } = readPerformance(posts);
+  const pillarsPerf = summarizePillars(posts);
   const slots = (slotRows as { platform: string; hour_tw: number; slot_kind: string }[])
     .map((s) => `${PLATFORM_LABEL[s.platform] ?? s.platform} ${String(s.hour_tw).padStart(2, '0')}:00（${slotKindLabel(s.slot_kind as PostingSlotKind)}）`);
   const pillars = profile.contentPillars?.length
@@ -188,8 +221,9 @@ export async function generateWeeklyPlan(
             : '- format 只能是 text、image、carousel、video。有步驟或清單用 carousel；要示範動作才用 video，一週最多 2 篇；Instagram 不能用 text。',
           `- 同一品牌兩篇至少隔 2 小時，一天最多 ${dailyCap} 篇，所有平台合計。一篇同時發多個平台算一篇。盡量分散在不同天。`,
           '- 照內容支柱的比例分配。表現好的貼文可以延伸切角，但不能重複主題。',
+          '- 成效只用這個品牌近 4 週的資料。高效率主題可多給名額，低效率主題減量或換切角；一次只調整一個變因，不要照抄舊文。',
           '- 市場情報只有真的跟這個品牌的客人有關才用，不要硬扯。',
-          '- reason 用一句話說為什麼排這篇，要講得出根據，例如哪篇貼文表現好、哪則情報、哪個內容支柱。',
+          '- reason 用一句話說為什麼排這篇，要講得出根據，例如哪類主題近 4 週效率較好、哪篇貼文表現好、哪則情報、哪個內容支柱。',
           '回傳 JSON：{"summary":"一句話說這週策略","items":[{"date":"2026-01-05","time":"12:00","platforms":["threads"],"format":"image","pillar":"內容支柱","topic":"主題，40 字內","hook":"第一句，60 字內","cta":"行動呼籲","reason":"原因"}]}',
         ].join('\n'),
       },
@@ -209,9 +243,11 @@ export async function generateWeeklyPlan(
           `內容支柱：${pillars}`,
           slots.length ? `品牌設定的發文時段：${slots.join('、')}` : `品牌沒有設定時段，可參考：${DEFAULT_HOURS}`,
           hours.length ? `過去觀看較高的時間：${hours.join('；')}` : '',
+          pillarsPerf.lines.length ? `近 4 週各主題效率（只看這個品牌）：\n${pillarsPerf.lines.join('\n')}` : '',
+          pillarsPerf.adjust,
           best.length
-            ? `近 45 天表現最好的（觀看是中位數的幾倍）：\n${best.map((o) => `- ${PLATFORM_LABEL[o.platform]} ${o.multiple.toFixed(1)} 倍：${o.title}`).join('\n')}`
-            : '近 45 天的成效資料不夠，reason 不要宣稱哪篇表現好。',
+            ? `近 4 週表現最好的（觀看是中位數的幾倍）：\n${best.map((o) => `- ${PLATFORM_LABEL[o.platform]} ${o.multiple.toFixed(1)} 倍：${o.title}`).join('\n')}`
+            : '近 4 週的成效資料不夠，reason 不要宣稱哪篇表現好。',
           signals.length ? `最近的市場情報：\n${(signals as { title: string; summary: string }[]).map((s) => `- ${s.title}：${s.summary}`).join('\n')}` : '',
           inWeek.length ? `這一週已經有的，時間要避開：\n${inWeek.slice(0, 30).map((t) => `- ${local(t.at as string)} ${t.platforms.join('、')} ${t.title.slice(0, 40)}`).join('\n')}` : '',
           taken.length ? `已經有或用過的主題，不要重複：${taken.slice(-40).map((t) => t.title.slice(0, 30)).filter(Boolean).join('／')}` : '',

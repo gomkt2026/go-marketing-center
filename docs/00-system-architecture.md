@@ -1,10 +1,13 @@
 # 00. GO 行銷中心現況整體架構
 
+> **本文件已由 2026-12-30 版取代。** 請改讀 [go-architecture-for-muse.md](go-architecture-for-muse.md)。  
+> 本篇停在 2026-12-24，其中「工作台」「審核固定 Grokbot」「migration 到 082」已過期。若與新文件或程式衝突，以新文件與程式為準。
+
 > 本文件描述**目前程式與部署真正在跑的系統**。  
 > 早期設計見 [01-principles.md](01-principles.md) 至 [09-api-roadmap.md](09-api-roadmap.md)；操作與維運見 [10-user-manual.md](10-user-manual.md)、[11-ops-manual.md](11-ops-manual.md)。  
 > 若舊文件與本篇衝突，以本篇與程式為準。
 
-更新日期：2026-12-24
+更新日期：2026-12-24（已過期）
 
 ---
 

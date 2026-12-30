@@ -17,6 +17,8 @@ import { processBrandReplyRound } from '../../../functions/_shared/threads-reply
 import { dispatchDueMusePatrols, ensureMusePatrolSchema } from '../../../functions/_shared/threads-muse-replies';
 import { dispatchPendingReviews } from '../../../functions/_shared/review-flow';
 import { retryBotNotices } from '../../../functions/_shared/bot-notify';
+import { processNoticeAcks } from '../../../functions/_shared/notice-ack';
+import { escalateStuckWork } from '../../../functions/_shared/work-escalation';
 import {
   dispatchDueApprovedReplies,
   expireOldApprovedReplies,
@@ -330,6 +332,11 @@ async function planDispatch(env: Env): Promise<void> {
   } catch (e) {
     console.error('[notice] 重送通知失敗', e);
   }
+  try {
+    await processNoticeAcks(env);
+  } catch (e) {
+    console.error('[notice] 回條逾時處理失敗', e);
+  }
 }
 
 /** 每小時：發布前的整理、海巡、審核提醒。凌晨 2 到 6 點不回覆貼文。 */
@@ -381,6 +388,11 @@ async function halfHourlyDispatch(env: Env): Promise<void> {
   await refreshXTokens(env);
   await requeueRecentFailedThreads(env);
   await notifyPendingReviewDigest(env);
+  try {
+    await escalateStuckWork(env);
+  } catch (e) {
+    console.error('[escalate] 卡住工作升級失敗', e);
+  }
   await runBrandJobs(env, jobs);
 }
 

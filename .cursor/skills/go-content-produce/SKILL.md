@@ -16,12 +16,13 @@ description: 通用內容製作 Skill：收到 Go 的製作通知後，用組織
 
 第一次接上時：呼叫 `ping_go` 並帶 `assignee_id`，再呼叫 `list_brands` 並帶 `assignee_id`。
 
-## 收到任何通知，先做這四步
+## 收到任何通知，先做這五步
 
-1. 看通知的 `event`、`organization`、`brand`、`assigneeId`。`event` 是 `test` 就回報收到，**不製作任何內容**，到此結束。
-2. 用 `list_brands` 核對組織和品牌。品牌清單由 Go 提供，會隨時增加，不要自己記一份。
-3. 用 `get_brand_context` 帶通知裡的 `brand`，讀這個品牌的語氣、受眾和禁忌。
-4. 之後每次呼叫都帶同一個 `brand`，領取和交稿都帶 `assignee_id`（填通知裡的 `assigneeId`）。
+1. 立刻呼叫 `ack_notice`，帶通知裡的 `noticeId`，表示已接手。
+2. 看通知的 `event`、`organization`、`brand`、`assigneeId`。`event` 是 `test` 就回報收到，**不製作任何內容**，到此結束。
+3. 用 `list_brands` 核對組織和品牌。品牌清單由 Go 提供，會隨時增加，不要自己記一份。
+4. 用 `get_brand_context` 帶通知裡的 `brand`，讀這個品牌的語氣、受眾和禁忌。
+5. 之後每次呼叫都帶同一個 `brand`，領取和交稿都帶 `assignee_id`（填通知裡的 `assigneeId`）。
 
 以下情況直接停止，不要硬做：
 - 組織、品牌或工作編號跟通知不一致

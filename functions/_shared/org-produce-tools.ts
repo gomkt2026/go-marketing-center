@@ -27,7 +27,22 @@ const NEEDS_ASSIGNEE = new Set([
   'claim_schedule_item', 'release_schedule_item', 'submit_pending_post', 'replace_pending_post', 'attach_post_media', 'attach_post_image',
   'claim_task', 'report_progress', 'report_asset', 'report_message',
 ]);
-const NO_BRAND = new Set(['ping_go', 'list_brands', 'list_tasks']);
+const NO_BRAND = new Set(['ping_go', 'list_brands', 'list_tasks', 'ack_notice']);
+
+const ACK_TOOL: Tool = {
+  name: 'ack_notice',
+  description: '收到 Go 通知後立刻回報接手。帶通知裡的 noticeId。',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      noticeId: { type: 'string', description: '通知裡的 noticeId' },
+      notice_id: { type: 'string', description: '跟 noticeId 一樣，擇一填' },
+      organization: { type: 'string', description: '組織代碼，用通知裡的 organization' },
+      brand: { type: 'string', description: '品牌 slug，用通知裡的 brand' },
+    },
+    additionalProperties: false,
+  },
+};
 
 const REVIEW_TOOLS = [
   'list_brands', 'get_brand_context', 'get_schedule', 'get_performance', 'get_portfolio',
@@ -53,11 +68,12 @@ function withFields(tool: Tool, fields: Record<string, unknown>, required: strin
 const find = (list: readonly unknown[], name: string) => (list as Tool[]).find((tool) => tool.name === name) as Tool;
 
 const PRODUCE_TOOLS: Tool[] = [
+  ACK_TOOL,
   ...FROM_AGENT.map((name) => find(AGENT_MCP_TOOLS, name)), ...FROM_MCP.map((name) => find(MCP_TOOLS, name)),
-].map((tool) => withFields(tool, { ...EXTRA, ...ASSIGNEE }, NEEDS_ASSIGNEE.has(tool.name) ? ['assignee_id'] : []));
+].map((tool) => tool.name === 'ack_notice' ? tool : withFields(tool, { ...EXTRA, ...ASSIGNEE }, NEEDS_ASSIGNEE.has(tool.name) ? ['assignee_id'] : []));
 const PING = withFields(find(AGENT_MCP_TOOLS, 'ping_go'), EXTRA);
-const REVIEW_LIST: Tool[] = [PING, ...REVIEW_TOOLS.map((name) => withFields(find(MCP_TOOLS, name), EXTRA))];
-const PATROL_LIST: Tool[] = [PING, ...[...PATROL_ORG_TOOL_NAMES].map((name) => withFields(find(AGENT_MCP_TOOLS, name), EXTRA))];
+const REVIEW_LIST: Tool[] = [PING, ACK_TOOL, ...REVIEW_TOOLS.map((name) => withFields(find(MCP_TOOLS, name), EXTRA))];
+const PATROL_LIST: Tool[] = [PING, ACK_TOOL, ...[...PATROL_ORG_TOOL_NAMES].filter((name) => name !== 'ack_notice').map((name) => withFields(find(AGENT_MCP_TOOLS, name), EXTRA))];
 
 /** 還沒轉換的組織，審核金鑰先照原本能用的範圍，避免現有流程中斷。 */
 async function orgRow(env: Env, organizationId: string) {
@@ -72,7 +88,7 @@ export async function orgToolList(env: Env, principal: McpPrincipal): Promise<To
   if (principal.keyRole === 'produce') return PRODUCE_TOOLS;
   if (principal.keyRole === 'patrol') return PATROL_LIST;
   const org = principal.organizationId ? await orgRow(env, principal.organizationId) : undefined;
-  return org?.status === 'legacy' ? [PING, ...(MCP_TOOLS as unknown as Tool[])] : REVIEW_LIST;
+  return org?.status === 'legacy' ? [PING, ACK_TOOL, ...(MCP_TOOLS as unknown as Tool[])] : REVIEW_LIST;
 }
 
 const str = (value: unknown, max = 2000) => (typeof value === 'string' ? value.trim().slice(0, max) : '');
@@ -100,12 +116,33 @@ export async function callOrgTool(
   if (name === 'ping_go') {
     await getSql(env)`UPDATE mcp_api_keys SET ping_at = now() WHERE id = ${principal.keyId}::uuid`;
   }
+  if (name === 'ack_notice') {
+    const { ackNotice } = await import('./notice-ack');
+    const noticeId = str(raw.noticeId, 40) || str(raw.notice_id, 40);
+    const acked = await ackNotice(env, noticeId, { organizationId: org.id, brandIds: principal.user.brandIds });
+    if (!acked.ok) return no(acked.error ?? '沒有回報成功');
+    return { ok: true, brandSlug: brandSlug || null, payload: { summary: acked.already ? '這則通知先前已接手' : '已回報接手', noticeId } };
+  }
   if (principal.keyRole !== 'produce') {
     if (name === 'ping_go') {
       return { ok: true, brandSlug: null, payload: { summary: `已連上 Go：${org.name}（${principal.keyRole === 'review' ? '審核' : '海巡'}）`, organization: { slug: org.slug, name: org.name } } };
     }
-    if (principal.keyRole === 'patrol') return callPatrolOrgTool(env, principal, name, args);
-    return callMcpTool(env, principal.user, principal.keyId, name, args, origin);
+    if (principal.keyRole === 'patrol') {
+      const outcome = await callPatrolOrgTool(env, principal, name, args);
+      if (outcome.ok) {
+        const brandId = brandSlug ? principal.user.brandIds[principal.user.brandSlugs.indexOf(brandSlug)] : null;
+        const { touchNoticeFromTool } = await import('./notice-ack');
+        await touchNoticeFromTool(env, brandId ?? null, name, args);
+      }
+      return outcome;
+    }
+    const reviewed = await callMcpTool(env, principal.user, principal.keyId, name, args, origin);
+    if (reviewed.ok) {
+      const brandId = brandSlug ? principal.user.brandIds[principal.user.brandSlugs.indexOf(brandSlug)] : null;
+      const { touchNoticeFromTool } = await import('./notice-ack');
+      await touchNoticeFromTool(env, brandId ?? null, name, args);
+    }
+    return reviewed;
   }
 
   // ---- 以下是共用製作連線 ----
@@ -170,9 +207,21 @@ export async function callOrgTool(
         const reason = stopped();
         if (reason) return no(reason, brandSlug);
       }
-      return { ...await callPlanTool(env, brand, `bot:${assignee!.id}`, name, args, assignee!.id), brandSlug };
+      const claimed = { ...await callPlanTool(env, brand, `bot:${assignee!.id}`, name, args, assignee!.id), brandSlug };
+      if (claimed.ok) {
+        const { touchNoticeFromTool } = await import('./notice-ack');
+        await touchNoticeFromTool(env, brandId, name, args);
+      }
+      return claimed;
     }
-    case 'submit_pending_post': return { ...await submit(env, ai, brand, args, assignee!, stopped), brandSlug };
+    case 'submit_pending_post': {
+      const submitted = { ...await submit(env, ai, brand, args, assignee!, stopped), brandSlug };
+      if (submitted.ok) {
+        const { touchNoticeFromTool } = await import('./notice-ack');
+        await touchNoticeFromTool(env, brandId, name, args);
+      }
+      return submitted;
+    }
     case 'replace_pending_post': {
       const postId = str(args.post_id, 40);
       const rows = UUID_RE.test(postId) ? await getSql(env)`
@@ -202,8 +251,14 @@ export async function callOrgTool(
       if (!mine.length) return no('只能把素材補到你領取的任務那篇，而且還沒核准。請帶任務 brief 裡的 content_id', brandSlug);
       return callMcpTool(env, principal.user, principal.keyId, name, args, origin);
     }
-    case 'claim_task': case 'report_progress': case 'report_asset': case 'report_message':
-      return { ...await orgTask(env, brand, principal.keyId, name, args, assignee!, stopped), brandSlug };
+    case 'claim_task': case 'report_progress': case 'report_asset': case 'report_message': {
+      const tasked = { ...await orgTask(env, brand, principal.keyId, name, args, assignee!, stopped), brandSlug };
+      if (tasked.ok) {
+        const { touchNoticeFromTool } = await import('./notice-ack');
+        await touchNoticeFromTool(env, brandId, name, args);
+      }
+      return tasked;
+    }
     case 'list_pending_posts': {
       const { listPendingPosts } = await import('./review-publish-tools');
       const wanted = str(args.status, 20);
@@ -211,8 +266,14 @@ export async function callOrgTool(
       if (!('items' in listed)) return no(String(listed.error), brandSlug);
       return { ok: true, brandSlug, payload: { items: assignee ? listed.items.filter((item) => item.assignee_id === assignee.id) : listed.items } };
     }
-    default:
-      return callMcpTool(env, principal.user, principal.keyId, name, args, origin);
+    default: {
+      const produced = await callMcpTool(env, principal.user, principal.keyId, name, args, origin);
+      if (produced.ok) {
+        const { touchNoticeFromTool } = await import('./notice-ack');
+        await touchNoticeFromTool(env, brandId, name, args);
+      }
+      return produced;
+    }
   }
 }
 

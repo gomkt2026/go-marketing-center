@@ -92,6 +92,8 @@ export function PatrolSettingsCard({ slug }: { slug: string }) {
             <li><div>關鍵字</div><span>{(data.patrolKeywords ?? []).join('、') || '還沒設定'}</span></li>
             <li><div>誰搜尋</div><span>{data.patrolSearchDriver === 'go' ? 'Go' : '海巡 AI'}</span></li>
             <li><div>回覆上限</div><span>每小時 {data.replyHourlyCap} 則・每天 {data.replyDailyCap} 則</span></li>
+            <li><div>今日已發</div><span>{data.usedToday ?? 0}／{data.dailyLimit ?? data.replyDailyCap} 則</span></li>
+            <li><div>下一則可發</div><span>{data.nextAt ? new Date(data.nextAt).toLocaleString('zh-TW') : '停止發送'}{data.hint ? `・${data.hint}` : ''}</span></li>
           </ul>
           {!data.canPatrol && <p className="muted">關閉時不會搜尋，也不會送出回覆。</p>}
         </>

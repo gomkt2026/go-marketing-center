@@ -69,6 +69,11 @@ export async function ensureBotNoticeSchema(env: Env): Promise<void> {
   `;
   await sql`ALTER TABLE bot_notices DROP CONSTRAINT IF EXISTS bot_notices_kind_check`;
   await sql`ALTER TABLE bot_notices ADD CONSTRAINT bot_notices_kind_check CHECK (kind IN ('produce', 'review', 'patrol', 'video_produce', 'task'))`;
+  await sql`ALTER TABLE bot_notices ADD COLUMN IF NOT EXISTS acked_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE bot_notices ADD COLUMN IF NOT EXISTS ack_deadline_at TIMESTAMPTZ`;
+  await sql`ALTER TABLE bot_notices ADD COLUMN IF NOT EXISTS work_status TEXT`;
+  await sql`ALTER TABLE bot_notices ADD COLUMN IF NOT EXISTS ack_retry_count INT NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE bot_notices ADD COLUMN IF NOT EXISTS completed_at TIMESTAMPTZ`;
   await ensureOrgAiSchema(env);
   schemaReady = true;
 }
@@ -247,9 +252,11 @@ async function postWebhook(url: string, auth: string, payload: Record<string, un
       body: JSON.stringify(payload),
     });
     if (res.ok) return null;
-    return `對方回 ${res.status}`;
+    const { humanizeError } = await import('./notice-copy');
+    return humanizeError(`對方回 ${res.status}`);
   } catch (e) {
-    return e instanceof Error ? e.message : '連不上';
+    const { humanizeError } = await import('./notice-copy');
+    return humanizeError(e instanceof Error ? e.message : '連不上');
   }
 }
 
@@ -345,6 +352,7 @@ function fullPayload(ai: BrandAi, notice: NoticeRow, dest?: BotDestination): Rec
     brandName: ai.brandName,
     noticeId: notice.id,
     ...(making && dest?.botId ? { assigneeId: dest.botId, assigneeName: dest.botName } : {}),
+    ackHint: '收到後請立刻呼叫 ack_notice，帶這則 noticeId，表示已接手。',
   };
 }
 
@@ -419,6 +427,8 @@ export async function deliver(env: Env, noticeId: string): Promise<void> {
           recipient_bot_id = coalesce(${dest?.botId ?? null}::uuid, recipient_bot_id), recipient_name = coalesce(${dest?.botName ?? null}, recipient_name)
       WHERE id = ${notice.id}::uuid
     `;
+    const { markNoticeAckDeadline } = await import('./notice-ack');
+    await markNoticeAckDeadline(env, notice.id, notice.channel, notice.payload.event);
     if (notice.entity_id && notice.channel !== 'line') {
       await sql`
         UPDATE bot_notices
@@ -433,9 +443,11 @@ export async function deliver(env: Env, noticeId: string): Promise<void> {
     return;
   }
   const waitMin = Math.min(60, 2 ** Math.min(notice.attempts, 5));
+  const { humanizeError } = await import('./notice-copy');
+  const shown = humanizeError(error).slice(0, 300);
   await sql`
     UPDATE bot_notices
-    SET status = 'failed', last_error = ${error.slice(0, 300)}, sending_at = NULL,
+    SET status = 'failed', last_error = ${shown}, sending_at = NULL,
         next_retry_at = now() + make_interval(mins => ${waitMin}::int), updated_at = now()
     WHERE id = ${notice.id}::uuid AND status <> 'sent'
   `;
@@ -830,28 +842,44 @@ export async function reviewNoticeStates(env: Env, brandId: string, ids: string[
   if (!ids.length) return {};
   await ensureBotNoticeSchema(env);
   const rows = await getSql(env)`
-    SELECT DISTINCT ON (n.entity_id) n.id, n.entity_id, n.status, n.channel, coalesce(n.recipient_name, CASE WHEN n.channel = 'line' THEN u.display_name END) AS name, n.last_error, coalesce(n.sent_at, n.updated_at) AS at
+    SELECT DISTINCT ON (n.entity_id) n.id, n.entity_id, n.status, n.channel, coalesce(n.recipient_name, CASE WHEN n.channel = 'line' THEN u.display_name END) AS name, n.last_error, coalesce(n.sent_at, n.updated_at) AS at, n.acked_at, n.work_status
     FROM bot_notices n LEFT JOIN users u ON u.id = n.recipient_user_id
     WHERE n.brand_id = ${brandId}::uuid AND n.entity_id = ANY(${ids}::uuid[]) AND n.kind = 'review' AND n.payload->>'event' IN ('review_draft', 'video_review')
       AND (n.channel <> 'line' OR n.version_key LIKE '%@line:primary')
     ORDER BY n.entity_id, n.created_at DESC
   `;
   return Object.fromEntries((rows as Array<Record<string, unknown>>).map((row) => [String(row.entity_id), {
-    id: String(row.id), status: String(row.status), channel: String(row.channel ?? 'bot'), to: (row.name as string | null) ?? null,
-    error: row.status === 'sent' ? null : (row.last_error as string | null) ?? null, at: row.at ? String(row.at) : null,
+    id: String(row.id), status: String(row.work_status === 'unanswered' ? 'unanswered' : row.acked_at && row.status === 'sent' ? 'acknowledged' : row.status),
+    channel: String(row.channel ?? 'bot'), to: (row.name as string | null) ?? null,
+    error: row.status === 'sent' && row.work_status !== 'unanswered' ? null : (row.last_error as string | null) ?? null, at: row.at ? String(row.at) : null,
   }]));
 }
 
 export async function listBotNoticesForBrand(env: Env, brandId: string, limit = 40) {
   await ensureBotNoticeSchema(env);
   const rows = await getSql(env)`
-    SELECT id, kind, entity_id, version_key, status, last_error, attempts, sent_at, created_at, updated_at, payload, channel, recipient_name
+    SELECT id, kind, entity_id, version_key, status, last_error, attempts, sent_at, created_at, updated_at, payload, channel, recipient_name,
+           acked_at, ack_deadline_at, work_status, ack_retry_count, completed_at
     FROM bot_notices
     WHERE brand_id = ${brandId}::uuid
     ORDER BY created_at DESC
     LIMIT ${limit}
   `;
   return rows as Array<Record<string, unknown>>;
+}
+
+/** 回條逾時或卡住升級：已送出的通知用原 noticeId 再叫醒一次。 */
+export async function redeliverSentNotice(env: Env, noticeId: string): Promise<void> {
+  await ensureBotNoticeSchema(env);
+  const sql = getSql(env);
+  const rows = await sql`SELECT * FROM bot_notices WHERE id = ${noticeId}::uuid AND status = 'sent' AND channel <> 'line' LIMIT 1`;
+  const notice = rows[0] as NoticeRow | undefined;
+  if (!notice) return;
+  const ai = await resolveBrandAi(env, notice.brand_id);
+  if (!ai) return;
+  const target = await targetFor(env, ai, notice.kind, { entityId: notice.entity_id, payload: notice.payload, botId: notice.recipient_bot_id });
+  if ('error' in target) return;
+  await postWebhook(target.dest.url, target.dest.auth, { ...fullPayload(ai, notice, target.dest), retry: true });
 }
 
 export async function notifyReplyReview(env: Env, brandId: string, reply: {
@@ -913,7 +941,7 @@ export async function notifyPatrolReplySend(env: Env, brandId: string, reply: {
         replyText: reply.replyText,
         retry: Boolean(reply.forceNew),
         noticeKey: versionKey,
-        instruction: `${title}。${reply.forceNew ? '這是重試通知。' : ''}請用這個品牌的 Threads 帳號回覆原文，不要改內容。完成後 report_threads_reply，帶 reply_id、連結與時間；失敗寫原因。同一則只發一次。`,
+        instruction: `${title}。${reply.forceNew ? '這是重試通知。' : ''}請用這個品牌的 Threads 帳號${threadsUsername ? ` @${threadsUsername.replace(/^@/, '')}` : ''} 回覆原文，不要改內容。完成後 report_threads_reply，帶 reply_id、連結、時間，以及實際發送的 threads_username；失敗寫原因。同一則只發一次。`,
       })}::jsonb)
     ON CONFLICT (kind, entity_id, version_key) DO NOTHING
     RETURNING id
@@ -1183,7 +1211,18 @@ export async function resendBotNotice(env: Env, noticeId: string, brandId: strin
     WHERE id = ${noticeId}::uuid AND brand_id = ${brandId}::uuid AND status IN ('pending', 'failed')
     RETURNING id
   `;
-  if (!rows.length) return { ok: true };
+  if (!rows.length) {
+    if (notice.status === 'sent') {
+      await getSql(env)`
+        UPDATE bot_notices SET acked_at = NULL, work_status = 'waiting', ack_retry_count = 0,
+          ack_deadline_at = now() + interval '10 minutes', last_error = NULL, updated_at = now()
+        WHERE id = ${noticeId}::uuid
+      `;
+      await redeliverSentNotice(env, noticeId);
+      return { ok: true };
+    }
+    return { ok: true };
+  }
   await deliver(env, noticeId);
   const check = await getSql(env)`SELECT status, last_error FROM bot_notices WHERE id = ${noticeId}::uuid`;
   const after = check[0] as { status?: string; last_error?: string | null } | undefined;

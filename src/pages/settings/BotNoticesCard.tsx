@@ -15,13 +15,27 @@ type NoticeRow = {
   entityId: string | null;
   channel?: string | null;
   recipientName?: string | null;
+  ackedAt?: string | null;
+  workStatus?: string | null;
 };
 
 const KIND: Record<string, string> = {
   review: '待審', produce: '行程製作', video_produce: '影片製作', task: '任務', content_revise: '稿件修改', video_revise: '影片修改', publish_result: '發布結果',
   publish_failed: '發布失敗', patrol: '海巡', social_inbox: '留言', reply: '回覆', reply_review: '回覆待審', budget: '費用提醒', podcast: 'Podcast', account_paused: '帳號暫停', test: '測試',
 };
-const STATUS: Record<string, string> = { pending: '等待送出', sent: '已送達', failed: '沒送到', cancelled: '已取消' };
+const STATUS: Record<string, string> = { pending: '等待送出', sent: '已送出', failed: '沒送到', cancelled: '已取消', acknowledged: 'AI 已接手', unanswered: '未回應', done: '已完成' };
+
+function noticeLabel(n: NoticeRow): string {
+  if (n.status === 'pending') return STATUS.pending;
+  if (n.status === 'failed') return STATUS.failed;
+  if (n.status === 'cancelled') return STATUS.cancelled;
+  if (n.channel === 'line') return '已送出';
+  if (n.workStatus === 'done') return STATUS.done;
+  if (n.workStatus === 'failed') return '處理失敗';
+  if (n.workStatus === 'unanswered') return STATUS.unanswered;
+  if (n.ackedAt || n.workStatus === 'acknowledged') return STATUS.acknowledged;
+  return STATUS.sent;
+}
 
 type MissedPlan = {
   id: string; title: string | null; scheduledAt: string | null; status: string; revision: number;
@@ -102,11 +116,11 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
             <li key={n.id}>
               <div>
                 {KIND[n.kind] ?? '其他通知'}{n.recipientName ? ` → ${n.recipientName}` : ''}{n.channel === 'line' ? '（LINE）' : ''}
-                <small>{new Date(n.sentAt ?? n.createdAt).toLocaleString('zh-TW')}{n.lastError && n.status !== 'sent' ? `・${n.lastError}` : ''}</small>
+                <small>{new Date(n.sentAt ?? n.createdAt).toLocaleString('zh-TW')}{n.ackedAt ? `・接手 ${new Date(n.ackedAt).toLocaleString('zh-TW')}` : ''}{n.lastError && (n.status !== 'sent' || n.workStatus === 'unanswered') ? `・${n.lastError}` : ''}</small>
               </div>
               <div className="review-buttons" style={{ alignItems: 'center' }}>
-                <Badge tone={n.status === 'sent' ? 'success' : n.status === 'failed' ? 'danger' : 'default'}>{STATUS[n.status] ?? n.status}</Badge>
-                {canManage && (n.status === 'failed' || n.status === 'pending') && <Button variant="ghost" disabled={busyId === n.id} onClick={() => void resend(n.id)}>重送</Button>}
+                <Badge tone={n.workStatus === 'unanswered' || n.status === 'failed' ? 'danger' : n.ackedAt || n.status === 'sent' ? 'success' : 'default'}>{noticeLabel(n)}</Badge>
+                {canManage && (n.status === 'failed' || n.status === 'pending' || n.workStatus === 'unanswered') && <Button variant="ghost" disabled={busyId === n.id} onClick={() => void resend(n.id)}>重送</Button>}
               </div>
             </li>
           ))}

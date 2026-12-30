@@ -203,6 +203,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     patrolDailyCount,
     patrolKeywords,
     patrolSearchDriver,
+    ...(await (await import('../../../_shared/reply-send-guards')).patrolSendWindow(context.env, brand.id)),
   });
 };
 

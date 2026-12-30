@@ -29,7 +29,7 @@ const VIEWS: { id: View; label: string }[] = [
   { id: 'archived', label: '已封存' },
 ];
 const EMPTY: Record<View, string> = {
-  review: '目前沒有待審的稿。有新稿時會出現在這裡。',
+  review: '目前沒有待審。',
   approved: '還沒有已核准的稿。',
   archived: '沒有封存的稿。',
 };
@@ -95,6 +95,7 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
   const detailRef = useRef<HTMLDivElement>(null);
 
   const { data, error, loading, reload, reloadQuiet } = useAsyncData(() => loadItems(slug, view), [slug, view]);
+  const workspaceQuery = useAsyncData(() => api.brandWorkspace(slug), [slug]);
 
   const items = useMemo(() => (data?.items ?? []).filter((item) => (
     (filter === 'all' || kindOf(item) === filter)
@@ -265,7 +266,13 @@ function ReviewBoard({ slug, brandName, hasIngestKey }: { slug: string; brandNam
                 ))}
                 {!items.length && (
                   <Card>
-                    <p style={{ fontSize: 14 }}>{data.items.length ? '沒有符合篩選的稿。' : EMPTY[view]}</p>
+                    <p style={{ fontSize: 14 }}>
+                      {data.items.length
+                        ? '沒有符合篩選的稿。'
+                        : view === 'review'
+                          ? `目前沒有待審。行程表有 ${workspaceQuery.data?.actionSummary?.suggested ?? 0} 則建議待採用、${workspaceQuery.data?.actionSummary?.producing ?? 0} 件製作中。`
+                          : EMPTY[view]}
+                    </p>
                   </Card>
                 )}
               </div>

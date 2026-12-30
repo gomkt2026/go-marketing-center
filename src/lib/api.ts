@@ -1072,6 +1072,10 @@ export const api = {
       patrolDailyCount?: number;
       patrolKeywords?: string[];
       patrolSearchDriver?: 'go' | 'agent';
+      usedToday?: number;
+      dailyLimit?: number;
+      nextAt?: string | null;
+      hint?: string;
       blockReason: string | null;
       searchHits?: import('@/types').ThreadsKeywordHit[];
       scanKeywords?: string[];

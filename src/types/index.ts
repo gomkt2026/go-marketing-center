@@ -175,6 +175,15 @@ export interface BrandWorkspacePayload {
     nextSlot: { platform: string; hourTw: number; slotKind: string } | null;
   };
   /** content：Go 的稿；submitted：送審的稿；video：剪好的影片成品 */
+  actionSummary?: {
+    suggested: number;
+    producing: number;
+    producingOldestAt: string | null;
+    pending: number;
+    patrolQueued: number;
+    patrolToday: number;
+    unansweredNotices: number;
+  };
   pendingItems: Array<{ id: string; title: string | null; source: 'content' | 'submitted' | 'video'; platforms: string[] }>;
   upcomingItems?: Array<{ id: string; title: string | null; platform: string; channel: 'go' | 'buffer'; scheduledAt: string | null }>;
   failedItems: Array<{ id: string; title: string | null; platform: string; channel?: 'go' | 'buffer'; scheduledAt: string | null; lastLogDetail: string | null }>;

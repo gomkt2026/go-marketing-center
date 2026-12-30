@@ -11,6 +11,7 @@ import { slotAtToday } from '../../../_shared/threads-slots';
 import { ensurePendingSchema } from '../../../_shared/pending-flow';
 import { ensureBufferSchema } from '../../../_shared/buffer-schema';
 import { FINISHED_KIND } from '../../../_shared/video-outputs';
+import { ensureBotNoticeSchema } from '../../../_shared/bot-notify';
 
 const PLATFORM_LABEL: Record<string, string> = {
   facebook: 'Facebook', instagram: 'Instagram', threads: 'Threads', x: 'X',
@@ -54,7 +55,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const brandId = brand.id;
 
   // 一次 roundtrip 打包儀表板，避免 13 條 Neon HTTP 串成數十秒
-  await Promise.all([ensureBufferSchema(context.env), ensurePendingSchema(context.env)]);
+  await Promise.all([ensureBufferSchema(context.env), ensurePendingSchema(context.env), ensureBotNoticeSchema(context.env)]);
   const [bundleRows, slots, coverages, flowRows] = await Promise.all([
     sql`
       SELECT
@@ -154,7 +155,26 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
           WHERE brand_id = ${brandId}::uuid
           ORDER BY happened_on DESC
           LIMIT 20
-        ) x) AS histories
+        ) x) AS histories,
+        (SELECT count(*)::int FROM pending_confirmations
+          WHERE brand_id = ${brandId}::uuid AND status = 'revise'
+            AND payload->'plan'->>'stage' = 'suggested'
+            AND (expires_at IS NULL OR expires_at > now())) AS suggested_count,
+        (SELECT json_build_object(
+            'count', count(*)::int,
+            'oldestAt', min(coalesce((payload->'plan'->>'claimedAt')::timestamptz, updated_at))
+          ) FROM pending_confirmations
+          WHERE brand_id = ${brandId}::uuid AND status = 'revise'
+            AND payload->'plan'->>'stage' IN ('assigned', 'working')
+            AND (expires_at IS NULL OR expires_at > now())) AS producing,
+        (SELECT count(*)::int FROM threads_reply_targets
+          WHERE brand_id = ${brandId}::uuid AND status IN ('approved', 'sending')) AS patrol_queued,
+        (SELECT count(*)::int FROM threads_reply_targets
+          WHERE brand_id = ${brandId}::uuid AND status = 'replied'
+            AND replied_at >= date_trunc('day', now() AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei'
+            AND replied_at < date_trunc('day', now() AT TIME ZONE 'Asia/Taipei') AT TIME ZONE 'Asia/Taipei' + interval '1 day') AS patrol_today,
+        (SELECT count(*)::int FROM bot_notices
+          WHERE brand_id = ${brandId}::uuid AND work_status = 'unanswered' AND acked_at IS NULL) AS unanswered_notices
     `,
     listBrandPostingSlots(context.env, brandId),
     sql`SELECT * FROM press_coverages WHERE brand_id = ${brandId}::uuid AND status IN ('published', 'syndicated') ORDER BY published_on DESC NULLS LAST LIMIT 3`.catch(() => []),
@@ -297,6 +317,15 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
         .map((s) => ({ ...s, at: slotAtToday(s.hourTw) }))
         .filter((s) => s.at.getTime() > Date.now())
         .sort((a, b) => a.at.getTime() - b.at.getTime())[0] ?? null,
+    },
+    actionSummary: {
+      suggested: Number(bundle.suggested_count ?? 0),
+      producing: Number(asObj<{ count?: number }>(bundle.producing, { count: 0 }).count ?? 0),
+      producingOldestAt: asObj<{ oldestAt?: string | null }>(bundle.producing, {}).oldestAt ?? null,
+      pending: pendingCount,
+      patrolQueued: Number(bundle.patrol_queued ?? 0),
+      patrolToday: Number(bundle.patrol_today ?? 0),
+      unansweredNotices: Number(bundle.unanswered_notices ?? 0),
     },
     pendingItems: pendingAll.items.map(({ id, title, source, platforms }) => ({ id, title, source, platforms })),
     upcomingItems: flowItems('upcoming'),

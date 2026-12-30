@@ -83,7 +83,7 @@ export function BrandWorkspace() {
     <div>
       <PageHeader
         title={`${brand.name} 總覽`}
-        subtitle="先看待審、即將發布和發布失敗的內容。"
+        subtitle="先看下一步：建議、製作、待審和海巡。"
         actions={connection && (
           <Link to={`/${brand.slug}/brand-settings`} style={{ textDecoration: 'none' }}>
             <Badge tone={connection.state === 'connected' ? 'primary' : CONNECTION_LABEL[connection.state].tone}>
@@ -92,6 +92,21 @@ export function BrandWorkspace() {
           </Link>
         )}
       />
+
+      <div className="action-strip">
+        <Link to={`/${brand.slug}/schedule`}>{data.actionSummary?.suggested ?? 0} 則建議待採用</Link>
+        <Link to={`/${brand.slug}/schedule`}>
+          {data.actionSummary?.producing ?? 0} 件製作中
+          {data.actionSummary?.producingOldestAt ? `・最久 ${Math.max(1, Math.round((Date.now() - Date.parse(data.actionSummary.producingOldestAt)) / 3600_000))} 小時` : ''}
+        </Link>
+        <Link to={`/${brand.slug}/contents`}>{stats.pendingContents} 件待審</Link>
+        <Link to={`/${brand.slug}/contents?queue=patrol`}>
+          {data.actionSummary?.patrolQueued ?? 0} 則海巡待發・今日已發 {data.actionSummary?.patrolToday ?? 0}
+        </Link>
+        {(data.actionSummary?.unansweredNotices ?? 0) > 0 && (
+          <Link to={`/${brand.slug}/ai-connect`}>{data.actionSummary?.unansweredNotices} 則通知未回應</Link>
+        )}
+      </div>
 
       <div className="grid-3 stat-links">
         <Link to={`/${brand.slug}/contents`}>
@@ -116,7 +131,11 @@ export function BrandWorkspace() {
             <small>{item.kind}</small>
           </Link>
         ))}
-        {pendingItems.length === 0 && <p style={{ fontSize: 14 }}>目前沒有待審內容。</p>}
+        {pendingItems.length === 0 && (
+          <p style={{ fontSize: 14 }}>
+            目前沒有待審。行程表有 {data.actionSummary?.suggested ?? 0} 則建議待採用、{data.actionSummary?.producing ?? 0} 件製作中。
+          </p>
+        )}
       </Card>
 
       <div className="grid-2" style={{ gap: 16, marginBottom: 24 }}>

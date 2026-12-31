@@ -17,6 +17,7 @@ type NoticeRow = {
   recipientName?: string | null;
   ackedAt?: string | null;
   workStatus?: string | null;
+  payload?: { event?: string } | null;
 };
 
 const KIND: Record<string, string> = {
@@ -115,7 +116,7 @@ export function BotNoticesCard({ slug, canManage }: { slug: string; canManage: b
           {notices.slice(0, all ? undefined : 8).map((n) => (
             <li key={n.id}>
               <div>
-                {KIND[n.kind] ?? '其他通知'}{n.recipientName ? ` → ${n.recipientName}` : ''}{n.channel === 'line' ? '（LINE）' : ''}
+                {n.payload?.event === 'help_ticket' ? '官網留言' : KIND[n.kind] ?? '其他通知'}{n.recipientName ? ` → ${n.recipientName}` : ''}{n.channel === 'line' ? '（LINE）' : ''}
                 <small>{new Date(n.sentAt ?? n.createdAt).toLocaleString('zh-TW')}{n.ackedAt ? `・接手 ${new Date(n.ackedAt).toLocaleString('zh-TW')}` : ''}{n.lastError && (n.status !== 'sent' || n.workStatus === 'unanswered') ? `・${n.lastError}` : ''}</small>
               </div>
               <div className="review-buttons" style={{ alignItems: 'center' }}>

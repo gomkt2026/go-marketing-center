@@ -5,7 +5,7 @@
 
 export type SectionType =
   | 'hero' | 'services' | 'about' | 'features' | 'faq' | 'contact'
-  | 'latest_posts' | 'events' | 'ai_chat' | 'press' | 'line_cta';
+  | 'latest_posts' | 'events' | 'ai_chat' | 'press' | 'line_cta' | 'gallery' | 'steps';
 
 export interface SiteTheme {
   primary?: string;
@@ -60,6 +60,14 @@ export const SECTION_LABEL: Record<SectionType, string> = {
   ai_chat: 'AI 客服（GO 自動）',
   press: '媒體報導（GO 自動）',
   line_cta: '加入 LINE',
+  gallery: '實績照片',
+  steps: '流程步驟',
+};
+
+/** 一頁式網站的錨點選單。區塊可用 navLabel 改名稱。 */
+const NAV_LABEL: Partial<Record<SectionType, string>> = {
+  about: '關於我們', features: '特色', services: '服務項目', gallery: '實績', steps: '合作流程',
+  faq: '常見問題', press: '媒體報導', contact: '聯絡我們',
 };
 
 export function esc(value: unknown): string {
@@ -76,6 +84,19 @@ function safeHref(value: unknown): string {
   if (!url) return '';
   if (/^(https?:|mailto:|tel:|\/|#)/i.test(url)) return esc(url);
   return '';
+}
+
+/** 上傳的圖是站內相對路徑；自訂網域和預覽要補上 GO 的網址才讀得到。 */
+function asset(value: unknown, data: RenderData, opts: RenderOptions): string {
+  const url = String(value ?? '').trim();
+  if (!opts.basePath && /^\/(api\/media|brands)\//.test(url)) return esc(`${data.appOrigin}${url}`);
+  return safeHref(url);
+}
+
+/** 分享圖和結構化資料一定要完整網址 */
+function absolute(url: string | null | undefined, data: RenderData): string | undefined {
+  if (!url) return undefined;
+  return url.startsWith('/') ? `${data.appOrigin}${url}` : url;
 }
 
 function safeColor(value: unknown, fallback: string): string {
@@ -109,7 +130,58 @@ function formatDate(iso: string | null): string {
   return d.toLocaleDateString('zh-TW', { timeZone: 'Asia/Taipei', year: 'numeric', month: 'long', day: 'numeric' });
 }
 
-function renderSection(section: SnapshotSection, data: RenderData, opts: RenderOptions): string {
+/** 聯絡表單：送進品牌客服的「待追蹤」。預覽時按鈕保持停用，不會建立資料。 */
+function leadForm(data: RenderData, opts: RenderOptions, siteName: string): string {
+  if (!data.helpWidget) return '';
+  // /s/:brand 跟 API 同源；自訂網域只代理網頁，要送回 GO
+  const endpoint = `${opts.basePath ? '' : data.appOrigin}/api/public/help/tickets`;
+  const name = esc(siteName);
+  return `<form class="lead-form" method="post" data-lead data-endpoint="${esc(endpoint)}" data-brand="${esc(data.helpWidget.brand)}" data-key="${esc(data.helpWidget.key)}"${opts.preview ? ' data-preview="1"' : ''}>
+<h3>留下資料，我們聯絡你</h3>
+<label>姓名（必填）<input name="name" required maxlength="80" autocomplete="name"></label>
+<label>電話（必填）<input name="phone" type="tel" required maxlength="20" autocomplete="tel"></label>
+<label>Email<input name="email" type="email" maxlength="200" autocomplete="email"></label>
+<label>LINE ID<input name="lineId" maxlength="80"></label>
+<label class="full">想詢問的事（必填）<textarea name="requestNote" required rows="4" maxlength="2000"></textarea></label>
+<input class="trap" name="trap" tabindex="-1" autocomplete="off" aria-hidden="true">
+<label class="full consent"><input type="checkbox" name="consent" required> 我同意${name}使用這些資料與我聯絡</label>
+<details class="full"><summary>個人資料使用說明</summary><div><p>蒐集者：${name}。目的：回覆詢問與後續服務聯繫。項目：姓名、電話、Email、LINE ID、留言內容。利用期間、地區與方式：聯繫服務所需期間，於台灣及本網站系統服務商所在地，以電話、Email 或 LINE 聯絡。</p><p>你可以向我們要求查詢、更正、停止使用或刪除資料。不提供姓名與電話，我們就無法回覆你。</p></div></details>
+<div class="full"><button class="btn" type="submit" disabled>送出</button>${opts.preview ? ' <span class="muted">預覽模式不會送出</span>' : ''}<p role="status"></p><noscript>這個表單需要開啟 JavaScript，也可以直接打電話給我們。</noscript></div>
+</form>`;
+}
+
+const LEAD_SCRIPT = `<script>
+document.querySelectorAll('form[data-lead]').forEach(function (f) {
+  if (f.dataset.preview) return;
+  var button = f.querySelector('button'), status = f.querySelector('[role=status]');
+  button.disabled = false;
+  f.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var d = new FormData(f);
+    button.disabled = true;
+    status.textContent = '送出中…';
+    fetch(f.dataset.endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        form: 'website', brand: f.dataset.brand, key: f.dataset.key,
+        name: d.get('name'), phone: d.get('phone'), email: d.get('email'), lineId: d.get('lineId'),
+        requestNote: d.get('requestNote'), consent: d.get('consent') === 'on', trap: d.get('trap'),
+        pagePath: location.pathname
+      })
+    }).then(function (res) {
+      return res.json().then(function (body) {
+        if (res.ok) f.reset();
+        status.textContent = res.ok ? body.message : body.error;
+      });
+    }).catch(function () {
+      status.textContent = '送出失敗，請稍後再試，或直接打電話給我們。';
+    }).then(function () { button.disabled = false; });
+  });
+});
+</script>`;
+
+function renderSection(section: SnapshotSection, data: RenderData, opts: RenderOptions, siteName: string): string {
   const p = section.props ?? {};
   const title = str(p, 'title');
   const heading = title ? `<h2>${esc(title)}</h2>` : '';
@@ -118,14 +190,27 @@ function renderSection(section: SnapshotSection, data: RenderData, opts: RenderO
       const cta = str(p, 'ctaLabel') && safeHref(p.ctaUrl)
         ? `<a class="btn" href="${safeHref(p.ctaUrl)}">${esc(p.ctaLabel)}</a>`
         : '';
-      const img = safeHref(p.imageUrl) ? `<img class="hero-img" src="${safeHref(p.imageUrl)}" alt="${esc(p.headline)}">` : '';
-      return `<section class="hero"><div class="wrap hero-grid"><div><h1>${esc(p.headline)}</h1>${p.subheadline ? `<p class="lead">${esc(p.subheadline)}</p>` : ''}${cta}</div>${img}</div></section>`;
+      const src = asset(p.imageUrl, data, opts);
+      const img = src ? `<img class="hero-img" src="${src}" alt="${esc(p.headline)}">` : '';
+      return `<section class="hero${img ? '' : ' solid'}"><div class="wrap${img ? ' hero-grid' : ''}"><div><h1>${esc(p.headline)}</h1>${p.subheadline ? `<p class="lead">${esc(p.subheadline)}</p>` : ''}${cta}</div>${img}</div></section>`;
     }
     case 'services':
     case 'features': {
       const items = list<{ name?: string; description?: string; price?: string }>(p.items);
       if (!items.length) return '';
       return `<section><div class="wrap">${heading}<div class="cards">${items.map((it) => `<div class="card"><h3>${esc(it.name)}</h3>${it.description ? `<p>${esc(it.description)}</p>` : ''}${it.price ? `<div class="price">${esc(it.price)}</div>` : ''}</div>`).join('')}</div></div></section>`;
+    }
+    case 'gallery': {
+      const items = list<{ imageUrl?: string; caption?: string }>(p.items)
+        .map((it) => ({ src: asset(it.imageUrl, data, opts), caption: it.caption }))
+        .filter((it) => it.src);
+      if (!items.length) return opts.preview ? `<section><div class="wrap">${heading}<p class="muted">（還沒有照片，沒放照片時正式網站不顯示這一區）</p></div></section>` : '';
+      return `<section class="alt"><div class="wrap">${heading}<div class="gallery">${items.map((it) => `<figure><a href="${it.src}" target="_blank" rel="noopener"><img src="${it.src}" alt="${esc(it.caption || title || siteName)}" loading="lazy"></a>${it.caption ? `<figcaption>${esc(it.caption)}</figcaption>` : ''}</figure>`).join('')}</div></div></section>`;
+    }
+    case 'steps': {
+      const items = list<{ name?: string; description?: string }>(p.items).filter((it) => it.name);
+      if (!items.length) return '';
+      return `<section><div class="wrap">${heading}<ol class="steps">${items.map((it) => `<li><h3>${esc(it.name)}</h3>${it.description ? `<p>${esc(it.description)}</p>` : ''}</li>`).join('')}</ol></div></section>`;
     }
     case 'about':
       return `<section><div class="wrap narrow">${heading}${paragraphs(str(p, 'body'))}</div></section>`;
@@ -143,13 +228,14 @@ function renderSection(section: SnapshotSection, data: RenderData, opts: RenderO
         p.note ? `<li>${esc(p.note)}</li>` : '',
       ].join('');
       const line = safeHref(p.lineUrl) ? `<a class="btn" href="${safeHref(p.lineUrl)}">加入 LINE 詢問</a>` : '';
-      return `<section class="alt" id="contact"><div class="wrap narrow">${heading || '<h2>聯絡我們</h2>'}<ul class="plain">${rows}</ul>${line}</div></section>`;
+      const form = p.showForm === false ? '' : leadForm(data, opts, siteName);
+      return `<section class="alt" id="contact"><div class="wrap narrow">${heading || '<h2>聯絡我們</h2>'}<ul class="plain">${rows}</ul>${line}${form}</div></section>`;
     }
     case 'latest_posts': {
       const limit = Math.max(1, Math.min(12, Number(p.limit ?? 3) || 3));
       const posts = data.posts.slice(0, limit);
       if (!posts.length) return opts.preview ? `<section><div class="wrap">${heading}<p class="muted">（還沒有發布的文章，發布後會自動出現）</p></div></section>` : '';
-      return `<section><div class="wrap">${heading || '<h2>最新文章</h2>'}<div class="cards">${posts.map((post) => `<a class="card post" href="${link(opts.basePath, `/blog/${post.slug}`)}">${post.coverUrl ? `<img src="${safeHref(post.coverUrl)}" alt="${esc(post.title)}">` : ''}<h3>${esc(post.title)}</h3>${post.excerpt ? `<p>${esc(post.excerpt)}</p>` : ''}<span class="muted">${formatDate(post.publishedAt)}</span></a>`).join('')}</div><p><a href="${link(opts.basePath, '/blog')}">看全部文章 →</a></p></div></section>`;
+      return `<section><div class="wrap">${heading || '<h2>最新文章</h2>'}<div class="cards">${posts.map((post) => `<a class="card post" href="${link(opts.basePath, `/blog/${post.slug}`)}">${post.coverUrl ? `<img src="${asset(post.coverUrl, data, opts)}" alt="${esc(post.title)}">` : ''}<h3>${esc(post.title)}</h3>${post.excerpt ? `<p>${esc(post.excerpt)}</p>` : ''}<span class="muted">${formatDate(post.publishedAt)}</span></a>`).join('')}</div><p><a href="${link(opts.basePath, '/blog')}">看全部文章 →</a></p></div></section>`;
     }
     case 'events': {
       if (!data.events.length) return opts.preview ? `<section><div class="wrap">${heading}<p class="muted">（目前沒有開放報名的活動）</p></div></section>` : '';
@@ -188,12 +274,16 @@ header.top .wrap{display:flex;align-items:center;gap:16px;height:64px}
 header.top .brand{display:flex;align-items:center;gap:10px;font-weight:800;color:var(--t);text-decoration:none;font-size:18px}
 header.top .brand img{height:36px;width:auto}
 header.top nav{margin-left:auto;display:flex;gap:18px;flex-wrap:wrap}header.top nav a{color:var(--t);text-decoration:none;font-size:15px}
-section{padding:56px 0}section.alt{background:#0000000a}section.band{background:var(--p);color:#fff}
+section{padding:56px 0;scroll-margin-top:64px}section.alt{background:#0000000a}section.band{background:var(--p);color:#fff}
 h1{font-size:clamp(28px,5vw,46px);line-height:1.25;margin:0 0 16px}h2{font-size:clamp(22px,3.4vw,30px);margin:0 0 20px}h3{margin:0 0 8px;font-size:18px}
 .hero{padding:72px 0;background:linear-gradient(180deg,#0000000a,transparent)}
 .hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:32px;align-items:center}
 .hero-img{border-radius:16px;width:100%;object-fit:cover;max-height:420px}
 .lead{font-size:18px;opacity:.85;margin:0 0 24px}
+.hero.solid{background:var(--p);color:#fff}.hero.solid h1{max-width:18em}
+.gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.gallery figure{margin:0}.gallery img{display:block;width:100%;border-radius:12px}.gallery figcaption{font-size:14px;margin-top:6px}
+.steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;counter-reset:step}
+.steps li{counter-increment:step;border-top:3px solid var(--a);padding-top:12px}.steps li::before{content:counter(step);display:block;font-size:28px;font-weight:800;color:var(--a);line-height:1.3}
 .btn{display:inline-block;background:var(--a);color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:700}
 .btn.light{background:#fff;color:var(--p)}.btn.small{padding:6px 14px;font-size:14px;margin-top:8px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
@@ -202,10 +292,17 @@ h1{font-size:clamp(28px,5vw,46px);line-height:1.25;margin:0 0 16px}h2{font-size:
 .price{margin-top:8px;font-weight:700;color:var(--p)}.muted{opacity:.65;font-size:14px}
 details{border-bottom:1px solid #0002;padding:14px 0}summary{cursor:pointer;font-weight:700}
 ul.plain{list-style:none;padding:0}ul.plain li{padding:4px 0}ul.press{padding-left:18px}
+.lead-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:28px}.lead-form h3,.lead-form .full{grid-column:1/-1}
+.lead-form label{display:grid;gap:4px;font-size:14px}.lead-form input,.lead-form textarea{width:100%;padding:11px 12px;border:1px solid #0003;border-radius:10px;font:inherit;font-size:16px;background:#fff;color:#1F2328}
+.lead-form label.consent{display:flex;gap:8px;align-items:flex-start}.lead-form .consent input{width:auto;margin-top:6px}
+.lead-form button{border:0;cursor:pointer;font:inherit;font-weight:700}.lead-form button:disabled{opacity:.5;cursor:default}
+.lead-form .trap{position:absolute;left:-9999px;width:1px;height:1px}
 article.post{padding:48px 0}article.post .body{font-size:17px}article.post .body h2{margin-top:32px}
 footer.foot{padding:32px 0;border-top:1px solid #0001;font-size:14px;opacity:.75}
 .preview-bar{background:#F5B700;color:#222;text-align:center;font-size:13px;padding:6px}
-@media(max-width:760px){.hero-grid{grid-template-columns:1fr}header.top nav{display:none}}`;
+@media(max-width:760px){.hero-grid,.lead-form{grid-template-columns:1fr}section{scroll-margin-top:104px}
+header.top .wrap{flex-wrap:wrap;height:auto;padding-top:12px;padding-bottom:8px;gap:4px}header.top nav{width:100%;margin:0;flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}header.top nav:empty{display:none}
+.gallery{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:82%;overflow-x:auto;scroll-snap-type:x mandatory}.gallery figure{scroll-snap-align:start}}`;
 }
 
 function shell(snapshot: SiteSnapshot, data: RenderData, opts: RenderOptions, params: {
@@ -215,14 +312,17 @@ function shell(snapshot: SiteSnapshot, data: RenderData, opts: RenderOptions, pa
   body: string;
   ogImage?: string | null;
   jsonLd?: Record<string, unknown> | null;
+  anchors?: { id: string; label: string }[];
 }): string {
   const canonical = opts.canonicalBase ? `${opts.canonicalBase.replace(/\/$/, '')}${params.path === '/' ? '/' : params.path}` : null;
-  const nav = snapshot.pages
-    .filter((pg) => pg.path !== '/')
-    .map((pg) => `<a href="${link(opts.basePath, pg.path)}">${esc(pg.title)}</a>`)
-    .join('');
+  const nav = [
+    ...(params.anchors ?? []).map((a) => `<a href="#${a.id}">${esc(a.label)}</a>`),
+    ...snapshot.pages
+      .filter((pg) => pg.path !== '/')
+      .map((pg) => `<a href="${link(opts.basePath, pg.path)}">${esc(pg.title)}</a>`),
+  ].join('');
   const hasPosts = data.posts.length > 0;
-  const logo = safeHref(snapshot.theme.logoUrl);
+  const logo = asset(snapshot.theme.logoUrl, data, opts);
   const widget = data.helpWidget && snapshot.pages.some((pg) => pg.sections.some((s) => s.type === 'ai_chat'))
     ? `<script src="${esc(data.helpWidget.scriptUrl)}" data-brand="${esc(data.helpWidget.brand)}" data-key="${esc(data.helpWidget.key)}" data-role="${esc(data.helpWidget.role)}" async></script>`
     : '';
@@ -233,20 +333,29 @@ ${params.description ? `<meta name="description" content="${esc(params.descripti
 ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ''}
 <meta property="og:title" content="${esc(params.title)}">
 ${params.description ? `<meta property="og:description" content="${esc(params.description)}">` : ''}
-${params.ogImage ? `<meta property="og:image" content="${esc(params.ogImage)}">` : ''}
+${params.ogImage ? `<meta property="og:image" content="${esc(absolute(params.ogImage, data))}">` : ''}
 ${opts.preview ? '<meta name="robots" content="noindex">' : ''}
 <style>${themeCss(snapshot.theme)}</style>${ld}</head><body>
 ${opts.preview ? '<div class="preview-bar">預覽模式：這是草稿，還沒發布</div>' : ''}
 <header class="top"><div class="wrap"><a class="brand" href="${link(opts.basePath, '/')}">${logo ? `<img src="${logo}" alt="${esc(snapshot.name)}">` : ''}<span>${esc(snapshot.name)}</span></a><nav>${nav}${hasPosts ? `<a href="${link(opts.basePath, '/blog')}">文章</a>` : ''}</nav></div></header>
 <main>${params.body}</main>
 <footer class="foot"><div class="wrap">© ${new Date().getFullYear()} ${esc(snapshot.name)}</div></footer>
-${widget}</body></html>`;
+${params.body.includes('data-lead') ? LEAD_SCRIPT : ''}${widget}</body></html>`;
 }
 
 export function renderPage(snapshot: SiteSnapshot, path: string, data: RenderData, opts: RenderOptions): string | null {
   const page = snapshot.pages.find((pg) => pg.path === path);
   if (!page) return null;
-  const body = page.sections.map((s) => renderSection(s, data, opts)).join('\n');
+  const onePage = snapshot.pages.length === 1;
+  const anchors: { id: string; label: string }[] = [];
+  const body = page.sections.map((s) => {
+    const html = renderSection(s, data, opts, snapshot.name);
+    const label = str(s.props ?? {}, 'navLabel') || NAV_LABEL[s.type];
+    const id = s.type === 'contact' ? 'contact' : `s-${s.type}`;
+    if (!onePage || !html || !label || anchors.some((a) => a.id === id)) return html;
+    anchors.push({ id, label });
+    return s.type === 'contact' ? html : html.replace('<section', `<section id="${id}"`);
+  }).join('\n');
   const hero = page.sections.find((s) => s.type === 'hero');
   const contact = snapshot.pages.flatMap((pg) => pg.sections).find((s) => s.type === 'contact');
   const jsonLd = path === '/'
@@ -259,7 +368,7 @@ export function renderPage(snapshot: SiteSnapshot, path: string, data: RenderDat
       email: contact ? str(contact.props, 'email') || undefined : undefined,
       address: contact ? str(contact.props, 'address') || undefined : undefined,
       url: opts.canonicalBase ?? undefined,
-      logo: snapshot.theme.logoUrl ?? undefined,
+      logo: absolute(snapshot.theme.logoUrl, data),
     }
     : null;
   return shell(snapshot, data, opts, {
@@ -267,13 +376,14 @@ export function renderPage(snapshot: SiteSnapshot, path: string, data: RenderDat
     description: page.seoDescription,
     path,
     body,
+    anchors,
     ogImage: hero ? str(hero.props, 'imageUrl') || snapshot.theme.logoUrl : snapshot.theme.logoUrl,
     jsonLd,
   });
 }
 
 export function renderBlogIndex(snapshot: SiteSnapshot, data: RenderData, opts: RenderOptions): string {
-  const body = `<section><div class="wrap"><h1>文章</h1><div class="cards">${data.posts.map((post) => `<a class="card post" href="${link(opts.basePath, `/blog/${post.slug}`)}">${post.coverUrl ? `<img src="${safeHref(post.coverUrl)}" alt="${esc(post.title)}">` : ''}<h3>${esc(post.title)}</h3>${post.excerpt ? `<p>${esc(post.excerpt)}</p>` : ''}<span class="muted">${formatDate(post.publishedAt)}</span></a>`).join('') || '<p class="muted">還沒有文章。</p>'}</div></div></section>`;
+  const body = `<section><div class="wrap"><h1>文章</h1><div class="cards">${data.posts.map((post) => `<a class="card post" href="${link(opts.basePath, `/blog/${post.slug}`)}">${post.coverUrl ? `<img src="${asset(post.coverUrl, data, opts)}" alt="${esc(post.title)}">` : ''}<h3>${esc(post.title)}</h3>${post.excerpt ? `<p>${esc(post.excerpt)}</p>` : ''}<span class="muted">${formatDate(post.publishedAt)}</span></a>`).join('') || '<p class="muted">還沒有文章。</p>'}</div></div></section>`;
   return shell(snapshot, data, opts, { title: `文章｜${snapshot.name}`, description: `${snapshot.name} 的最新文章`, path: '/blog', body });
 }
 
@@ -326,7 +436,7 @@ export function renderPost(snapshot: SiteSnapshot, post: {
   coverUrl: string | null;
   publishedAt: string | null;
 }, data: RenderData, opts: RenderOptions): string {
-  const body = `<article class="post"><div class="wrap narrow"><p class="muted"><a href="${link(opts.basePath, '/blog')}">← 文章</a>・${formatDate(post.publishedAt)}</p><h1>${esc(post.title)}</h1>${post.coverUrl ? `<img src="${safeHref(post.coverUrl)}" alt="${esc(post.title)}" style="border-radius:14px;margin:12px 0 24px">` : ''}<div class="body">${markdownToHtml(post.bodyMarkdown)}</div></div></article>`;
+  const body = `<article class="post"><div class="wrap narrow"><p class="muted"><a href="${link(opts.basePath, '/blog')}">← 文章</a>・${formatDate(post.publishedAt)}</p><h1>${esc(post.title)}</h1>${post.coverUrl ? `<img src="${asset(post.coverUrl, data, opts)}" alt="${esc(post.title)}" style="border-radius:14px;margin:12px 0 24px">` : ''}<div class="body">${markdownToHtml(post.bodyMarkdown)}</div></div></article>`;
   return shell(snapshot, data, opts, {
     title: post.seoTitle || `${post.title}｜${snapshot.name}`,
     description: post.seoDescription || post.excerpt,

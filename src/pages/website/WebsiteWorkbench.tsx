@@ -36,7 +36,7 @@ const inputStyle: CSSProperties = {
   fontFamily: 'inherit',
 };
 
-type FieldKind = 'text' | 'textarea' | 'number' | 'url';
+type FieldKind = 'text' | 'textarea' | 'number' | 'url' | 'toggle';
 interface FieldDef { key: string; label: string; kind: FieldKind; placeholder?: string }
 interface SectionDef { fields: FieldDef[]; list?: { key: string; label: string; fields: FieldDef[] }; note?: string }
 
@@ -59,9 +59,23 @@ const SECTION_DEFS: Record<string, SectionDef> = {
     ] },
   },
   features: {
-    fields: [{ key: 'title', label: '區塊標題', kind: 'text' }],
+    fields: [{ key: 'title', label: '區塊標題', kind: 'text' }, { key: 'navLabel', label: '選單名稱（選填）', kind: 'text' }],
     list: { key: 'items', label: '特色', fields: [
       { key: 'name', label: '標題', kind: 'text' },
+      { key: 'description', label: '說明', kind: 'textarea' },
+    ] },
+  },
+  gallery: {
+    fields: [{ key: 'title', label: '區塊標題', kind: 'text' }],
+    list: { key: 'items', label: '照片', fields: [
+      { key: 'imageUrl', label: '圖片網址（可從素材庫複製）', kind: 'url' },
+      { key: 'caption', label: '說明（選填）', kind: 'text' },
+    ] },
+  },
+  steps: {
+    fields: [{ key: 'title', label: '區塊標題', kind: 'text' }],
+    list: { key: 'items', label: '步驟', fields: [
+      { key: 'name', label: '名稱', kind: 'text' },
       { key: 'description', label: '說明', kind: 'textarea' },
     ] },
   },
@@ -79,6 +93,7 @@ const SECTION_DEFS: Record<string, SectionDef> = {
       { key: 'address', label: '地址／服務地區', kind: 'text' },
       { key: 'hours', label: '營業時間', kind: 'text' },
       { key: 'note', label: '備註', kind: 'text' },
+      { key: 'showForm', label: '顯示留言表單（送進客服「待追蹤」並通知 LINE）', kind: 'toggle' },
     ],
   },
   latest_posts: { fields: [{ key: 'title', label: '區塊標題', kind: 'text' }, { key: 'limit', label: '顯示幾篇', kind: 'number' }], note: 'GO 的 SEO 長文發布後會自動出現。' },
@@ -89,6 +104,15 @@ const SECTION_DEFS: Record<string, SectionDef> = {
 };
 
 function Field({ def, value, onChange, disabled }: { def: FieldDef; value: unknown; onChange: (v: unknown) => void; disabled?: boolean }) {
+  // 開關沒設定過就是開
+  if (def.kind === 'toggle') {
+    return (
+      <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+        <input type="checkbox" checked={value !== false} onChange={(e) => onChange(e.target.checked)} disabled={disabled} />
+        {def.label}
+      </label>
+    );
+  }
   return (
     <label style={{ display: 'grid', gap: 4, fontSize: 13 }}>
       <span style={{ color: 'var(--color-text-muted)' }}>{def.label}</span>

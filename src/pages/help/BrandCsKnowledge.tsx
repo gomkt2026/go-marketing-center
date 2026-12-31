@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
-import { Navigate, useParams } from 'react-router-dom';
+import { Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
@@ -54,7 +54,9 @@ export function BrandCsKnowledge() {
   const { brand: slug } = useParams();
   const { brandBySlug, brandsLoading } = useBrand();
   const brand = slug ? brandBySlug(slug) : undefined;
-  const [tab, setTab] = useState<Tab>(slug === 'homigo' ? 'mcp' : 'docs');
+  const [params] = useSearchParams();
+  // LINE 通知的連結帶 ?tab=tickets，直接開待追蹤
+  const [tab, setTab] = useState<Tab>(params.get('tab') === 'tickets' ? 'tickets' : slug === 'homigo' ? 'mcp' : 'docs');
 
   const docsQuery = useAsyncData(() => slug ? api.helpDocuments(slug) : Promise.reject(new Error('no slug')), [slug]);
   const settingsQuery = useAsyncData(() => slug ? api.helpSettings(slug) : Promise.reject(new Error('no slug')), [slug]);
@@ -536,7 +538,9 @@ function TicketsTab({ slug, roles, tickets, onChanged }: {
           </Button>
         ))}
       </div>
-      {shown.map((t) => (
+      {shown.map((t) => {
+        const fromWebsite = Boolean(t.pagePath?.startsWith('website:'));
+        return (
         <Card key={t.id} hoverable onClick={() => { setOpenId(openId === t.id ? null : t.id); setNote(t.followupNote ?? ''); setReply(t.staffReply ?? ''); }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <div>
@@ -549,12 +553,12 @@ function TicketsTab({ slug, roles, tickets, onChanged }: {
             </Badge>
           </div>
           <div style={{ fontSize: 12, color: 'var(--color-text-muted)', marginTop: 4 }}>
-            {roles.find((r) => r.id === t.role)?.label ?? t.role} · {t.source} · {new Date(t.createdAt).toLocaleString('zh-TW')}
+            {fromWebsite ? '官網表單' : `${roles.find((r) => r.id === t.role)?.label ?? t.role} · ${t.source}`} · {new Date(t.createdAt).toLocaleString('zh-TW')}
           </div>
           {openId === t.id && (
             <div style={{ marginTop: 12, display: 'grid', gap: 8 }} onClick={(e) => e.stopPropagation()}>
               <div style={{ fontSize: 13 }}>Email：{t.email || '—'}　LINE：{t.lineId || '—'}</div>
-              {t.pagePath && <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>頁面 {t.pagePath}</div>}
+              {t.pagePath && <div style={{ fontSize: 12, color: 'var(--color-text-muted)' }}>頁面 {t.pagePath.replace(/^website:/, '')}</div>}
               {t.transcriptSnapshot.length > 0 && (
                 <div style={{ ...cardBoxStyle, fontSize: 12, maxHeight: 180, overflow: 'auto' }}>
                   {t.transcriptSnapshot.map((m, i) => (
@@ -562,39 +566,48 @@ function TicketsTab({ slug, roles, tickets, onChanged }: {
                   ))}
                 </div>
               )}
-              <textarea placeholder="客服回覆（使用者回到小幫手看得到）" value={reply} onChange={(e) => setReply(e.target.value)} style={{ ...inputStyle, minHeight: 88 }} />
+              {fromWebsite ? (
+                <div style={{ fontSize: 13 }}>
+                  官網訪客看不到後台回覆，請直接聯絡：<a href={`tel:${t.phone}`}>撥打 {t.phone}</a>
+                  {t.email && <>　<a href={`mailto:${t.email}`}>寄 Email</a></>}
+                </div>
+              ) : (
+                <textarea placeholder="客服回覆（使用者回到小幫手看得到）" value={reply} onChange={(e) => setReply(e.target.value)} style={{ ...inputStyle, minHeight: 88 }} />
+              )}
               <textarea placeholder="內部備註（客戶看不到）" value={note} onChange={(e) => setNote(e.target.value)} style={{ ...inputStyle, minHeight: 72 }} />
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <Button
-                  variant="primary"
-                  disabled={busy || !reply.trim()}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await api.updateHelpTicket(slug, t.id, { staffReply: reply.trim(), followupNote: note || undefined, status: 'contacted' });
-                      onChanged();
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  送出回覆
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={busy || !t.staffReply || Boolean(t.learnedDocumentId)}
-                  onClick={async () => {
-                    setBusy(true);
-                    try {
-                      await api.learnHelpTicket(slug, t.id);
-                      onChanged();
-                    } finally {
-                      setBusy(false);
-                    }
-                  }}
-                >
-                  {t.learnedDocumentId ? '已納入學習草稿' : '納入客服學習'}
-                </Button>
+                {!fromWebsite && (<>
+                  <Button
+                    variant="primary"
+                    disabled={busy || !reply.trim()}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.updateHelpTicket(slug, t.id, { staffReply: reply.trim(), followupNote: note || undefined, status: 'contacted' });
+                        onChanged();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    送出回覆
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    disabled={busy || !t.staffReply || Boolean(t.learnedDocumentId)}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        await api.learnHelpTicket(slug, t.id);
+                        onChanged();
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    {t.learnedDocumentId ? '已納入學習草稿' : '納入客服學習'}
+                  </Button>
+                </>)}
                 <Button variant="secondary" disabled={busy} onClick={() => void setStatus(t.id, 'contacted')}>已聯繫</Button>
                 <Button variant="primary" disabled={busy} onClick={() => void setStatus(t.id, 'resolved')}>已結案</Button>
                 <Button variant="ghost" disabled={busy} onClick={() => void setStatus(t.id, 'cancelled')}>取消</Button>
@@ -603,7 +616,8 @@ function TicketsTab({ slug, roles, tickets, onChanged }: {
             </div>
           )}
         </Card>
-      ))}
+        );
+      })}
       {shown.length === 0 && <Card><p style={{ color: 'var(--color-text-muted)' }}>這個篩選目前沒有工單。</p></Card>}
     </div>
   );

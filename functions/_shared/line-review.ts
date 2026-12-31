@@ -140,7 +140,8 @@ export async function deliverLineNotice(env: Env, ai: BrandAi, notice: LineNotic
     // 換了審核者，還沒送出的改給現在的審核者
     userId = org.reviewLineEnabled ? org.reviewUserId : null;
     if (!userId) return { error: '組織還沒設定 LINE 審核者，稿件留在 Go 待審', giveUp: true };
-  } else if (event !== 'budget_alert') {
+  } else if (event !== 'budget_alert' && event !== 'help_ticket') {
+    // 費用提醒和官網留言的接收者不一定在額外通知名單裡
     const rows = await sql`
       SELECT notify_review, notify_failed FROM brand_line_subscribers
       WHERE brand_id = ${ai.brandId}::uuid AND user_id = ${userId}::uuid AND organization_id = ${org.organizationId}::uuid AND status = 'active'
@@ -381,6 +382,16 @@ async function messagesFor(env: Env, ai: BrandAi, notice: LineNotice, canReview:
       return [text(`${head}${PLATFORM[str('platform')] ?? str('platform')} 帳號已暫停\n原因：${str('reason')}`)];
     case 'budget_alert':
       return [text(`【${ai.org?.organizationName ?? ai.brandName}】${str('message')}\n${resolvePublicBase(env)}/settings/org-ai?org=${ai.org?.organizationId ?? ''}`)];
+    case 'help_ticket': {
+      const rows = await getSql(env)`
+        SELECT name, phone, request_note, status FROM product_help_tickets
+        WHERE id = ${notice.entity_id}::uuid AND brand_id = ${ai.brandId}::uuid
+      `;
+      const ticket = rows[0] as { name: string; phone: string; request_note: string; status: string } | undefined;
+      // 已經有人處理就不用再吵
+      if (!ticket || ticket.status !== 'new') return null;
+      return [text(`${head}官網有新留言\n姓名：${ticket.name}\n電話：${ticket.phone}\n內容：${ticket.request_note.slice(0, 300)}\n\n到 Go 處理：${resolvePublicBase(env)}/${ai.brandSlug}/help?tab=tickets`)];
+    }
     default:
       return [text(`【${str('headline') || ai.brandName}】\n到 Go 查看：${go}`)];
   }
@@ -388,6 +399,7 @@ async function messagesFor(env: Env, ai: BrandAi, notice: LineNotice, canReview:
 
 function plainFallback(env: Env, ai: BrandAi, notice: LineNotice) {
   const p = notice.payload;
+  if (p.event === 'help_ticket') return text(`【${ai.brandName}】官網有新留言\n到 Go 處理：${resolvePublicBase(env)}/${ai.brandSlug}/help?tab=tickets`);
   const body = typeof p.body === 'string' ? p.body.slice(0, 1500) : '';
   return text([
     `【${ai.brandName}】${notice.payload.event === 'review_draft' ? '有一篇待審' : String(p.headline ?? '有新通知')}`,

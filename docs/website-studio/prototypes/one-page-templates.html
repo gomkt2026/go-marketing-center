@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一頁式官網樣板雛形</title>
+<style>
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;color:#1f2328;line-height:1.7}
+.switch{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;padding:10px;background:#111}
+.switch a{color:#ddd;text-decoration:none;padding:6px 16px;border-radius:99px;border:1px solid #444;font-size:14px}
+.switch a.on{background:#fff;color:#111;border-color:#fff}
+header{position:sticky;top:0;background:#fff;border-bottom:1px solid #0001;z-index:5}
+header .wrap{display:flex;align-items:center;gap:18px;height:64px}
+header b{font-size:19px}
+header nav{margin-left:auto;display:flex;gap:18px}
+header nav button{all:unset;cursor:pointer;font-size:15px}
+.burger{display:none;margin-left:auto;border:1px solid #0002;background:#fff;border-radius:8px;padding:6px 12px}
+.wrap{max-width:1100px;margin:0 auto;padding:0 22px}
+section{padding:64px 0;scroll-margin-top:64px}
+section.alt{background:#f5f6f4}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.3;margin:0 0 14px}
+h2{font-size:28px;margin:0 0 6px;text-align:center}
+.sub{text-align:center;color:#6b7075;margin:0 0 32px}
+.btn{display:inline-block;background:var(--a);color:var(--at,#fff);padding:12px 24px;border-radius:99px;font-weight:700;text-decoration:none;border:0}
+.btn.ghost{background:transparent;color:inherit;border:2px solid currentColor}
+.btns{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}
+.ph{display:flex;align-items:center;justify-content:center;text-align:center;border-radius:14px;min-height:150px;padding:12px;font-size:14px;color:#4d5560;background:repeating-linear-gradient(135deg,#dfe3e6 0 14px,#d6dbdf 14px 28px)}
+.hero-full{min-height:460px;display:flex;align-items:center;color:#fff;background:linear-gradient(90deg,var(--p) 30%,#0000 100%),repeating-linear-gradient(135deg,#9aa3ab 0 18px,#8d969e 18px 36px)}
+.hero-full .tag{position:absolute;right:22px;bottom:60px;font-size:13px;background:#0008;padding:4px 10px;border-radius:6px}
+.hero-full{position:relative}
+.hero-split{background:linear-gradient(135deg,var(--soft),#fff)}
+.grid{display:grid;gap:18px}
+.g2{grid-template-columns:repeat(2,1fr);align-items:center}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+.g6{grid-template-columns:repeat(6,1fr)}
+.card{background:#fff;border:1px solid #0001;border-radius:14px;padding:18px}
+.card h3{margin:12px 0 4px;font-size:17px}
+.card p{margin:0;color:#6b7075;font-size:14px}
+.quick{margin-top:-44px;position:relative;z-index:2;padding:0}
+.quick .card{border-top:5px solid var(--a);box-shadow:0 8px 24px #0001}
+.stats{background:var(--p);color:#fff;padding:36px 0;text-align:center}
+.stats strong{display:block;font-size:36px;color:var(--hi,#fff)}
+.step{text-align:center}
+.step i{display:inline-flex;width:44px;height:44px;border-radius:50%;background:var(--p);color:#fff;align-items:center;justify-content:center;font-style:normal;font-weight:700}
+.tabs{display:flex;gap:10px;justify-content:center;margin-bottom:24px}
+.tabs button{border:0;border-radius:99px;padding:10px 24px;cursor:pointer;background:var(--soft);font:inherit}
+.tabs button.on{background:var(--p);color:#fff}
+.chips{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:24px}
+.chips span{border:1px solid var(--p);color:var(--p);border-radius:99px;padding:6px 18px;font-size:14px}
+.news{display:flex;gap:18px;padding:14px 0;border-bottom:1px solid #0001}
+.news time{color:#6b7075;min-width:100px}
+details{background:#fff;border:1px solid #0001;border-radius:10px;padding:14px 18px;margin-bottom:10px}
+summary{cursor:pointer;font-weight:700}
+.cta{background:var(--p);color:#fff;text-align:center}
+footer{padding:28px 0 90px;font-size:13px;color:#6b7075;text-align:center}
+.bar{display:none}
+@media(max-width:760px){
+  .g2,.g3{grid-template-columns:1fr}
+  .g4,.g6{grid-template-columns:repeat(2,1fr)}
+  .burger{display:block}
+  header nav{display:none;position:absolute;top:64px;left:0;right:0;background:#fff;flex-direction:column;padding:14px 22px;border-bottom:1px solid #0002}
+  header nav.open{display:flex}
+  .quick{margin-top:16px}
+  .bar{display:flex;position:fixed;bottom:0;left:0;right:0;gap:10px;padding:10px;background:#fff;border-top:1px solid #0002;z-index:6}
+  .bar .btn{flex:1;text-align:center}
+}
+</style>
+</head>
+<body>
+<div class="switch" id="switch"></div>
+<div id="app"></div>
+<script>
+const ph = (t, h) => `<div class="ph" style="min-height:${h || 150}px">${t}</div>`;
+const head = (t, s) => `<h2>${t}</h2><p class="sub">${s || ''}</p>`;
+const sec = (id, body, alt) => `<section id="${id}" class="${alt ? 'alt' : ''}"><div class="wrap">${body}</div></section>`;
+const cards = (n, items, img) => `<div class="grid g${n}">${items.map(([t, d]) => `<div class="card">${img ? ph(img, 120) : ''}<h3>${t}</h3><p>${d}</p></div>`).join('')}</div>`;
+const stats = (items) => `<div class="stats"><div class="wrap grid g3">${items.map(([n, l]) => `<div><strong>${n}</strong>${l}</div>`).join('')}</div></div>`;
+const steps = (items) => `<div class="grid g4">${items.map(([t, d], i) => `<div class="step"><i>${i + 1}</i><h3>${t}</h3><p>${d}</p></div>`).join('')}</div>`;
+const faq = (items) => items.map(([q, a]) => `<details><summary>${q}</summary>${a}</details>`).join('');
+const news = (items) => items.map(([d, t]) => `<div class="news"><time>${d}</time><span>${t}</span></div>`).join('');
+const contact = (title, text, btn) => `<section id="contact" class="cta"><div class="wrap"><h2>${title}</h2><p>${text}</p><a class="btn" href="javascript:void 0">${btn}</a><p>電話 00-0000-0000　｜　營業時間 週一至週五 9:00–18:00　｜　服務地區／地址</p></div></section>`;
+
+const T = {
+  crew: {
+    tab: '1 工班版', name: '○○工程行',
+    theme: { p: '#14305a', a: '#f2a20c', soft: '#eef2f8', hi: '#ffc940', at: '#1f2328' },
+    nav: [['services', '服務項目'], ['work', '施工實績'], ['flow', '施工流程'], ['faq', '常見問題'], ['contact', '免費估價']],
+    cta: '免費估價',
+    body: () => `
+      <section class="hero-full" style="padding:0"><div class="wrap" style="width:100%"><h1>漏水、翻修、水電<br>一通電話到場處理</h1><p>在地○年工班，先估價再動工</p><div class="btns"><a class="btn">LINE 傳照片估價</a><a class="btn ghost">撥打電話</a></div></div><span class="tag">主圖：自家師傅在案場的實拍</span></section>
+      <section class="quick"><div class="wrap">${cards(3, [['服務項目 ›', '找你要修的項目'], ['施工實績 ›', '看做過的案子'], ['免費估價 ›', '傳照片就能問']])}</div></section>
+      ${sec('services', head('服務項目', '寫屋主聽得懂的問題，不寫術語') + cards(4, [['水電維修', '跳電、漏水、換管線'], ['防水抓漏', '屋頂、外牆、浴室'], ['泥作磁磚', '地磚、牆面、隔間'], ['油漆木作', '局部翻新']], '工項照片'))}
+      ${sec('work', head('施工實績', '前後對比最有說服力') + `<div class="grid g3">${['浴室防水｜西屯', '老屋水電｜北屯', '店面翻修｜南區'].map((t) => `<div class="card"><div class="grid g2" style="gap:6px;grid-template-columns:1fr 1fr">${ph('施工前', 110)}${ph('施工後', 110)}</div><h3>${t}</h3><p>問題、做法、天數</p></div>`).join('')}</div>`, true)}
+      ${stats([['○ 年', '施工經驗'], ['○○○ 件', '完工案件'], ['○ 年', '保固']])}
+      ${sec('flow', head('施工流程', '讓客戶知道下一步') + steps([['傳照片詢問', 'LINE 或電話'], ['到場丈量', '約時間看現場'], ['書面報價', '確認後才施工'], ['完工驗收', '拍照存證＋保固']]))}
+      ${sec('faq', head('常見問題') + faq([['到場估價要收費嗎？', '依實際規定填寫'], ['多久能安排？', '依實際排程填寫'], ['保固多久？', '依工項填寫']]), true)}
+      ${contact('有問題先拍照傳給我們', '回覆時間依實際填寫', 'LINE 免費估價')}`
+  },
+  info: {
+    tab: '2 資訊服務版', name: '○○科技',
+    theme: { p: '#123b5e', a: '#2f7fe0', soft: '#e6f0fc' },
+    nav: [['pain', '解決問題'], ['services', '服務'], ['features', '功能'], ['news', '消息'], ['contact', '聯絡']],
+    cta: '免費試用',
+    body: () => `
+      <section class="hero-split"><div class="wrap grid g2"><div><h1>一套系統<br><span style="color:var(--a)">把現場與辦公室接起來</span></h1><p>一句話說明幫誰、省什麼事</p><div class="btns"><a class="btn">免費試用</a><a class="btn ghost" style="color:var(--p)">預約展示</a></div></div>${ph('系統畫面（筆電＋手機）', 300)}</div></section>
+      ${stats([['○○＋', '導入專案'], ['○○＋', '合作夥伴'], ['○○%', '滿意度']])}
+      ${sec('pain', head('你遇到哪一種問題？', '依客群分頁籤：常見問題 → 我們怎麼解') + `<div class="tabs"><button class="on" data-pain="0">業主</button><button data-pain="1">主管</button><button data-pain="2">第一線</button></div><div class="grid g2">${ph('情境照片', 240)}<div><h3 id="pt"></h3><p><b style="color:var(--a)">常見問題</b><br><span id="pq"></span></p><p><b style="color:var(--a)">我們的解法</b><br><span id="pa"></span></p></div></div>`)}
+      ${sec('services', head('服務項目') + cards(3, [['顧問規劃', '訪談、流程盤點'], ['系統導入', '設定、教育訓練'], ['系統整合', '串接既有工具']], '服務示意圖'), true)}
+      ${sec('features', head('主要功能') + cards(3, [['紀錄', '拍照即上傳'], ['派工', '誰做什麼一目了然'], ['簽核', '線上確認'], ['報表', '可匯出'], ['通知', '自動提醒'], ['權限', '分層管理']]))}
+      ${sec('partners', head('合作夥伴') + `<div class="grid g6">${Array(6).fill(ph('Logo', 70)).join('')}</div>`, true)}
+      ${sec('news', head('最新消息') + news([['2027.01.05', '版本更新公告'], ['2026.12.20', '導入案例分享'], ['2026.12.01', '教學文章']]))}
+      ${contact('想先看看適不適合？', '留下聯絡方式，安排展示', '預約展示')}`
+  },
+  trade: {
+    tab: '3 買賣業版', name: '○○商行',
+    theme: { p: '#245e64', a: '#c4532d', soft: '#eaf5f4' },
+    nav: [['products', '商品'], ['why', '為什麼選我們'], ['flow', '訂購方式'], ['reviews', '客戶回饋'], ['contact', '詢價']],
+    cta: '立即詢價',
+    body: () => `
+      <section class="hero-full" style="padding:0"><div class="wrap" style="width:100%"><h1>主打商品一句話<br>客人看了就懂</h1><p>規格清楚、現貨或訂製、可配送</p><div class="btns"><a class="btn">看商品</a><a class="btn ghost">LINE 詢價</a></div></div><span class="tag">主圖：主打商品情境照</span></section>
+      ${sec('products', head('商品分類', '點商品直接帶型號去 LINE 詢價') + `<div class="chips"><span>全部</span><span>分類一</span><span>分類二</span><span>分類三</span></div><div class="grid g4">${[1, 2, 3, 4, 5, 6, 7, 8].map((n) => `<div class="card">${ph('商品照', 150)}<h3>商品 ${n}</h3><p>主要規格</p><p style="color:var(--a);font-weight:700;margin-top:6px">詢價 ›</p></div>`).join('')}</div>`)}
+      ${sec('why', head('為什麼跟我們買') + cards(3, [['貨源清楚', '產地、品牌、認證'], ['可配送', '區域與天數'], ['有售後', '保固與換貨規則']]), true)}
+      ${sec('flow', head('訂購方式') + steps([['選商品', '看規格'], ['詢價', 'LINE 或電話'], ['確認付款', '轉帳或貨到'], ['出貨', '告知到貨日']]))}
+      ${sec('reviews', head('客戶回饋', '只放真實、已取得同意的內容') + cards(3, [['客戶 A', '使用情境與感想'], ['客戶 B', '使用情境與感想'], ['客戶 C', '使用情境與感想']], '客戶實拍'), true)}
+      ${sec('faq', head('常見問題') + faq([['可以少量訂購嗎？', '依實際填寫'], ['怎麼退換貨？', '依實際填寫']]))}
+      ${contact('告訴我們型號和數量', '盡快回覆報價', 'LINE 詢價')}`
+  },
+  pro: {
+    tab: '4 顧問服務版（建議）', name: '○○管理顧問',
+    theme: { p: '#2b3440', a: '#e8b800', soft: '#faf5df', hi: '#ffd93b', at: '#1f2328' },
+    nav: [['about', '關於我們'], ['why', '優勢'], ['services', '服務項目'], ['news', '最新消息'], ['contact', '聯絡我們']],
+    cta: '預約諮詢',
+    body: () => `
+      <section class="hero-full" style="padding:0;min-height:520px"><div class="wrap" style="width:100%"><h1 style="color:var(--hi)">公司名稱</h1><h1 style="font-size:28px">一句承諾：交給我們，你省掉什麼麻煩</h1><div class="btns"><a class="btn">預約諮詢</a></div></div><span class="tag">主圖：建物、辦公室或服務現場大圖</span></section>
+      ${sec('about', `<div class="grid g2"><div><h2 style="text-align:left">我們是你的長期夥伴</h2><p>三到四句：做什麼、服務誰、怎麼做事。</p><div class="grid g3" style="text-align:center">${[['○○%', '續約率'], ['○○%', '推薦率'], ['○○%', '數位化']].map(([n, l]) => `<div><strong style="font-size:30px;color:var(--a)">${n}</strong><br>${l}</div>`).join('')}</div></div>${ph('團隊照片', 300)}</div>`)}
+      ${sec('why', head('我們的優勢') + cards(3, [['制度化流程', '每一步有紀錄'], ['透明回報', '隨時看得到進度'], ['在地經驗', '熟悉當地行情']], '情境照'), true)}
+      ${sec('services', head('服務項目') + cards(4, [['服務一', '適合誰、解決什麼'], ['服務二', '適合誰、解決什麼'], ['服務三', '適合誰、解決什麼'], ['服務四', '適合誰、解決什麼']], '服務照'))}
+      ${sec('news', head('最新消息', '接 GO 的 SEO 長文，會自動出現') + news([['2027.01.05', '法規重點整理'], ['2026.12.20', '常見問題解析'], ['2026.12.01', '服務公告']]), true)}
+      ${contact('想了解更多？', '留下資料，由專人聯絡', '預約諮詢')}`
+  }
+};
+
+const PAIN = [
+  ['業主｜進度看不到', '只能靠電話問，紀錄分散在各個群組', '一個畫面看進度，照片與時間自動留存'],
+  ['主管｜派工靠記憶', '誰在哪裡、做到哪裡，要一個個問', '派工、回報、簽核都在同一處'],
+  ['第一線｜回報太麻煩', '下班還要整理照片和文字', '拍照、語音、簽名就完成']
+];
+
+function showPain(i) {
+  if (!document.getElementById('pt')) return;
+  [document.getElementById('pt').textContent, document.getElementById('pq').textContent, document.getElementById('pa').textContent] = PAIN[i];
+  document.querySelectorAll('[data-pain]').forEach((b) => b.classList.toggle('on', Number(b.dataset.pain) === i));
+}
+
+function render() {
+  const key = T[location.hash.slice(1)] ? location.hash.slice(1) : 'crew';
+  const t = T[key];
+  document.getElementById('switch').innerHTML = Object.entries(T).map(([k, v]) => `<a href="#${k}" class="${k === key ? 'on' : ''}">${v.tab}</a>`).join('');
+  const app = document.getElementById('app');
+  app.style.cssText = Object.entries(t.theme).map(([k, v]) => `--${k}:${v}`).join(';');
+  app.innerHTML = `<header><div class="wrap"><b>${t.name}</b><button class="burger">選單</button><nav>${t.nav.map(([id, label]) => `<button data-go="${id}">${label}</button>`).join('')}</nav></div></header>${t.body()}<footer>© ${t.name}（雛形示意，文字與數字需換成真實資料）</footer><div class="bar"><a class="btn ghost" style="color:var(--p)">撥打電話</a><a class="btn">${t.cta}</a></div>`;
+  showPain(0);
+  scrollTo(0, 0);
+}
+
+document.addEventListener('click', (e) => {
+  const go = e.target.closest('[data-go]');
+  const pain = e.target.closest('[data-pain]');
+  if (e.target.closest('.burger')) document.querySelector('header nav').classList.toggle('open');
+  if (go) {
+    document.querySelector('header nav').classList.remove('open');
+    document.getElementById(go.dataset.go)?.scrollIntoView();
+  }
+  if (pain) showPain(Number(pain.dataset.pain));
+});
+addEventListener('hashchange', render);
+render();
+</script>
+</body>
+</html>

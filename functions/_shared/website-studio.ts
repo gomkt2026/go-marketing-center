@@ -1,6 +1,6 @@
 import type { Env } from './env';
 import { getSql } from './db';
-import { loadExistingProfile } from './brand-interview';
+import { loadExistingProfile, type BrandProfile } from './brand-interview';
 import { ensureSettings, rolesForBrand, withProductHelp } from './product-help';
 import { DEFAULT_PUBLIC_BASE } from './media';
 import {
@@ -17,7 +17,7 @@ import {
 
 export const SECTION_TYPES: SectionType[] = [
   'hero', 'services', 'about', 'features', 'faq', 'contact',
-  'latest_posts', 'events', 'ai_chat', 'press', 'line_cta',
+  'latest_posts', 'events', 'ai_chat', 'press', 'line_cta', 'gallery', 'steps',
 ];
 
 export type ExternalLevel = 'L0' | 'L1' | 'L2' | 'L3';
@@ -130,11 +130,79 @@ function contactParts(contact: string | undefined) {
   };
 }
 
+type NewSection = { type: SectionType; props: Record<string, unknown> };
+
+const CREW_TRADES = /修繕|水電|油漆|防水|抓漏|裝修|清洗|工程|營造/;
+
+/** 工班版一頁式：服務對象、項目、施工紀錄、流程、常見問題、聯絡。只放品牌資料裡有的事實。 */
+async function crewSections(env: Env, brandId: string, profile: BrandProfile, contact: ReturnType<typeof contactParts>): Promise<NewSection[]> {
+  // TaskGo 施工紀錄卡的第二張是施工前後對照
+  const cases = await getSql(env)`
+    SELECT file_url FROM brand_assets
+    WHERE brand_id = ${brandId}::uuid AND asset_type = 'image' AND name ~* '(card_02_detail|-02-detail)'
+    ORDER BY created_at DESC LIMIT 6
+  `.catch(() => []);
+  const services = profile.services ?? [];
+  const area = profile.serviceArea ?? '';
+  const faq = [
+    ...(area ? [{ q: '服務哪些地區？', a: `服務地區：${area}。` }] : []),
+    ...(services.length ? [{ q: '可以處理哪些工項？', a: [services.map((s) => s.name).join('、'), services.find((s) => s.description)?.description].filter(Boolean).join('。') }] : []),
+    { q: '怎麼預約現勘？', a: '在下面的聯絡表單留下姓名、電話和需求，我們會跟你聯絡。' },
+  ];
+  return [
+    {
+      type: 'hero',
+      props: {
+        headline: profile.tagline || profile.name || '一句話說清楚你在做什麼',
+        subheadline: [profile.industry, area ? `服務地區：${area}` : ''].filter(Boolean).join('｜'),
+        ctaLabel: '預約現勘', ctaUrl: '#contact', imageUrl: '',
+      },
+    },
+    {
+      type: 'features',
+      props: {
+        title: '你是哪一種需求？', navLabel: '服務對象',
+        items: (profile.audiences ?? []).map((a) => ({ name: a.name, description: (a.painPoints ?? []).join('；') })),
+      },
+    },
+    { type: 'services', props: { title: '服務項目', items: services.map((s) => ({ name: s.name, description: s.description ?? '', price: s.price ?? '' })) } },
+    { type: 'gallery', props: { title: '施工紀錄', navLabel: '施工紀錄', items: (cases as { file_url: string }[]).map((c) => ({ imageUrl: c.file_url, caption: '' })) } },
+    {
+      type: 'steps',
+      props: {
+        title: '合作流程',
+        items: [
+          { name: '留下需求', description: '填表單，說明地點和狀況。' },
+          { name: '安排現勘', description: '約時間到現場查看。' },
+          { name: '確認報價', description: '看過現場後提供報價。' },
+          { name: '施工回報', description: '施工中回報進度、留下照片。' },
+          { name: '完工紀錄', description: '施工前後資料留存可查。' },
+        ],
+      },
+    },
+    { type: 'faq', props: { title: '常見問題', items: faq } },
+    ...(profile.story ? [{ type: 'about' as const, props: { title: '品牌故事', body: profile.story } }] : []),
+    { type: 'latest_posts', props: { title: '最新文章', limit: 3 } },
+    {
+      type: 'contact',
+      props: {
+        title: '聯絡我們', phone: contact.phone, email: contact.email, lineUrl: contact.lineUrl,
+        address: area ? `服務地區：${area}` : '', hours: profile.businessHours ?? '', note: '',
+      },
+    },
+  ];
+}
+
 /** 用品牌問答收集到的資料直接排一版首頁。 */
 async function defaultSections(env: Env, brandId: string) {
   const profile = await loadExistingProfile(env, brandId);
   const contact = contactParts(profile.contact);
-  const home: { type: SectionType; props: Record<string, unknown> }[] = [
+  const trades = `${profile.industry ?? ''} ${(profile.services ?? []).map((s) => s.name).join(' ')}`;
+  // 沒有官網的修繕工班套工班版
+  if (!profile.websiteUrl && CREW_TRADES.test(trades)) {
+    return { profile, template: 'crew', home: await crewSections(env, brandId, profile, contact) };
+  }
+  const home: NewSection[] = [
     {
       type: 'hero',
       props: {
@@ -169,14 +237,14 @@ async function defaultSections(env: Env, brandId: string) {
     },
     { type: 'ai_chat', props: {} },
   ];
-  return { profile, home };
+  return { profile, template: 'service', home };
 }
 
 export async function createStudioSite(env: Env, brand: { id: string; name: string }, userId: string): Promise<WebsiteRow> {
   const sql = getSql(env);
   const existing = (await listWebsites(env, brand.id)).find((w) => w.kind === 'studio');
   if (existing) return existing;
-  const { profile, home } = await defaultSections(env, brand.id);
+  const { profile, template, home } = await defaultSections(env, brand.id);
   const theme: SiteTheme = {
     primary: profile.colors?.[0] ?? '#3A5A7C',
     accent: profile.colors?.[1] ?? profile.colors?.[0] ?? '#F5A623',
@@ -187,7 +255,7 @@ export async function createStudioSite(env: Env, brand: { id: string; name: stri
   };
   const siteRows = await sql`
     INSERT INTO websites (brand_id, name, kind, template, theme, status, created_by)
-    VALUES (${brand.id}::uuid, ${profile.name || brand.name}, 'studio', 'service', ${JSON.stringify(theme)}::jsonb, 'draft', ${userId}::uuid)
+    VALUES (${brand.id}::uuid, ${profile.name || brand.name}, 'studio', ${template}, ${JSON.stringify(theme)}::jsonb, 'draft', ${userId}::uuid)
     RETURNING *
   `;
   const site = mapWebsite(siteRows[0] as Record<string, unknown>);

@@ -8,7 +8,7 @@ import { canManageOrg, canViewOrg } from '../../../_shared/org-access';
 import { getOrgAi, listOrgBots, pickDefaultReviewBot, saveOrgBot, type BotKind, type OrgAi, type ProductionMode } from '../../../_shared/org-ai-settings';
 import { brandsBefore, cancelSwitch, completeSwitch, openExternalWork, reassignWork, startSwitch, switchChecks, type OpenWork } from '../../../_shared/org-cutover';
 import { externalCutoverDigest, listHeldWork, releaseCutoverHolds, ensureCutoverHoldSchema } from '../../../_shared/cutover-holds';
-import { createOrgKey, listOrgKeys, revokeOrgKey, type OrgKeyRole } from '../../../_shared/mcp-auth';
+import { createOrgKey, listOrgKeys, revealOrgKey, revokeOrgKey, type OrgKeyRole } from '../../../_shared/mcp-auth';
 import { orgAiUsage } from '../../../_shared/ai-budget';
 import { lineConfigured, lineQuota, orgLineCount, testLineNotice } from '../../../_shared/line-review';
 import { testOrgBot } from '../../../_shared/bot-notify';
@@ -283,6 +283,11 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
         const label = { produce: '共用製作連線', review: '審核連線', patrol: '海巡連線' }[role];
         const made = await createOrgKey(env, auth.id, id, role, `${org.organizationName}｜${label}`, body.key?.replace === true);
         return made.ok ? done(null, { token: made.token, tokenRole: role }) : error(made.error, 409);
+      }
+      case 'reveal_key': {
+        if (!UUID.test(body.key?.id ?? '')) return error('找不到這把金鑰', 404);
+        const revealed = await revealOrgKey(env, id, body.key!.id!);
+        return revealed.ok ? done(null, { token: revealed.token, tokenRole: revealed.role }) : error(revealed.error, 409);
       }
       case 'revoke_key': {
         if (!UUID.test(body.key?.id ?? '')) return error('找不到這把金鑰', 404);

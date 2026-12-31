@@ -2576,7 +2576,7 @@ export interface OrgBot {
   pingAt: string | null; listAt: string | null; testAt: string | null; testOk: boolean | null; testError: string | null;
 }
 export interface OrgKey {
-  id: string; name: string; keyPrefix: string; lastUsedAt: string | null; createdAt: string; role: OrgKeyRole; superseded: boolean; pingAt: string | null; createdBy: string | null;
+  id: string; name: string; keyPrefix: string; lastUsedAt: string | null; createdAt: string; role: OrgKeyRole; superseded: boolean; pingAt: string | null; createdBy: string | null; canReveal: boolean;
 }
 export interface OrgCheck { id: string; label: string; done: boolean; hint: string }
 export interface OrgWork {
@@ -2627,7 +2627,7 @@ export interface OrgAiView extends OrgAiHead {
 export const orgAiApi = {
   get: (organizationId: string) => request<OrgAiView | OrgAiSummary>(`/api/organizations/${organizationId}/ai-settings`),
   act: (organizationId: string, body: {
-    action: 'save' | 'save_bot' | 'test_bot' | 'test_line' | 'create_key' | 'revoke_key' | 'start_switch' | 'cancel_switch' | 'complete_switch' | 'reassign' | 'release_holds';
+    action: 'save' | 'save_bot' | 'test_bot' | 'test_line' | 'create_key' | 'reveal_key' | 'revoke_key' | 'start_switch' | 'cancel_switch' | 'complete_switch' | 'reassign' | 'release_holds';
     settings?: OrgAiSettingsPatch;
     bot?: { kind: OrgBotKind; id?: string | null; name?: string; webhookUrl?: string; webhookAuth?: string };
     key?: { role?: OrgKeyRole; replace?: boolean; id?: string };

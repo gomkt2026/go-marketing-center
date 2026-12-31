@@ -123,7 +123,7 @@ const KEY_TEXT: Record<OrgKeyRole, { title: string; suffix: string; use: string 
   patrol: { title: '海巡連線', suffix: '-patrol', use: '讀海巡設定、送出找到的貼文' },
 };
 
-/** 一種角色一把金鑰。金鑰只在產生當下顯示一次。 */
+/** 一種角色一把金鑰。組織管理者之後可以再顯示同一把，不必每次重新產生。 */
 export function KeyCard({ view, busy, act, role }: Props & { role: OrgKeyRole }) {
   const [token, setToken] = useState<string | null>(null);
   const text = KEY_TEXT[role];
@@ -132,8 +132,14 @@ export function KeyCard({ view, busy, act, role }: Props & { role: OrgKeyRole })
   const setup = connectionSetup(view.organization.slug, role);
 
   async function create(replace: boolean) {
-    if (replace && !window.confirm('會產生新的金鑰。舊金鑰先保留，等你確認 AI 都改用新的之後再撤銷。繼續？')) return;
+    if (replace && !window.confirm('會產生新的金鑰。舊金鑰先保留 7 天，等你確認 AI 都改用新的之後再撤銷。繼續？')) return;
     const next = await act({ action: 'create_key', key: { role, replace } });
+    if (next?.token) setToken(next.token);
+  }
+
+  async function reveal() {
+    if (!current) return;
+    const next = await act({ action: 'reveal_key', key: { id: current.id } });
     if (next?.token) setToken(next.token);
   }
 
@@ -147,10 +153,10 @@ export function KeyCard({ view, busy, act, role }: Props & { role: OrgKeyRole })
       {!current && <Button disabled={busy} style={{ justifySelf: 'start' }} onClick={() => void create(false)}>建立{text.title}</Button>}
       {token && (
         <div className="notice-warn settings-block">
-          <strong>金鑰只顯示這一次</strong>
+          <strong>請複製這把金鑰</strong>
           <code style={{ overflowWrap: 'anywhere' }}>{token}</code>
           <div><CopyButton text={token} label="複製金鑰" variant="primary" /></div>
-          <p>貼到 AI 工具的連線設定或安全表單。不要貼進聊天訊息。</p>
+          <p>貼到 AI 工具的連線設定或安全表單。不要貼進聊天訊息。之後還可以再按「顯示金鑰」。</p>
         </div>
       )}
       {current && (
@@ -158,6 +164,9 @@ export function KeyCard({ view, busy, act, role }: Props & { role: OrgKeyRole })
           <pre className="copy-box">{setup}</pre>
           <div className="review-buttons">
             <CopyButton text={setup} label="複製連線說明" />
+            {current.canReveal
+              ? <Button variant="secondary" disabled={busy} onClick={() => void reveal()}>顯示金鑰</Button>
+              : <span className="muted">這把金鑰建立時還沒保存，無法再顯示。若你沒留下原文，才需要重新產生一次。</span>}
             <Button variant="ghost" disabled={busy} onClick={() => void create(true)}>重新產生金鑰</Button>
           </div>
         </>

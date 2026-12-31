@@ -54,6 +54,7 @@ const DDL = [
     revision INTEGER NOT NULL, expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   `CREATE TABLE IF NOT EXISTS line_webhook_events (event_id TEXT PRIMARY KEY, created_at TIMESTAMPTZ NOT NULL DEFAULT now())`,
   `ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS superseded_at TIMESTAMPTZ`,
+  `ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS key_enc TEXT`,
   `ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS ping_at TIMESTAMPTZ`,
   `ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS list_at TIMESTAMPTZ`,
   `ALTER TABLE mcp_api_keys DROP CONSTRAINT IF EXISTS mcp_api_keys_key_role_check`,

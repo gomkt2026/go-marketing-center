@@ -2,6 +2,7 @@ import type { Env } from './env';
 import type { AuthUser } from './auth';
 import { getAuthUserById } from './auth';
 import { getSql } from './db';
+import { decryptToken, encryptToken } from './crypto';
 import { ensureOrgAiSchema } from './org-ai-schema';
 
 export interface McpKeyRow {
@@ -67,6 +68,7 @@ export async function ensureMcpTables(env: Env): Promise<void> {
   `;
   await sql`ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS organization_id UUID REFERENCES organizations(id) ON DELETE CASCADE`;
   await sql`ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS key_role TEXT`;
+  await sql`ALTER TABLE mcp_api_keys ADD COLUMN IF NOT EXISTS key_enc TEXT`;
   await sql`
     CREATE TABLE IF NOT EXISTS mcp_tool_calls (
       id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -139,7 +141,7 @@ export async function createMcpKey(env: Env, userId: string, name: string): Prom
 }
 
 export type OrgKeyRole = 'review' | 'patrol' | 'produce';
-export interface OrgKeyRow extends McpKeyRow { role: OrgKeyRole; superseded: boolean; pingAt: string | null; listAt: string | null; createdBy: string | null }
+export interface OrgKeyRow extends McpKeyRow { role: OrgKeyRole; superseded: boolean; pingAt: string | null; listAt: string | null; createdBy: string | null; canReveal: boolean }
 
 /** 換新的製作金鑰後，舊的最多再用幾天 */
 const SUPERSEDED_DAYS = 7;
@@ -154,6 +156,7 @@ export async function createOrgKey(
   await ensureMcpTables(env);
   const token = generateMcpToken();
   const keyHash = await hashToken(token);
+  const keyEnc = await encryptToken(env, token);
   const sql = getSql(env);
   const label = name.trim().slice(0, 40) || '組織連線';
   try {
@@ -163,8 +166,8 @@ export async function createOrgKey(
       await sql`UPDATE mcp_api_keys SET superseded_at = now() WHERE organization_id = ${organizationId}::uuid AND key_role = 'produce' AND superseded_at IS NULL AND revoked_at IS NULL`;
     }
     const rows = await sql`
-      INSERT INTO mcp_api_keys (user_id, name, key_hash, key_prefix, organization_id, key_role)
-      VALUES (${userId}::uuid, ${label}, ${keyHash}, ${token.slice(0, 12)}, ${organizationId}::uuid, ${role})
+      INSERT INTO mcp_api_keys (user_id, name, key_hash, key_enc, key_prefix, organization_id, key_role)
+      VALUES (${userId}::uuid, ${label}, ${keyHash}, ${keyEnc}, ${token.slice(0, 12)}, ${organizationId}::uuid, ${role})
       RETURNING id, name, key_prefix, last_used_at, revoked_at, created_at
     `;
     return { ok: true, token, key: mapKey(rows[0] as Record<string, unknown>) };
@@ -180,7 +183,7 @@ export async function createOrgKey(
 export async function listOrgKeys(env: Env, organizationId: string): Promise<OrgKeyRow[]> {
   await ensureMcpTables(env);
   const rows = await getSql(env)`
-    SELECT k.id, k.name, k.key_prefix, k.last_used_at, k.revoked_at, k.created_at, k.key_role, k.superseded_at, k.ping_at, k.list_at, u.display_name
+    SELECT k.id, k.name, k.key_prefix, k.last_used_at, k.revoked_at, k.created_at, k.key_role, k.superseded_at, k.ping_at, k.list_at, k.key_enc IS NOT NULL AS can_reveal, u.display_name
     FROM mcp_api_keys k LEFT JOIN users u ON u.id = k.user_id
     WHERE k.organization_id = ${organizationId}::uuid AND k.revoked_at IS NULL AND k.key_role IN ('review', 'patrol', 'produce')
       AND (k.superseded_at IS NULL OR k.superseded_at > now() - make_interval(days => ${SUPERSEDED_DAYS}::int))
@@ -189,7 +192,27 @@ export async function listOrgKeys(env: Env, organizationId: string): Promise<Org
   return (rows as Record<string, unknown>[]).map((row) => ({
     ...mapKey(row), role: row.key_role as OrgKeyRole, superseded: Boolean(row.superseded_at),
     pingAt: row.ping_at ? String(row.ping_at) : null, listAt: row.list_at ? String(row.list_at) : null, createdBy: (row.display_name as string | null) ?? null,
+    canReveal: Boolean(row.can_reveal),
   }));
+}
+
+/** 組織管理者之後還能再取出同一把金鑰。舊資料若當初沒加密保存，就取不回來。 */
+export async function revealOrgKey(env: Env, organizationId: string, keyId: string): Promise<{ ok: true; token: string; role: OrgKeyRole } | { ok: false; error: string }> {
+  await ensureMcpTables(env);
+  const rows = await getSql(env)`
+    SELECT key_enc, key_role FROM mcp_api_keys
+    WHERE id = ${keyId}::uuid AND organization_id = ${organizationId}::uuid AND revoked_at IS NULL
+      AND key_role IN ('review', 'patrol', 'produce')
+    LIMIT 1
+  `;
+  const row = rows[0] as { key_enc: string | null; key_role: OrgKeyRole } | undefined;
+  if (!row) return { ok: false, error: '找不到這把金鑰，或已經撤銷' };
+  if (!row.key_enc) return { ok: false, error: '這把金鑰建立時還沒保存，無法再顯示。請重新產生一次，之後就能重複複製' };
+  try {
+    return { ok: true, token: await decryptToken(env, row.key_enc), role: row.key_role };
+  } catch {
+    return { ok: false, error: '金鑰讀取失敗，請重新產生一次' };
+  }
 }
 
 export async function revokeOrgKey(env: Env, organizationId: string, keyId: string): Promise<boolean> {

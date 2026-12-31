@@ -443,3 +443,5 @@ MCP 金鑰種類：
 | 海巡交接 | `functions/_shared/reply-handoff.ts` |
 | 排程 | `workers/scheduler/src/index.ts` |
 | 製作 Skill | `.cursor/skills/go-content-produce/SKILL.md` |
+| 審核 Skill | `.cursor/skills/go-content-review/SKILL.md` |
+| 交接操作手冊 | `docs/org-ai-grokbot-handoff.md` |

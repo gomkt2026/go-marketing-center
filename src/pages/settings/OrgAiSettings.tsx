@@ -8,6 +8,7 @@ import { ErrorState, LoadingState } from '@/hooks/useAsyncData';
 import { useBrand } from '@/context/BrandContext';
 import { useAsyncData } from '@/hooks/useAsyncData';
 import { orgAiApi, orgApi, type OrgAiSummary, type OrgAiView, type ProductionMode } from '@/lib/api';
+import { HandoffCard } from './HandoffCard';
 import { BotCard, BudgetCard, ConnectionCard, KeyCard, LineReviewCard, ReviewMethodCard, WeeklyCard } from './OrgAiCards';
 import { HeldWorkCard, SwitchCard, WorkCard } from './OrgAiSwitch';
 
@@ -161,6 +162,7 @@ function OrgPanel({ orgId }: { orgId: string }) {
           <BotCard {...shared} kind="produce" />
           <BotCard {...shared} kind="video" />
           <ReviewMethodCard {...shared} />
+          <HandoffCard view={view} busy={busy} />
         </>
       )}
       {!undecided && chosen === 'go' && <LineReviewCard {...shared} onRefresh={() => void load()} />}

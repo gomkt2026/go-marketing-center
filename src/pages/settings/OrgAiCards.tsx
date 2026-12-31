@@ -7,6 +7,7 @@ import { CopyButton } from '@/components/ui/CopyButton';
 import type { OrgAiView, OrgBotKind, OrgKeyRole, ProductionMode } from '@/lib/api';
 import { LineBindBox } from './LineBindBox';
 import type { OrgAct } from './OrgAiSettings';
+import { connectionSetup } from './org-handoff';
 
 interface Props { view: OrgAiView; busy: boolean; act: OrgAct }
 
@@ -121,7 +122,6 @@ const KEY_TEXT: Record<OrgKeyRole, { title: string; suffix: string; use: string 
   review: { title: '審核連線', suffix: '-review', use: '讀待審稿、核准或退回' },
   patrol: { title: '海巡連線', suffix: '-patrol', use: '讀海巡設定、送出找到的貼文' },
 };
-const mcpUrl = () => `${window.location.origin}/mcp`;
 
 /** 一種角色一把金鑰。金鑰只在產生當下顯示一次。 */
 export function KeyCard({ view, busy, act, role }: Props & { role: OrgKeyRole }) {
@@ -129,10 +129,7 @@ export function KeyCard({ view, busy, act, role }: Props & { role: OrgKeyRole })
   const text = KEY_TEXT[role];
   const keys = view.keys.filter((key) => key.role === role);
   const current = keys.find((key) => !key.superseded) ?? null;
-  const name = `go-marketing-${view.organization.slug}${text.suffix}`;
-  const setup = [
-    '請新增一條 MCP 連線：', `連線名稱：${name}`, `MCP 網址：${mcpUrl()}`, '驗證方式：自訂標頭', '標頭名稱：x-api-key', '標頭的值：由我在連線設定的安全欄位自己填入，請不要叫我貼在對話裡。',
-  ].join('\n');
+  const setup = connectionSetup(view.organization.slug, role);
 
   async function create(replace: boolean) {
     if (replace && !window.confirm('會產生新的金鑰。舊金鑰先保留，等你確認 AI 都改用新的之後再撤銷。繼續？')) return;
@@ -190,11 +187,12 @@ export function ConnectionCard(props: Props) {
           <strong>加到哪裡：</strong>打開 Grok Bot 裡負責產稿的 AI 對話，請它新增一條連線。連線會加到你的 Grok Bot 帳號，加一次即可，其他 bot 也能使用，不用每個 bot 各裝一次。
           <span className="muted"> 用其他 AI 工具，請在它的「連接器」或「MCP」設定新增同一條連線。</span>
         </li>
-        <li><strong>要填什麼：</strong>產生金鑰後，把連線說明貼給 AI，金鑰自己填進連線設定。</li>
+        <li><strong>要填什麼：</strong>產生金鑰後，把連線說明貼給 AI，金鑰自己填進連線設定。不要把金鑰貼在對話裡。</li>
+        <li><strong>Grok Bot：</strong>打開負責製作的對話，新增 MCP。連線加到這個帳號後，其他製作 bot 也能用。審核連線不要給製作 bot。</li>
       </ol>
       <KeyCard {...props} role="produce" />
       {switching && <p className="muted">確認所有 AI 都改用新連線後，再移除舊的品牌連線。不要動其他組織的連線。</p>}
-      <p className="muted">AI 還不知道怎麼領工作和交稿？把 <a href="/downloads/go-content-produce-SKILL.md" download>內容製作 Skill</a> 交給它。</p>
+      <p className="muted">AI 還不知道怎麼領工作和交稿？把 <a href="/downloads/go-content-produce-SKILL.md" download>內容製作 Skill</a> 交給它。完整交接包在下面「交給對方的 Grok Bot」。</p>
     </Card>
   );
 }
@@ -286,7 +284,11 @@ export function ReviewMethodCard(props: Props) {
         <p className="muted">外部 AI 版統一由組織的審核 bot 處理稿件與海巡回覆。若單一品牌要另外用 LINE 通知或審核，請到該品牌的「AI 與通知」下方設定。</p>
       </Card>
       <BotCard {...props} kind="review" />
-      <Card className="settings-card"><KeyCard {...props} role="review" /></Card>
+      <Card className="settings-card">
+        <p className="muted">審核連線只給品牌秘書。請對方在 Grok Bot 連線設定自己填金鑰，不要貼在對話裡。審核 Skill 和交接包在下面「交給對方的 Grok Bot」。</p>
+        <KeyCard {...props} role="review" />
+        <p className="muted"><a href="/downloads/go-content-review-SKILL.md" download>下載審核 Skill</a></p>
+      </Card>
     </>
   );
 }

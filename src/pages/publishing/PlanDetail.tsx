@@ -13,7 +13,7 @@ const MODE_HINT: Record<PlanMode, string> = {
   external: '開放給你連接的 AI 領取，做好後交回這一篇，再送待審。',
   existing: '從素材庫選或上傳圖片、影片，寫好文案就送待審。',
 };
-const VIDEO_KINDS = [['', '一般影片'], ['short_drama', '短劇'], ['pain_point_video', '痛點影片'], ['repair_weekly', '每週維修']];
+const VIDEO_KINDS = [['short_drama', '短劇'], ['pain_point_video', '痛點影片'], ['repair_weekly', '每週維修']];
 
 /** 還沒核准的行程：看原因、改時間主題、刪除、選怎麼產內容。entry 是空的代表新增。 */
 export function PlanDetail({ slug, entry, startAt, production, reassignTo = [], onClose, onDone }: {
@@ -45,7 +45,7 @@ export function PlanDetail({ slug, entry, startAt, production, reassignTo = [], 
   const [body, setBody] = useState(entry?.body ?? '');
   const [kept] = useState<PostMediaItem[]>(() => (returned ? entry!.media : []).map((m, i) => ({ id: `kept:${m.url}`, name: `原本的${m.kind === 'video' ? '影片' : '圖片'} ${i + 1}`, url: m.url, kind: m.kind === 'video' ? 'video' : 'image' } as PostMediaItem)));
   const [chosen, setChosen] = useState<PostMediaItem[]>(kept);
-  const [videoKind, setVideoKind] = useState('');
+  const [videoKind, setVideoKind] = useState('short_drama');
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -288,7 +288,7 @@ export function PlanDetail({ slug, entry, startAt, production, reassignTo = [], 
             </label>
             <div className="review-buttons">
               <Button variant="secondary" disabled={busy !== null || !draft.title.trim()} onClick={() => void writeCopy()}>{busy === 'copy' ? '寫作中…' : body.trim() ? '請 AI 重寫' : '請 AI 寫文案'}</Button>
-              <Button disabled={busy !== null || invalid || !body.trim() || (entry !== null && dirty)} onClick={() => void compose()}>{busy === 'compose' ? '送出中…' : '送待審'}</Button>
+              <Button disabled={busy !== null || invalid || !body.trim() || (hasVideo && !videoKind) || (entry !== null && dirty)} onClick={() => void compose()}>{busy === 'compose' ? '送出中…' : '送待審'}</Button>
               <Button variant="ghost" disabled={busy !== null} onClick={() => setComposing(false)}>返回</Button>
             </div>
             {entry && dirty && <small>主題或時間改過，請先按「儲存修改」。</small>}

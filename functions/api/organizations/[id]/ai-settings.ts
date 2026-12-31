@@ -117,7 +117,7 @@ async function view(env: Env, user: AuthUser, org: OrgAi) {
       cutoverDigest: cutover?.digest ?? null,
       cutoverPreview: cutover?.preview ?? [],
     } : null,
-    heldWork, pendingReviewCount: pendingReview,
+    heldWork, pendingReviewCount: pendingReview, personalKeys,
     /** 日常狀態還缺什麼。沒設定不算錯誤，只是列出來 */
     todo: org.status === 'active' ? (await switchChecks(env, org, org.mode, [])).filter((check) => !check.done) : [],
   };

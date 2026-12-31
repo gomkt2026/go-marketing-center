@@ -2619,6 +2619,7 @@ export interface OrgAiView extends OrgAiHead {
     cutoverDigest: string | null; cutoverPreview: OrgCutoverPreviewRow[];
   } | null;
   heldWork: OrgHeldWork[]; pendingReviewCount: number;
+  personalKeys: Array<{ id: string; name: string; keyPrefix: string; owner: string; mine: boolean; lastAt: string }>;
   todo: OrgCheck[];
   note?: string | null; token?: string; tokenRole?: OrgKeyRole;
 }

@@ -14,6 +14,20 @@ description: 通用內容製作 Skill：收到 Go 的製作通知後，用組織
 - 你同時替兩個組織工作時，各用各的連線，不能混用。
 - 金鑰只填在連線設定或安全表單。不要請使用者貼在聊天訊息，也不要把金鑰寫進檔案或回覆。
 
+### 請對方在 Grok Bot 接上
+
+把這份 Skill 交給製作 bot 之後，請對方依組織 AI 設定裡的連線說明新增 MCP，不要把金鑰寫進這份檔案。
+
+1. 打開 Grok Bot 裡負責製作的對話。連線會加到這個 Grok Bot 帳號，加一次即可，其他製作 bot 也能使用。
+2. 新增一條 MCP 連線：
+   - 連線名稱：`go-marketing-<組織代碼>`，例如匠管是 `go-marketing-jiangguan`
+   - MCP 網址：Go 網站的 `/mcp`，正式站是 `https://go-marketing-center.pages.dev/mcp`
+   - 驗證方式：自訂標頭
+   - 標頭名稱：`x-api-key`
+   - 標頭的值：由對方在連線設定的安全欄位自己填入組織的共用製作金鑰。不要叫對方把金鑰貼在對話裡。
+3. 不要把審核連線或海巡連線交給製作 bot。
+4. 接上後呼叫 `ping_go` 並帶 `assignee_id`，再呼叫 `list_brands` 並帶 `assignee_id`。`assignee_id` 用組織 AI 設定或通知裡的值。
+
 第一次接上時：呼叫 `ping_go` 並帶 `assignee_id`，再呼叫 `list_brands` 並帶 `assignee_id`。
 
 ## 收到任何通知，先做這五步
@@ -47,7 +61,9 @@ description: 通用內容製作 Skill：收到 Go 的製作通知後，用組織
 
 1. `claim_schedule_item` 領取。
 2. 做好後用 `create_video_upload` 拿上傳網址，用 POST multipart（欄位名 `file`）把影片傳上去，會拿到 asset id。網址 15 分鐘內有效，只能用一次。
-3. `submit_pending_post` 帶 `schedule_item_id`，把 asset id 放進 `media`，交回同一篇。
+3. `submit_pending_post` 帶 `schedule_item_id`，把 asset id 放進 `media`，交回同一篇。影片工單要標類型：`short_drama`、`pain_point_video`、`repair_weekly` 或 `tutorial`。社群短影音用 `short_drama`。
+
+做不了就用 `release_schedule_item` 放回去，並說明原因。
 
 ## 手動任務（`agent_task`）
 

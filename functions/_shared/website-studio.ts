@@ -1,6 +1,7 @@
 import type { Env } from './env';
 import { getSql } from './db';
-import { loadExistingProfile, type BrandProfile } from './brand-interview';
+import { loadExistingProfile } from './brand-interview';
+import { LAYOUTS, buildLayout, isLayoutId, mergeLayout, recommendLayout, type LayoutId, type LayoutSection } from './website-layouts';
 import { ensureSettings, rolesForBrand, withProductHelp } from './product-help';
 import { DEFAULT_PUBLIC_BASE } from './media';
 import {
@@ -73,7 +74,7 @@ function mapWebsite(r: Record<string, unknown>): WebsiteRow {
     theme: (r.theme && typeof r.theme === 'object' ? r.theme : {}) as SiteTheme,
     status: (r.status as WebsiteRow['status']) ?? 'draft',
     publishedVersionId: (r.published_version_id as string | null) ?? null,
-    updatedAt: String(r.updated_at),
+    updatedAt: new Date(r.updated_at as string).toISOString(),
   };
 }
 
@@ -121,130 +122,13 @@ export async function loadPages(env: Env, websiteId: string): Promise<PageRow[]>
   }));
 }
 
-function contactParts(contact: string | undefined) {
-  const text = contact ?? '';
-  return {
-    phone: text.match(/0\d{1,3}[-\s]?\d{3,4}[-\s]?\d{3,4}/)?.[0] ?? '',
-    email: text.match(/[\w.+-]+@[\w-]+\.[\w.-]+/)?.[0] ?? '',
-    lineUrl: text.match(/https?:\/\/(lin\.ee|line\.me)\/[^\s，。]+/)?.[0] ?? '',
-  };
-}
-
-type NewSection = { type: SectionType; props: Record<string, unknown> };
-
-const CREW_TRADES = /修繕|水電|油漆|防水|抓漏|裝修|清洗|工程|營造/;
-
-/** 工班版一頁式：服務對象、項目、施工紀錄、流程、常見問題、聯絡。只放品牌資料裡有的事實。 */
-async function crewSections(env: Env, brandId: string, profile: BrandProfile, contact: ReturnType<typeof contactParts>): Promise<NewSection[]> {
-  // TaskGo 施工紀錄卡的第二張是施工前後對照
-  const cases = await getSql(env)`
-    SELECT file_url FROM brand_assets
-    WHERE brand_id = ${brandId}::uuid AND asset_type = 'image' AND name ~* '(card_02_detail|-02-detail)'
-    ORDER BY created_at DESC LIMIT 6
-  `.catch(() => []);
-  const services = profile.services ?? [];
-  const area = profile.serviceArea ?? '';
-  const faq = [
-    ...(area ? [{ q: '服務哪些地區？', a: `服務地區：${area}。` }] : []),
-    ...(services.length ? [{ q: '可以處理哪些工項？', a: [services.map((s) => s.name).join('、'), services.find((s) => s.description)?.description].filter(Boolean).join('。') }] : []),
-    { q: '怎麼預約現勘？', a: '在下面的聯絡表單留下姓名、電話和需求，我們會跟你聯絡。' },
-  ];
-  return [
-    {
-      type: 'hero',
-      props: {
-        headline: profile.tagline || profile.name || '一句話說清楚你在做什麼',
-        subheadline: [profile.industry, area ? `服務地區：${area}` : ''].filter(Boolean).join('｜'),
-        ctaLabel: '預約現勘', ctaUrl: '#contact', imageUrl: '',
-      },
-    },
-    {
-      type: 'features',
-      props: {
-        title: '你是哪一種需求？', navLabel: '服務對象',
-        items: (profile.audiences ?? []).map((a) => ({ name: a.name, description: (a.painPoints ?? []).join('；') })),
-      },
-    },
-    { type: 'services', props: { title: '服務項目', items: services.map((s) => ({ name: s.name, description: s.description ?? '', price: s.price ?? '' })) } },
-    { type: 'gallery', props: { title: '施工紀錄', navLabel: '施工紀錄', items: (cases as { file_url: string }[]).map((c) => ({ imageUrl: c.file_url, caption: '' })) } },
-    {
-      type: 'steps',
-      props: {
-        title: '合作流程',
-        items: [
-          { name: '留下需求', description: '填表單，說明地點和狀況。' },
-          { name: '安排現勘', description: '約時間到現場查看。' },
-          { name: '確認報價', description: '看過現場後提供報價。' },
-          { name: '施工回報', description: '施工中回報進度、留下照片。' },
-          { name: '完工紀錄', description: '施工前後資料留存可查。' },
-        ],
-      },
-    },
-    { type: 'faq', props: { title: '常見問題', items: faq } },
-    ...(profile.story ? [{ type: 'about' as const, props: { title: '品牌故事', body: profile.story } }] : []),
-    { type: 'latest_posts', props: { title: '最新文章', limit: 3 } },
-    {
-      type: 'contact',
-      props: {
-        title: '聯絡我們', phone: contact.phone, email: contact.email, lineUrl: contact.lineUrl,
-        address: area ? `服務地區：${area}` : '', hours: profile.businessHours ?? '', note: '',
-      },
-    },
-  ];
-}
-
-/** 用品牌問答收集到的資料直接排一版首頁。 */
-async function defaultSections(env: Env, brandId: string) {
-  const profile = await loadExistingProfile(env, brandId);
-  const contact = contactParts(profile.contact);
-  const trades = `${profile.industry ?? ''} ${(profile.services ?? []).map((s) => s.name).join(' ')}`;
-  // 沒有官網的修繕工班套工班版
-  if (!profile.websiteUrl && CREW_TRADES.test(trades)) {
-    return { profile, template: 'crew', home: await crewSections(env, brandId, profile, contact) };
-  }
-  const home: NewSection[] = [
-    {
-      type: 'hero',
-      props: {
-        headline: profile.tagline || profile.name || '一句話說清楚你在做什麼',
-        subheadline: profile.industry ?? '',
-        ctaLabel: contact.lineUrl ? '加入 LINE 詢問' : '聯絡我們',
-        ctaUrl: contact.lineUrl || '#contact',
-        imageUrl: '',
-      },
-    },
-    {
-      type: 'services',
-      props: {
-        title: '服務項目',
-        items: (profile.services ?? []).map((s) => ({ name: s.name, description: s.description ?? '', price: s.price ?? '' })),
-      },
-    },
-    { type: 'about', props: { title: '品牌故事', body: profile.story ?? '' } },
-    { type: 'latest_posts', props: { title: '最新文章', limit: 3 } },
-    { type: 'events', props: { title: '近期活動' } },
-    {
-      type: 'contact',
-      props: {
-        title: '聯絡我們',
-        phone: contact.phone,
-        email: contact.email,
-        lineUrl: contact.lineUrl,
-        address: profile.serviceArea ? `服務地區：${profile.serviceArea}` : '',
-        hours: profile.businessHours ?? '',
-        note: '',
-      },
-    },
-    { type: 'ai_chat', props: {} },
-  ];
-  return { profile, template: 'service', home };
-}
-
-export async function createStudioSite(env: Env, brand: { id: string; name: string }, userId: string): Promise<WebsiteRow> {
+export async function createStudioSite(env: Env, brand: { id: string; name: string }, userId: string, layout?: LayoutId): Promise<WebsiteRow> {
   const sql = getSql(env);
   const existing = (await listWebsites(env, brand.id)).find((w) => w.kind === 'studio');
   if (existing) return existing;
-  const { profile, template, home } = await defaultSections(env, brand.id);
+  const profile = await loadExistingProfile(env, brand.id);
+  const template = layout ?? recommendLayout(profile);
+  const home = await buildLayout(env, brand.id, profile, template);
   const theme: SiteTheme = {
     primary: profile.colors?.[0] ?? '#3A5A7C',
     accent: profile.colors?.[1] ?? profile.colors?.[0] ?? '#F5A623',
@@ -278,6 +162,18 @@ export async function createStudioSite(env: Env, brand: { id: string; name: stri
   return site;
 }
 
+/** 算出換版面後的首頁區塊，不寫入資料庫。使用者看過預覽、按存草稿才算數。 */
+export async function layoutDraft(env: Env, brandId: string, from: string, to: LayoutId, current: LayoutSection[]): Promise<LayoutSection[]> {
+  const profile = await loadExistingProfile(env, brandId);
+  const all = await Promise.all(LAYOUTS.map((l) => buildLayout(env, brandId, profile, l.id)));
+  const built = (id: LayoutId) => all[LAYOUTS.findIndex((l) => l.id === id)];
+  return mergeLayout(current.filter((s) => SECTION_TYPES.includes(s.type)), built(isLayoutId(from) ? from : 'pro'), built(to), all);
+}
+
+export async function recommendedLayout(env: Env, brandId: string): Promise<LayoutId> {
+  return recommendLayout(await loadExistingProfile(env, brandId));
+}
+
 export async function upsertExternalSite(env: Env, brand: { id: string; name: string }, input: { url: string; level: ExternalLevel }): Promise<WebsiteRow> {
   const sql = getSql(env);
   const url = input.url.trim();
@@ -304,7 +200,7 @@ export async function updateSite(env: Env, site: WebsiteRow, patch: { name?: str
   await sql`
     UPDATE websites
     SET name = ${patch.name?.trim() || site.name}, theme = ${JSON.stringify(theme)}::jsonb,
-        template = ${patch.template?.trim() || site.template}, updated_at = now()
+        template = ${isLayoutId(patch.template) ? patch.template : site.template}, updated_at = now()
     WHERE id = ${site.id}::uuid
   `;
 }
@@ -350,14 +246,16 @@ export async function savePage(env: Env, site: WebsiteRow, input: PageInput): Pr
     `;
     pageId = (rows[0] as { id: string }).id;
   }
-  await sql`DELETE FROM website_sections WHERE page_id = ${pageId}::uuid`;
-  const sections = input.sections.filter((s) => (SECTION_TYPES as string[]).includes(s.type)).slice(0, 40);
-  for (const [i, s] of sections.entries()) {
-    await sql`
-      INSERT INTO website_sections (website_id, page_id, type, sort_order, props, hidden)
-      VALUES (${site.id}::uuid, ${pageId}::uuid, ${s.type}, ${i}, ${JSON.stringify(s.props ?? {})}::jsonb, ${Boolean(s.hidden)})
-    `;
-  }
+  const sections = input.sections
+    .filter((s) => (SECTION_TYPES as string[]).includes(s.type)).slice(0, 40)
+    .map((s, i) => ({ type: s.type, sort_order: i, props: s.props ?? {}, hidden: Boolean(s.hidden) }));
+  // 刪舊的和寫新的在同一個指令裡，中途斷線也不會只剩一半的區塊
+  await sql`
+    WITH gone AS (DELETE FROM website_sections WHERE page_id = ${pageId}::uuid)
+    INSERT INTO website_sections (website_id, page_id, type, sort_order, props, hidden)
+    SELECT ${site.id}::uuid, ${pageId}::uuid, x.type, x.sort_order, x.props, x.hidden
+    FROM jsonb_to_recordset(${JSON.stringify(sections)}::jsonb) AS x(type text, sort_order int, props jsonb, hidden boolean)
+  `;
   await sql`UPDATE websites SET updated_at = now() WHERE id = ${site.id}::uuid`;
   return pageId;
 }
@@ -391,14 +289,15 @@ export async function publishSite(env: Env, site: WebsiteRow, userId: string, no
   if (!snapshot.pages.some((p) => p.path === '/')) throw new Error('要先有首頁才能發布');
   const next = await sql`SELECT coalesce(max(version_number), 0) + 1 AS n FROM website_versions WHERE website_id = ${site.id}::uuid`;
   const versionNumber = Number((next[0] as { n: number }).n);
+  // 更新時間對齊發布時間，工作台才分得出「發布後又改過」
   const rows = await sql`
     INSERT INTO website_versions (website_id, version_number, snapshot, note, published_by)
     VALUES (${site.id}::uuid, ${versionNumber}, ${JSON.stringify(snapshot)}::jsonb, ${note?.trim() || null}, ${userId}::uuid)
     RETURNING id
   `;
   await sql`
-    UPDATE websites SET status = 'published', published_version_id = ${(rows[0] as { id: string }).id}::uuid, updated_at = now()
-    WHERE id = ${site.id}::uuid
+    UPDATE websites w SET status = 'published', published_version_id = v.id, updated_at = v.published_at
+    FROM website_versions v WHERE w.id = ${site.id}::uuid AND v.id = ${(rows[0] as { id: string }).id}::uuid
   `;
   return { versionNumber };
 }
@@ -414,7 +313,7 @@ export async function listVersions(env: Env, websiteId: string) {
     id: String(r.id),
     versionNumber: Number(r.version_number),
     note: (r.note as string | null) ?? null,
-    publishedAt: String(r.published_at),
+    publishedAt: new Date(r.published_at as string).toISOString(),
     publishedBy: (r.display_name as string | null) ?? null,
   }));
 }
@@ -440,7 +339,8 @@ export async function restoreVersion(env: Env, site: WebsiteRow, versionId: stri
     }
   }
   await sql`
-    UPDATE websites SET name = ${snapshot.name}, theme = ${JSON.stringify(snapshot.theme)}::jsonb, updated_at = now()
+    UPDATE websites SET name = ${snapshot.name}, theme = ${JSON.stringify(snapshot.theme)}::jsonb,
+        template = ${snapshot.template || site.template}, updated_at = now()
     WHERE id = ${site.id}::uuid
   `;
 }
@@ -779,7 +679,7 @@ export async function seoCheckExternal(url: string): Promise<SeoCheck[]> {
 // 公開輸出
 // ============================================================================
 
-async function renderData(env: Env, brand: { id: string; slug: string }, websiteId: string): Promise<RenderData> {
+export async function renderData(env: Env, brand: { id: string; slug: string }, websiteId: string): Promise<RenderData> {
   const sql = getSql(env);
   const appOrigin = (env.PUBLIC_BASE_URL ?? DEFAULT_PUBLIC_BASE).replace(/\/$/, '');
   const [posts, events, press] = await Promise.all([

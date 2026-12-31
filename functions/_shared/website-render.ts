@@ -99,6 +99,27 @@ function absolute(url: string | null | undefined, data: RenderData): string | un
   return url.startsWith('/') ? `${data.appOrigin}${url}` : url;
 }
 
+function luminance(color: string): number {
+  const hex = color.replace('#', '');
+  const full = hex.length < 6 ? hex.slice(0, 3).replace(/./g, '$&$&') : hex.slice(0, 6);
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const v = parseInt(full.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+/** 深色字或白字，挑在這個底色上看得清楚的。品牌色是黃色、淺綠時白字會看不見。 */
+function textOn(color: string): string {
+  return 1.05 / (luminance(color) + 0.05) >= 3 ? '#FFFFFF' : '#1F2328';
+}
+
+/** 按鈕色跟主色太接近時，放在主色底上會看不見 */
+function blends(a: string, b: string): boolean {
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y);
+  return (high + 0.05) / (low + 0.05) < 1.25;
+}
+
 function safeColor(value: unknown, fallback: string): string {
   const v = String(value ?? '').trim();
   return /^#[0-9a-f]{3,8}$/i.test(v) ? v : fallback;
@@ -181,7 +202,10 @@ document.querySelectorAll('form[data-lead]').forEach(function (f) {
 });
 </script>`;
 
-function renderSection(section: SnapshotSection, data: RenderData, opts: RenderOptions, siteName: string): string {
+/** 主視覺用滿版大圖的版面。其他版面是左文右圖。 */
+const COVER_HERO = new Set(['crew', 'trade', 'pro']);
+
+function renderSection(section: SnapshotSection, data: RenderData, opts: RenderOptions, siteName: string, template: string): string {
   const p = section.props ?? {};
   const title = str(p, 'title');
   const heading = title ? `<h2>${esc(title)}</h2>` : '';
@@ -191,20 +215,24 @@ function renderSection(section: SnapshotSection, data: RenderData, opts: RenderO
         ? `<a class="btn" href="${safeHref(p.ctaUrl)}">${esc(p.ctaLabel)}</a>`
         : '';
       const src = asset(p.imageUrl, data, opts);
-      const img = src ? `<img class="hero-img" src="${src}" alt="${esc(p.headline)}">` : '';
-      return `<section class="hero${img ? '' : ' solid'}"><div class="wrap${img ? ' hero-grid' : ''}"><div><h1>${esc(p.headline)}</h1>${p.subheadline ? `<p class="lead">${esc(p.subheadline)}</p>` : ''}${cta}</div>${img}</div></section>`;
+      const text = `<h1>${esc(p.headline)}</h1>${p.subheadline ? `<p class="lead">${esc(p.subheadline)}</p>` : ''}${cta}`;
+      if (!src) return `<section class="hero solid"><div class="wrap"><div>${text}</div></div></section>`;
+      if (COVER_HERO.has(template)) {
+        return `<section class="hero cover"><img class="hero-bg" src="${src}" alt=""><div class="wrap"><div class="hero-text">${text}</div></div></section>`;
+      }
+      return `<section class="hero"><div class="wrap hero-grid"><div>${text}</div><img class="hero-img" src="${src}" alt="${esc(p.headline)}"></div></section>`;
     }
     case 'services':
     case 'features': {
-      const items = list<{ name?: string; description?: string; price?: string }>(p.items);
+      const items = list<{ name?: string; description?: string; price?: string; imageUrl?: string }>(p.items).filter((it) => it.name || it.description);
       if (!items.length) return '';
-      return `<section><div class="wrap">${heading}<div class="cards">${items.map((it) => `<div class="card"><h3>${esc(it.name)}</h3>${it.description ? `<p>${esc(it.description)}</p>` : ''}${it.price ? `<div class="price">${esc(it.price)}</div>` : ''}</div>`).join('')}</div></div></section>`;
+      return `<section class="sec-${section.type}"><div class="wrap">${heading}<div class="cards">${items.map((it) => `<div class="card">${asset(it.imageUrl, data, opts) ? `<img class="pic" src="${asset(it.imageUrl, data, opts)}" alt="" loading="lazy">` : ''}<h3>${esc(it.name)}</h3>${it.description ? `<p>${esc(it.description)}</p>` : ''}${it.price ? `<div class="price">${esc(it.price)}</div>` : ''}</div>`).join('')}</div></div></section>`;
     }
     case 'gallery': {
       const items = list<{ imageUrl?: string; caption?: string }>(p.items)
         .map((it) => ({ src: asset(it.imageUrl, data, opts), caption: it.caption }))
         .filter((it) => it.src);
-      if (!items.length) return opts.preview ? `<section><div class="wrap">${heading}<p class="muted">（還沒有照片，沒放照片時正式網站不顯示這一區）</p></div></section>` : '';
+      if (!items.length) return opts.preview ? `<section data-empty><div class="wrap">${heading}<p class="muted">（還沒有照片，沒放照片時正式網站不顯示這一區）</p></div></section>` : '';
       return `<section class="alt"><div class="wrap">${heading}<div class="gallery">${items.map((it) => `<figure><a href="${it.src}" target="_blank" rel="noopener"><img src="${it.src}" alt="${esc(it.caption || title || siteName)}" loading="lazy"></a>${it.caption ? `<figcaption>${esc(it.caption)}</figcaption>` : ''}</figure>`).join('')}</div></div></section>`;
     }
     case 'steps': {
@@ -213,6 +241,7 @@ function renderSection(section: SnapshotSection, data: RenderData, opts: RenderO
       return `<section><div class="wrap">${heading}<ol class="steps">${items.map((it) => `<li><h3>${esc(it.name)}</h3>${it.description ? `<p>${esc(it.description)}</p>` : ''}</li>`).join('')}</ol></div></section>`;
     }
     case 'about':
+      if (!str(p, 'body')) return opts.preview ? `<section data-empty><div class="wrap narrow">${heading}<p class="muted">（還沒寫內容，正式網站不顯示這一區）</p></div></section>` : '';
       return `<section><div class="wrap narrow">${heading}${paragraphs(str(p, 'body'))}</div></section>`;
     case 'faq': {
       const items = list<{ q?: string; a?: string }>(p.items).filter((i) => i.q);
@@ -234,11 +263,11 @@ function renderSection(section: SnapshotSection, data: RenderData, opts: RenderO
     case 'latest_posts': {
       const limit = Math.max(1, Math.min(12, Number(p.limit ?? 3) || 3));
       const posts = data.posts.slice(0, limit);
-      if (!posts.length) return opts.preview ? `<section><div class="wrap">${heading}<p class="muted">（還沒有發布的文章，發布後會自動出現）</p></div></section>` : '';
+      if (!posts.length) return opts.preview ? `<section data-empty><div class="wrap">${heading}<p class="muted">（還沒有發布的文章，發布後會自動出現）</p></div></section>` : '';
       return `<section><div class="wrap">${heading || '<h2>最新文章</h2>'}<div class="cards">${posts.map((post) => `<a class="card post" href="${link(opts.basePath, `/blog/${post.slug}`)}">${post.coverUrl ? `<img src="${asset(post.coverUrl, data, opts)}" alt="${esc(post.title)}">` : ''}<h3>${esc(post.title)}</h3>${post.excerpt ? `<p>${esc(post.excerpt)}</p>` : ''}<span class="muted">${formatDate(post.publishedAt)}</span></a>`).join('')}</div><p><a href="${link(opts.basePath, '/blog')}">看全部文章 →</a></p></div></section>`;
     }
     case 'events': {
-      if (!data.events.length) return opts.preview ? `<section><div class="wrap">${heading}<p class="muted">（目前沒有開放報名的活動）</p></div></section>` : '';
+      if (!data.events.length) return opts.preview ? `<section data-empty><div class="wrap">${heading}<p class="muted">（目前沒有開放報名的活動）</p></div></section>` : '';
       return `<section class="alt"><div class="wrap">${heading || '<h2>近期活動</h2>'}<div class="cards">${data.events.map((ev) => `<a class="card" href="${esc(`${data.appOrigin}/e/${ev.slug}`)}"><h3>${esc(ev.title)}</h3><p class="muted">${formatDate(ev.eventDate)}${ev.location ? `・${esc(ev.location)}` : ''}</p><span class="btn small">立即報名</span></a>`).join('')}</div></div></section>`;
     }
     case 'press': {
@@ -265,7 +294,7 @@ function themeCss(theme: SiteTheme): string {
   const font = theme.font === 'serif'
     ? '"Noto Serif TC", serif'
     : '"Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif';
-  return `:root{--p:${primary};--a:${accent};--bg:${bg};--t:${text}}
+  return `:root{--p:${primary};--a:${accent};--bg:${bg};--t:${text};--pt:${textOn(primary)};--at:${textOn(accent)}}
 *{box-sizing:border-box}body{margin:0;font-family:${font};color:var(--t);background:var(--bg);line-height:1.75}
 a{color:var(--p)}img{max-width:100%}
 .wrap{max-width:1120px;margin:0 auto;padding:0 20px}.narrow{max-width:760px}.center{text-align:center}
@@ -274,17 +303,25 @@ header.top .wrap{display:flex;align-items:center;gap:16px;height:64px}
 header.top .brand{display:flex;align-items:center;gap:10px;font-weight:800;color:var(--t);text-decoration:none;font-size:18px}
 header.top .brand img{height:36px;width:auto}
 header.top nav{margin-left:auto;display:flex;gap:18px;flex-wrap:wrap}header.top nav a{color:var(--t);text-decoration:none;font-size:15px}
-section{padding:56px 0;scroll-margin-top:64px}section.alt{background:#0000000a}section.band{background:var(--p);color:#fff}
+section{padding:56px 0;scroll-margin-top:64px}section.alt{background:#0000000a}section.band{background:var(--p);color:var(--pt)}
 h1{font-size:clamp(28px,5vw,46px);line-height:1.25;margin:0 0 16px}h2{font-size:clamp(22px,3.4vw,30px);margin:0 0 20px}h3{margin:0 0 8px;font-size:18px}
 .hero{padding:72px 0;background:linear-gradient(180deg,#0000000a,transparent)}
 .hero-grid{display:grid;grid-template-columns:1.1fr .9fr;gap:32px;align-items:center}
 .hero-img{border-radius:16px;width:100%;object-fit:cover;max-height:420px}
 .lead{font-size:18px;opacity:.85;margin:0 0 24px}
-.hero.solid{background:var(--p);color:#fff}.hero.solid h1{max-width:18em}
+.hero.solid{background:var(--p);color:var(--pt)}.hero.solid h1{max-width:18em}${blends(primary, accent) ? '.hero.solid .btn{background:var(--pt);color:var(--p)}' : ''}
+.hero.cover{position:relative;overflow:hidden;background:#111;color:#fff;padding:0}.hero-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.hero.cover::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,#000000c7 0%,#0000008f 45%,#0000001f 100%)}
+.hero.cover .wrap{position:relative;z-index:1;display:flex;align-items:center;min-height:480px;padding-top:64px;padding-bottom:64px}.hero-text{max-width:620px}
+.card .pic{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;margin-bottom:12px}
+.t-crew .sec-features .card{border-top:4px solid var(--a)}
+.t-info .hero:not(.solid){background:color-mix(in srgb,var(--p) 8%,var(--bg))}.t-info .sec-services{background:color-mix(in srgb,var(--p) 5%,var(--bg))}.t-info .sec-features .card{border:0;border-left:4px solid var(--a);border-radius:0 14px 14px 0;box-shadow:0 2px 12px #0000000f}
+.t-trade .sec-services .cards{grid-template-columns:repeat(auto-fill,minmax(210px,1fr))}.t-trade .sec-services .pic{aspect-ratio:1}
+.t-pro .hero.cover .wrap{min-height:560px}.t-pro h2{text-align:center}.t-pro .sec-features .card{border:0;border-top:1px solid #0002;border-radius:0;padding:20px 0;background:none}
 .gallery{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.gallery figure{margin:0}.gallery img{display:block;width:100%;border-radius:12px}.gallery figcaption{font-size:14px;margin-top:6px}
 .steps{list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;counter-reset:step}
 .steps li{counter-increment:step;border-top:3px solid var(--a);padding-top:12px}.steps li::before{content:counter(step);display:block;font-size:28px;font-weight:800;color:var(--a);line-height:1.3}
-.btn{display:inline-block;background:var(--a);color:#fff;padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:700}
+.btn{display:inline-block;background:var(--a);color:var(--at);padding:12px 22px;border-radius:999px;text-decoration:none;font-weight:700}
 .btn.light{background:#fff;color:var(--p)}.btn.small{padding:6px 14px;font-size:14px;margin-top:8px}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
 .card{display:block;border:1px solid #0002;border-radius:14px;padding:20px;background:#fff;color:var(--t);text-decoration:none}
@@ -300,7 +337,7 @@ ul.plain{list-style:none;padding:0}ul.plain li{padding:4px 0}ul.press{padding-le
 article.post{padding:48px 0}article.post .body{font-size:17px}article.post .body h2{margin-top:32px}
 footer.foot{padding:32px 0;border-top:1px solid #0001;font-size:14px;opacity:.75}
 .preview-bar{background:#F5B700;color:#222;text-align:center;font-size:13px;padding:6px}
-@media(max-width:760px){.hero-grid,.lead-form{grid-template-columns:1fr}section{scroll-margin-top:104px}
+@media(max-width:760px){.hero.cover .wrap,.t-pro .hero.cover .wrap{min-height:420px;align-items:flex-end;padding-bottom:36px}.hero.cover::after{background:linear-gradient(0deg,#000000d9 0%,#00000080 60%,#0000001f 100%)}.hero-grid,.lead-form{grid-template-columns:1fr}section{scroll-margin-top:104px}
 header.top .wrap{flex-wrap:wrap;height:auto;padding-top:12px;padding-bottom:8px;gap:4px}header.top nav{width:100%;margin:0;flex-wrap:nowrap;overflow-x:auto;white-space:nowrap}header.top nav:empty{display:none}
 .gallery{grid-auto-flow:column;grid-template-columns:none;grid-auto-columns:82%;overflow-x:auto;scroll-snap-type:x mandatory}.gallery figure{scroll-snap-align:start}}`;
 }
@@ -335,7 +372,7 @@ ${canonical ? `<link rel="canonical" href="${esc(canonical)}">` : ''}
 ${params.description ? `<meta property="og:description" content="${esc(params.description)}">` : ''}
 ${params.ogImage ? `<meta property="og:image" content="${esc(absolute(params.ogImage, data))}">` : ''}
 ${opts.preview ? '<meta name="robots" content="noindex">' : ''}
-<style>${themeCss(snapshot.theme)}</style>${ld}</head><body>
+<style>${themeCss(snapshot.theme)}</style>${ld}</head><body class="t-${esc(snapshot.template)}">
 ${opts.preview ? '<div class="preview-bar">預覽模式：這是草稿，還沒發布</div>' : ''}
 <header class="top"><div class="wrap"><a class="brand" href="${link(opts.basePath, '/')}">${logo ? `<img src="${logo}" alt="${esc(snapshot.name)}">` : ''}<span>${esc(snapshot.name)}</span></a><nav>${nav}${hasPosts ? `<a href="${link(opts.basePath, '/blog')}">文章</a>` : ''}</nav></div></header>
 <main>${params.body}</main>
@@ -348,11 +385,13 @@ export function renderPage(snapshot: SiteSnapshot, path: string, data: RenderDat
   if (!page) return null;
   const onePage = snapshot.pages.length === 1;
   const anchors: { id: string; label: string }[] = [];
-  const body = page.sections.map((s) => {
-    const html = renderSection(s, data, opts, snapshot.name);
+  const body = page.sections.map((s, i) => {
+    const raw = renderSection(s, data, opts, snapshot.name, snapshot.template);
+    // 工作台靠這個編號把預覽和左邊的編輯欄位對起來
+    const html = opts.preview ? raw.replace('<section', `<section data-section="${i}"`) : raw;
     const label = str(s.props ?? {}, 'navLabel') || NAV_LABEL[s.type];
     const id = s.type === 'contact' ? 'contact' : `s-${s.type}`;
-    if (!onePage || !html || !label || anchors.some((a) => a.id === id)) return html;
+    if (!onePage || !html || html.includes(' data-empty') || !label || anchors.some((a) => a.id === id)) return html;
     anchors.push({ id, label });
     return s.type === 'contact' ? html : html.replace('<section', `<section id="${id}"`);
   }).join('\n');

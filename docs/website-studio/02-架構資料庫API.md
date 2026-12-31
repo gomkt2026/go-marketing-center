@@ -37,7 +37,10 @@
 
 - `GET`：Studio、外部官網、頁面與區塊、網域、文章、發布紀錄、預覽與公開網址
 - `POST { action }`：
-  - `create_studio`：用品牌問答資料產首頁草稿
+  - `create_studio { layout }`：用品牌問答資料排好所選版面的首頁草稿
+  - `save_draft { websiteId, site, pages }`：工作台存草稿，一次存外觀、版面和有改的頁面
+  - `layout_draft { websiteId, from, layout, sections }`：算出換版面後的區塊，不寫入資料庫
+  - `list_images`、`generate_image { section, subject, hint }`：選圖和 AI 產圖。AI 圖在素材庫是停用狀態，社群發文不會挑到
   - `set_external { url, level }`
   - `update_site { websiteId, name, theme }`
   - `save_page { websiteId, page }`、`delete_page`

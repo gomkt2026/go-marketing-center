@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, requireBrandAccess } from '../../../_shared/auth';
 import { error } from '../../../_shared/response';
 import { renderSitePath, resolveByBrandSlug } from '../../../_shared/website-studio';
 
@@ -11,6 +11,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   const slug = context.params.slug as string;
   const resolved = await resolveByBrandSlug(context.env, slug);
   if (!resolved) return error('這個品牌還沒有 Studio 官網', 404);
+  const access = requireBrandAccess(auth, resolved.brand.id);
+  if (access !== true) return access;
   const path = new URL(context.request.url).searchParams.get('path') || '/';
   const base = `/api/brands/${slug}/website-preview?path=`;
   const out = await renderSitePath(context.env, resolved, path, { basePath: '', preview: true });

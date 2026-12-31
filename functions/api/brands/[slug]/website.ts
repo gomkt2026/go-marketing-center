@@ -1,6 +1,6 @@
 import type { PagesFunction } from '@cloudflare/workers-types';
 import type { Env } from '../../../_shared/env';
-import { requireAuth } from '../../../_shared/auth';
+import { requireAuth, requireBrandAccess } from '../../../_shared/auth';
 import { getBrandBySlug } from '../../../_shared/queries';
 import { json, error } from '../../../_shared/response';
 import { DEFAULT_PUBLIC_BASE } from '../../../_shared/media';
@@ -15,10 +15,13 @@ import {
   listDomains,
   listPosts,
   listVersions,
+  layoutDraft,
   listWebsites,
   loadPages,
   publishSite,
+  recommendedLayout,
   removeDomain,
+  renderData,
   restoreVersion,
   savePage,
   savePost,
@@ -32,20 +35,24 @@ import {
   type PageInput,
 } from '../../../_shared/website-studio';
 import { SECTION_LABEL } from '../../../_shared/website-render';
+import { LAYOUTS, isLayoutId, type LayoutSection } from '../../../_shared/website-layouts';
+import { generateWebsiteImage, listWebsiteImages } from '../../../_shared/website-images';
+import { toClientError } from '../../../_shared/openai';
 
 async function snapshotFor(env: Env, brand: { id: string; slug: string }) {
   const websites = await listWebsites(env, brand.id);
   const studio = websites.find((w) => w.kind === 'studio') ?? null;
   const external = websites.find((w) => w.kind === 'external') ?? null;
   const appOrigin = (env.PUBLIC_BASE_URL ?? DEFAULT_PUBLIC_BASE).replace(/\/$/, '');
-  const [pages, domains, posts, versions] = studio
+  const [pages, domains, posts, versions, previewData] = studio
     ? await Promise.all([
       loadPages(env, studio.id),
       listDomains(env, studio.id),
       listPosts(env, studio.id),
       listVersions(env, studio.id),
+      renderData(env, brand, studio.id),
     ])
-    : [[], [], [], []];
+    : [[], [], [], [], null];
   return {
     studio,
     external,
@@ -53,6 +60,10 @@ async function snapshotFor(env: Env, brand: { id: string; slug: string }) {
     domains,
     posts,
     versions,
+    /** 工作台用這份資料在瀏覽器即時畫草稿 */
+    previewData,
+    layouts: LAYOUTS,
+    recommendedLayout: studio ? null : await recommendedLayout(env, brand.id),
     previewUrl: `${appOrigin}/api/brands/${brand.slug}/website-preview`,
     publicUrl: `${appOrigin}/s/${brand.slug}`,
     cnameTarget: env.CF_SAAS_CNAME_TARGET || null,
@@ -67,6 +78,8 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
   if (auth instanceof Response) return auth;
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
   try {
     return json(await snapshotFor(context.env, brand));
   } catch (e) {
@@ -81,13 +94,15 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   if (auth.role === 'viewer') return error('唯讀帳號不能改官網', 403);
   const brand = await getBrandBySlug(context.env, context.params.slug as string);
   if (!brand) return error('Brand not found', 404);
+  const access = requireBrandAccess(auth, brand.id);
+  if (access !== true) return access;
   const env = context.env;
   const body = await context.request.json().catch(() => ({})) as Record<string, unknown> & { action?: string };
   const action = body.action ?? '';
 
   try {
     if (action === 'create_studio') {
-      await createStudioSite(env, brand, auth.id);
+      await createStudioSite(env, brand, auth.id, isLayoutId(body.layout) ? body.layout : undefined);
       return json(await snapshotFor(env, brand));
     }
     if (action === 'set_external') {
@@ -107,6 +122,38 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     if (!site) return error('找不到這個網站', 404);
 
     switch (action) {
+      case 'layout_draft': {
+        if (!isLayoutId(body.layout) || !Array.isArray(body.sections)) return error('找不到這個版面', 400);
+        return json({ sections: await layoutDraft(env, brand.id, String(body.from ?? site.template), body.layout, body.sections as LayoutSection[]) });
+      }
+      case 'list_images':
+        return json({ items: await listWebsiteImages(env, brand.id) });
+      case 'generate_image':
+        try {
+          return json(await generateWebsiteImage(env, brand, {
+            template: String(body.template ?? site.template),
+            section: String(body.section ?? ''),
+            subject: String(body.subject ?? ''),
+            hint: String(body.hint ?? ''),
+            userId: auth.id,
+          }));
+        } catch (e) {
+          console.error('[website] 產圖失敗', e);
+          const mapped = toClientError(e, '產圖');
+          return error(mapped.message.includes('{') ? '產圖沒有成功，請過一會再試一次' : mapped.message, mapped.status);
+        }
+      case 'save_draft': {
+        const pages = (Array.isArray(body.pages) ? body.pages : []) as PageInput[];
+        if (pages.some((p) => !p || !p.id || typeof p.title !== 'string' || !Array.isArray(p.sections))) return error('頁面資料不完整', 400);
+        const look = (body.site ?? {}) as { name?: unknown; theme?: unknown; template?: unknown };
+        for (const p of pages) await savePage(env, site, p);
+        await updateSite(env, site, {
+          name: typeof look.name === 'string' ? look.name : undefined,
+          theme: look.theme && typeof look.theme === 'object' ? look.theme as Record<string, string> : undefined,
+          template: typeof look.template === 'string' ? look.template : undefined,
+        });
+        break;
+      }
       case 'update_site':
         await updateSite(env, site, {
           name: typeof body.name === 'string' ? body.name : undefined,

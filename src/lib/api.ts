@@ -1,4 +1,5 @@
 import type { User, AIAgent } from '@/types';
+import type { RenderData } from '../../functions/_shared/website-render';
 
 export class ApiError extends Error {
   constructor(public status: number, message: string, public data?: Record<string, unknown>) {
@@ -2227,6 +2228,10 @@ export interface WebsitePost {
 
 export interface SeoCheck { id: string; label: string; ok: boolean; detail: string; level: 'error' | 'warn' | 'info' }
 
+export type LayoutId = 'crew' | 'info' | 'trade' | 'pro';
+export interface WebsiteLayout { id: LayoutId; label: string; fit: string; hero: 'cover' | 'split'; sections: string[] }
+export interface WebsiteImage { id: string; name: string; url: string; ai: boolean }
+
 export interface WebsiteWorkbench {
   studio: WebsiteSite | null;
   external: WebsiteSite | null;
@@ -2240,20 +2245,28 @@ export interface WebsiteWorkbench {
   cloudflareReady: boolean;
   sectionTypes: { type: string; label: string }[];
   externalLevels: Record<ExternalLevel, { label: string; detail: string }>;
+  previewData: RenderData | null;
+  layouts: WebsiteLayout[];
+  /** 還沒產站時才有：依品牌資料建議的版面 */
+  recommendedLayout: LayoutId | null;
   published?: number;
 }
 
-const websitePost = <T = WebsiteWorkbench>(slug: string, body: Record<string, unknown>) =>
-  request<T>(`/api/brands/${slug}/website`, { method: 'POST', body: JSON.stringify(body), timeoutMs: 60_000 });
+const websitePost = <T = WebsiteWorkbench>(slug: string, body: Record<string, unknown>, timeoutMs = 60_000) =>
+  request<T>(`/api/brands/${slug}/website`, { method: 'POST', body: JSON.stringify(body), timeoutMs, timeoutMessage: '等太久了，請再試一次' });
 
 export const websiteApi = {
   load: (slug: string) => request<WebsiteWorkbench>(`/api/brands/${slug}/website`),
-  createStudio: (slug: string) => websitePost(slug, { action: 'create_studio' }),
+  createStudio: (slug: string, layout: LayoutId) => websitePost(slug, { action: 'create_studio', layout }),
+  /** 換版面後的首頁區塊。只計算，不存檔 */
+  layoutDraft: (slug: string, websiteId: string, from: string, layout: LayoutId, sections: WebsiteSection[]) =>
+    websitePost<{ sections: WebsiteSection[] }>(slug, { action: 'layout_draft', websiteId, from, layout, sections }),
+  saveDraft: (slug: string, websiteId: string, site: { name: string; theme: SiteTheme; template: string }, pages: WebsitePage[]) =>
+    websitePost(slug, { action: 'save_draft', websiteId, site, pages }),
+  images: (slug: string, websiteId: string) => websitePost<{ items: WebsiteImage[] }>(slug, { action: 'list_images', websiteId }),
+  generateImage: (slug: string, websiteId: string, input: { template: string; section: string; subject: string; hint: string }) =>
+    websitePost<{ item: WebsiteImage }>(slug, { action: 'generate_image', websiteId, ...input }, 95_000),
   setExternal: (slug: string, url: string, level: ExternalLevel) => websitePost(slug, { action: 'set_external', url, level }),
-  updateSite: (slug: string, websiteId: string, patch: { name?: string; theme?: SiteTheme }) =>
-    websitePost(slug, { action: 'update_site', websiteId, ...patch }),
-  savePage: (slug: string, websiteId: string, page: Omit<WebsitePage, 'id' | 'sortOrder'> & { id?: string | null }) =>
-    websitePost(slug, { action: 'save_page', websiteId, page }),
   deletePage: (slug: string, websiteId: string, pageId: string) => websitePost(slug, { action: 'delete_page', websiteId, pageId }),
   publish: (slug: string, websiteId: string, note?: string) => websitePost(slug, { action: 'publish', websiteId, note }),
   restoreVersion: (slug: string, websiteId: string, versionId: string) => websitePost(slug, { action: 'restore_version', websiteId, versionId }),

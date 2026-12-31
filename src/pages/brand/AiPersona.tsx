@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { PageHeader } from '@/components/ui/PageHeader';
 import { Card } from '@/components/ui/Card';
@@ -11,10 +11,14 @@ import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
 import { api } from '@/lib/api';
 import type { AgentWithPersona } from '@/types';
 
-type Voice = '' | 'male' | 'female';
-interface Draft { nickname: string; characterTitle: string; temperament: string; catchphrase: string; focus: string; voice: Voice }
+type Voice = '' | 'male' | 'female' | 'custom';
+interface Draft {
+  nickname: string; characterTitle: string; temperament: string; catchphrase: string; focus: string;
+  voice: Voice; voiceId?: string; voiceLabel?: string;
+}
+interface LibraryVoice { voiceId: string; name: string; labels: Record<string, string> }
 
-const FIELDS: { key: Exclude<keyof Draft, 'voice'>; label: string; hint?: string; long?: boolean }[] = [
+const FIELDS: { key: Exclude<keyof Draft, 'voice' | 'voiceId' | 'voiceLabel'>; label: string; hint?: string; long?: boolean }[] = [
   { key: 'nickname', label: '名字', hint: '兩到三個字，例如：阿豪' },
   { key: 'characterTitle', label: '角色', hint: '例如：工班師傅。也會影響頭像造型' },
   { key: 'temperament', label: '個性和說話方式', long: true },
@@ -31,6 +35,12 @@ const toDraft = (agent?: AgentWithPersona): Draft => ({
   voice: '',
 });
 
+function voiceTags(labels: Record<string, string>): string {
+  return [labels.gender, labels.accent, labels.language, labels.age, labels.use_case ?? labels['use case']]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /** 品牌 › AI 人物。關掉只影響會議室，不影響寫稿。 */
 export function AiPersona() {
   const { brand: slug = '' } = useParams();
@@ -44,9 +54,32 @@ export function AiPersona() {
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [library, setLibrary] = useState<LibraryVoice[]>([]);
+  const [voicesLoading, setVoicesLoading] = useState(false);
+  const [voicesError, setVoicesError] = useState<string | null>(null);
+  const [voiceQuery, setVoiceQuery] = useState('');
   const canManage = user?.role === 'super_admin' || user?.role === 'brand_manager';
+  const editing = draft !== null;
 
-  useEffect(() => { setDraft(null); setNotice(null); setError(null); }, [slug]);
+  useEffect(() => { setDraft(null); setNotice(null); setError(null); setVoiceQuery(''); }, [slug]);
+
+  useEffect(() => {
+    if (!editing || !canManage) return;
+    let stop = false;
+    setVoicesLoading(true);
+    setVoicesError(null);
+    void api.listElevenLabsVoices()
+      .then((data) => { if (!stop) setLibrary(data.voices); })
+      .catch((e) => { if (!stop) setVoicesError(e instanceof Error ? e.message : '聲音清單讀不到'); })
+      .finally(() => { if (!stop) setVoicesLoading(false); });
+    return () => { stop = true; };
+  }, [editing, canManage, slug]);
+
+  const filteredVoices = useMemo(() => {
+    const q = voiceQuery.trim().toLowerCase();
+    if (!q) return library;
+    return library.filter((voice) => `${voice.name} ${Object.values(voice.labels).join(' ')}`.toLowerCase().includes(q));
+  }, [library, voiceQuery]);
 
   if (!brand) return brandsLoading ? <LoadingState /> : <Navigate to="/home" replace />;
   if (query.loading && !query.data) return <LoadingState />;
@@ -74,13 +107,18 @@ export function AiPersona() {
   const redraft = () => run('draft', async () => {
     if (!agent) return;
     const { draft: made } = await api.draftAgentPersona(agent.id);
-    setDraft((d) => ({ ...made, voice: d?.voice ?? '' }));
+    setDraft((d) => ({ ...(d ?? toDraft(agent)), ...made }));
   });
   const save = () => run('save', async () => {
     if (!agent || !draft) return;
-    const { voice, ...fields } = draft;
+    const { voice, voiceId, voiceLabel: _voiceLabel, ...fields } = draft;
     const first = !agent.enabled;
-    await api.updateAgentPersona(agent.id, { ...fields, ...(voice ? { voice } : {}), enabled: true });
+    await api.updateAgentPersona(agent.id, {
+      ...fields,
+      ...(voice === 'male' || voice === 'female' ? { voice } : {}),
+      ...(voice === 'custom' && voiceId ? { voiceId } : {}),
+      enabled: true,
+    });
     setDraft(null);
     setNotice(first ? `${fields.nickname} 建立好了，可以參加 AI 會議室` : '已儲存');
     query.reload();
@@ -95,17 +133,43 @@ export function AiPersona() {
   };
   const avatar = () => run('avatar', async () => {
     if (!agent) return;
-    await api.generateAgentAvatar(agent.id);
-    setNotice('頭像已更新');
-    query.reload();
+    try {
+      await api.generateAgentAvatar(agent.id);
+      setNotice('頭像已更新');
+      query.reload();
+    } catch (e) {
+      query.reload();
+      throw e;
+    }
   });
-  const listen = (voice: Voice, nickname?: string) => {
+  const listen = (opts: { voice?: Voice; voiceId?: string; nickname?: string; playId?: string }) => {
     if (!agent) return;
-    if (player.phase !== 'idle') { player.stop(); return; }
-    void player.play([{ id: 'voice', load: (signal) => api.agentVoicePreview(agent.id, { ...(voice ? { voice } : {}), nickname }, signal) }]);
+    const playId = opts.playId ?? 'voice';
+    if (player.phase !== 'idle' && player.activeId === playId) { player.stop(); return; }
+    void player.play([{
+      id: playId,
+      load: (signal) => api.agentVoicePreview(agent.id, {
+        ...(opts.voice === 'male' || opts.voice === 'female' ? { voice: opts.voice } : {}),
+        ...(opts.voiceId ? { voiceId: opts.voiceId } : {}),
+        nickname: opts.nickname,
+      }, signal),
+    }]);
   };
-  const listenLabel = player.phase === 'loading' ? '準備聲音…' : player.phase === 'playing' ? '停止' : '試聽聲音';
+  const listenLabelFor = (playId: string) => (
+    player.activeId === playId && player.phase === 'loading' ? '準備聲音…'
+      : player.activeId === playId && player.phase === 'playing' ? '停止'
+        : '試聽聲音'
+  );
+  const listenLabel = listenLabelFor('voice');
   const p = agent?.persona;
+  const draftListen = () => {
+    if (!draft) return;
+    listen({
+      voice: draft.voice,
+      voiceId: draft.voice === 'custom' ? draft.voiceId : undefined,
+      nickname: draft.nickname,
+    });
+  };
 
   return (
     <div className="stack">
@@ -127,10 +191,51 @@ export function AiPersona() {
             ))}
             <div className="field">聲音
               <div className="chip-row">
-                {agent?.enabled && p?.voiceId && <button type="button" className="chip" aria-pressed={draft.voice === ''} onClick={() => setDraft({ ...draft, voice: '' })}>維持現在的聲音</button>}
-                <button type="button" className="chip" aria-pressed={draft.voice === 'female'} onClick={() => setDraft({ ...draft, voice: 'female' })}>女聲</button>
-                <button type="button" className="chip" aria-pressed={draft.voice === 'male'} onClick={() => setDraft({ ...draft, voice: 'male' })}>男聲</button>
-                <Button variant="secondary" disabled={!agent} onClick={() => listen(draft.voice, draft.nickname)}>{listenLabel}</Button>
+                {agent?.enabled && p?.voiceId && <button type="button" className="chip" aria-pressed={draft.voice === ''} onClick={() => setDraft({ ...draft, voice: '', voiceId: undefined, voiceLabel: undefined })}>維持現在的聲音</button>}
+                <button type="button" className="chip" aria-pressed={draft.voice === 'female'} onClick={() => setDraft({ ...draft, voice: 'female', voiceId: undefined, voiceLabel: undefined })}>女聲</button>
+                <button type="button" className="chip" aria-pressed={draft.voice === 'male'} onClick={() => setDraft({ ...draft, voice: 'male', voiceId: undefined, voiceLabel: undefined })}>男聲</button>
+                {draft.voice === 'custom' && draft.voiceLabel && <button type="button" className="chip" aria-pressed={true}>已選：{draft.voiceLabel}</button>}
+                <Button variant="secondary" disabled={!agent || (draft.voice === 'custom' && !draft.voiceId)} onClick={draftListen}>{listenLabel}</Button>
+              </div>
+              <div className="voice-picker">
+                <strong>更多 ElevenLabs 聲音</strong>
+                <small>只列出帳號內建聲音。可先搜尋、試聽，再選給這位人物。</small>
+                <input
+                  value={voiceQuery}
+                  onChange={(e) => setVoiceQuery(e.target.value)}
+                  placeholder="搜尋名稱、性別、口音"
+                  maxLength={60}
+                />
+                {voicesLoading && <small>正在讀取聲音清單…</small>}
+                {voicesError && <small>{voicesError}</small>}
+                {!voicesLoading && !voicesError && !filteredVoices.length && <small>沒有符合的內建聲音。</small>}
+                {filteredVoices.length > 0 && (
+                  <ul className="voice-picker-list">
+                    {filteredVoices.map((voice) => {
+                      const tags = voiceTags(voice.labels);
+                      const selected = draft.voice === 'custom' && draft.voiceId === voice.voiceId;
+                      return (
+                        <li key={voice.voiceId} className="voice-picker-row" data-active={selected || undefined}>
+                          <button
+                            type="button"
+                            className="voice-picker-pick"
+                            onClick={() => setDraft({ ...draft, voice: 'custom', voiceId: voice.voiceId, voiceLabel: voice.name })}
+                          >
+                            <span>{voice.name}</span>
+                            {tags && <small>{tags}</small>}
+                          </button>
+                          <Button
+                            variant="secondary"
+                            disabled={!agent}
+                            onClick={() => listen({ voiceId: voice.voiceId, nickname: draft.nickname, playId: voice.voiceId })}
+                          >
+                            {listenLabelFor(voice.voiceId) === '試聽聲音' ? '試聽' : listenLabelFor(voice.voiceId)}
+                          </Button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
               </div>
             </div>
             <div className="chip-row">
@@ -158,8 +263,8 @@ export function AiPersona() {
               {canManage && (
                 <div className="chip-row">
                   <Button onClick={() => { setNotice(null); setDraft(toDraft(agent)); }}>編輯</Button>
-                  <Button variant="secondary" disabled={!p.voiceId} onClick={() => listen('')}>{p.voiceId ? listenLabel : '還沒有聲音'}</Button>
-                  <Button variant="secondary" disabled={busy !== null} onClick={() => void avatar()}>{busy === 'avatar' ? '畫頭像中，約 30 秒…' : p.avatarUrl ? '重畫頭像' : '畫一個頭像'}</Button>
+                  <Button variant="secondary" disabled={!p.voiceId} onClick={() => listen({ voice: '' })}>{p.voiceId ? listenLabel : '還沒有聲音'}</Button>
+                  <Button variant="secondary" disabled={busy !== null} onClick={() => void avatar()}>{busy === 'avatar' ? '畫頭像中，約 1 分鐘…' : p.avatarUrl ? '重畫頭像' : '畫一個頭像'}</Button>
                   <Button variant="ghost" disabled={busy !== null} onClick={turnOff}>停用</Button>
                 </div>
               )}

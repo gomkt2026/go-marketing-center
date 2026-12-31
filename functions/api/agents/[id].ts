@@ -6,6 +6,7 @@ import { json, error } from '../../_shared/response';
 import { logActivity } from '../../_shared/activity';
 import { writeAgentPersona } from '../../_shared/agent-persona';
 import { VOICE_PRESETS } from '../../_shared/brand-onboard';
+import { genderFromVoiceLabels, isPremadeVoiceId, isVoiceIdFormat, listPremadeVoices } from '../../_shared/elevenlabs';
 
 // 更新 Agent 人設(僅覆寫提供的欄位,avatarUrl 由頭像生成端點管理)
 export const onRequestPut: PagesFunction<Env> = async (context) => {
@@ -23,6 +24,8 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
     focus?: string;
     /** 換成系統提供的男聲或女聲 */
     voice?: 'male' | 'female';
+    /** 換成 ElevenLabs 內建預設聲音 */
+    voiceId?: string;
     /** 對外人物的開關；關掉不影響寫稿 */
     enabled?: boolean;
   };
@@ -36,9 +39,32 @@ export const onRequestPut: PagesFunction<Env> = async (context) => {
   for (const key of ['nickname', 'characterTitle', 'temperament', 'catchphrase', 'focus'] as const) {
     if (body[key] !== undefined) persona[key] = String(body[key]).trim().slice(0, 500);
   }
+  if (body.voiceId !== undefined && (body.voice === 'male' || body.voice === 'female')) {
+    return error('請只選一種聲音', 400);
+  }
   if (body.voice === 'male' || body.voice === 'female') {
     persona.voiceGender = body.voice;
     persona.voiceId = VOICE_PRESETS[body.voice].voiceId;
+  } else if (body.voiceId !== undefined) {
+    const voiceId = String(body.voiceId).trim();
+    if (!isVoiceIdFormat(voiceId)) return error('聲音編號不正確', 400);
+    const preset = (Object.entries(VOICE_PRESETS) as Array<['male' | 'female', { voiceId: string }]>).find(([, item]) => item.voiceId === voiceId);
+    if (preset) {
+      persona.voiceGender = preset[0];
+      persona.voiceId = preset[1].voiceId;
+    } else {
+      try {
+        if (!await isPremadeVoiceId(context.env, voiceId)) return error('只能選 ElevenLabs 內建聲音', 400);
+        const picked = (await listPremadeVoices(context.env)).find((voice) => voice.voiceId === voiceId);
+        persona.voiceId = voiceId;
+        const gender = genderFromVoiceLabels(picked?.labels);
+        if (gender) persona.voiceGender = gender;
+        else delete persona.voiceGender;
+      } catch (e) {
+        console.error('[agent] 驗證聲音失敗', e);
+        return error('聲音清單暫時讀不到，請稍後再試', 502);
+      }
+    }
   }
   if (typeof body.enabled === 'boolean') {
     if (body.enabled && !persona.nickname) return error('請先填名字', 400);

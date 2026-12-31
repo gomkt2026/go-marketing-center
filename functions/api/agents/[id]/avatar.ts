@@ -3,7 +3,7 @@ import type { Env } from '../../../_shared/env';
 import { requireAuth } from '../../../_shared/auth';
 import { getSql } from '../../../_shared/db';
 import { json, error } from '../../../_shared/response';
-import { generateImage } from '../../../_shared/openai';
+import { generateImage, toClientError } from '../../../_shared/openai';
 import { putMedia } from '../../../_shared/media';
 import { writeAgentPersona } from '../../../_shared/agent-persona';
 
@@ -44,7 +44,10 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
   ].filter(Boolean).join(' ');
 
   try {
-    const bytes = await generateImage(context.env, { prompt, size: '1024x1024' });
+    // 頭像提示已是具體英文描述；略過 polish 並用 medium，避免 Pages 與瀏覽器先斷線
+    const bytes = await generateImage(context.env, {
+      prompt, size: '1024x1024', polish: false, quality: 'medium', timeoutMs: 75_000,
+    });
     // 頭像走 avatars/ 前綴,不在排程的 generated/ 清理範圍內,不會被 31 天清掉
     const key = `avatars/${agent.brand_slug ?? 'shared'}/${crypto.randomUUID()}.png`;
     const avatarUrl = await putMedia(context.env, key, bytes);
@@ -53,6 +56,7 @@ export const onRequestPost: PagesFunction<Env> = async (context) => {
     await writeAgentPersona(context.env, agentId, newPersona);
     return json({ avatarUrl });
   } catch (e) {
-    return error(`頭像生成失敗:${e instanceof Error ? e.message : '未知錯誤'}`, 502);
+    const mapped = toClientError(e, '頭像生成');
+    return error(mapped.message, mapped.status);
   }
 };

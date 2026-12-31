@@ -1,5 +1,6 @@
 import type { Env } from './env';
 import type { MeetingEmotion } from './meeting-ai';
+import { cacheGet, cacheSet } from './cache';
 
 // ElevenLabs Text-to-Dialogue(eleven_v3):多說話人對話語音合成
 // 官方限制:單次請求最多 10 個 voice_id,總字數建議 <= 2000 字元
@@ -163,6 +164,113 @@ export async function cloneVoice(
   }
   const data = await res.json() as { voice_id: string; requires_verification?: boolean };
   return { voiceId: data.voice_id, requiresVerification: !!data.requires_verification };
+}
+
+export interface PremadeVoice {
+  voiceId: string;
+  name: string;
+  labels: Record<string, string>;
+}
+
+const PREMADE_CACHE_KEY = 'elevenlabs:premade-voices:v1';
+const PREMADE_CACHE_TTL = 12 * 60 * 60;
+const CHINESE_HINT = /chinese|mandarin|taiwan|cantonese|\bzh\b|中文|國語|台灣|臺灣/i;
+const VOICE_ID_RE = /^[A-Za-z0-9]{10,40}$/;
+
+interface RawVoice {
+  voice_id?: string;
+  name?: string;
+  category?: string;
+  labels?: Record<string, unknown> | null;
+  verified_languages?: Array<{ language?: string; accent?: string; locale?: string }> | null;
+}
+
+function normalizeLabels(raw: RawVoice): Record<string, string> {
+  const labels: Record<string, string> = {};
+  if (raw.labels && typeof raw.labels === 'object') {
+    for (const [key, value] of Object.entries(raw.labels)) {
+      if (typeof value === 'string' && value.trim()) labels[key] = value.trim();
+    }
+  }
+  const langs = (raw.verified_languages ?? [])
+    .map((item) => [item.language, item.accent, item.locale].filter(Boolean).join(' '))
+    .filter(Boolean);
+  if (langs.length && !labels.language) labels.language = langs.join(', ');
+  return labels;
+}
+
+function isPremade(row: RawVoice): boolean {
+  return (row.category ?? '').toLowerCase() === 'premade' && Boolean(row.voice_id);
+}
+
+function toPremade(row: RawVoice): PremadeVoice {
+  return {
+    voiceId: row.voice_id as string,
+    name: (row.name ?? row.voice_id ?? '').trim() || (row.voice_id as string),
+    labels: normalizeLabels(row),
+  };
+}
+
+function chineseScore(voice: PremadeVoice): number {
+  const blob = [voice.name, ...Object.values(voice.labels)].join(' ');
+  return CHINESE_HINT.test(blob) ? 0 : 1;
+}
+
+async function fetchPremadeFromV1(apiKey: string): Promise<PremadeVoice[] | null> {
+  const res = await fetch(`${ELEVENLABS_BASE}/voices`, { headers: { 'xi-api-key': apiKey } });
+  if (!res.ok) return null;
+  const data = await res.json() as { voices?: RawVoice[] };
+  return (data.voices ?? []).filter(isPremade).map(toPremade);
+}
+
+async function fetchPremadeFromV2(apiKey: string): Promise<PremadeVoice[]> {
+  const voices: PremadeVoice[] = [];
+  let pageToken: string | null = null;
+  for (let page = 0; page < 10; page++) {
+    const url = new URL('https://api.elevenlabs.io/v2/voices');
+    url.searchParams.set('category', 'premade');
+    url.searchParams.set('page_size', '100');
+    url.searchParams.set('include_total_count', 'false');
+    if (pageToken) url.searchParams.set('next_page_token', pageToken);
+    const res = await fetch(url, { headers: { 'xi-api-key': apiKey } });
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new ElevenLabsError(res.status, `ElevenLabs 聲音清單失敗 (${res.status}): ${text.slice(0, 300)}`);
+    }
+    const data = await res.json() as { voices?: RawVoice[]; has_more?: boolean; next_page_token?: string | null };
+    voices.push(...(data.voices ?? []).filter(isPremade).map(toPremade));
+    if (!data.has_more || !data.next_page_token) break;
+    pageToken = data.next_page_token;
+  }
+  return voices;
+}
+
+/** 帳號內建預設聲音。不含 clone／來賓聲音。中文相關標籤排前面。 */
+export async function listPremadeVoices(env: Env): Promise<PremadeVoice[]> {
+  const cached = await cacheGet<PremadeVoice[]>(env, PREMADE_CACHE_KEY);
+  if (cached?.length) return cached;
+  const apiKey = requireApiKey(env);
+  const fromV1 = await fetchPremadeFromV1(apiKey).catch(() => null);
+  const voices = fromV1?.length ? fromV1 : await fetchPremadeFromV2(apiKey);
+  voices.sort((a, b) => chineseScore(a) - chineseScore(b) || a.name.localeCompare(b.name, 'en'));
+  if (voices.length) await cacheSet(env, PREMADE_CACHE_KEY, voices, PREMADE_CACHE_TTL);
+  return voices;
+}
+
+export function isVoiceIdFormat(voiceId: string): boolean {
+  return VOICE_ID_RE.test(voiceId);
+}
+
+export async function isPremadeVoiceId(env: Env, voiceId: string): Promise<boolean> {
+  if (!isVoiceIdFormat(voiceId)) return false;
+  const voices = await listPremadeVoices(env);
+  return voices.some((voice) => voice.voiceId === voiceId);
+}
+
+export function genderFromVoiceLabels(labels: Record<string, string> | undefined): 'male' | 'female' | undefined {
+  const gender = labels?.gender?.trim().toLowerCase();
+  if (gender === 'male' || gender === 'female') return gender;
+  return undefined;
 }
 
 /** 刪除 cloned voice(刪除來賓時呼叫,避免聲音殘留在 ElevenLabs 帳號) */

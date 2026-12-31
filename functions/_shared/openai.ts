@@ -228,7 +228,7 @@ async function parseImageResponse(res: Response): Promise<Uint8Array> {
 /** 產生圖片,回傳 JPEG bytes。提示詞先經較強文字模型改寫,再交給圖像模型 */
 export async function generateImage(
   env: Env,
-  params: { prompt: string; size?: ImageSize; quality?: ImageQuality; model?: string; polish?: boolean },
+  params: { prompt: string; size?: ImageSize; quality?: ImageQuality; model?: string; polish?: boolean; timeoutMs?: number },
 ): Promise<Uint8Array> {
   const apiKey = requireApiKey(env);
   const model = params.model ?? imageModel(env);
@@ -244,6 +244,7 @@ export async function generateImage(
       output_format: 'jpeg',
       n: 1,
     }),
+    signal: params.timeoutMs ? AbortSignal.timeout(params.timeoutMs) : undefined,
   });
   const bytes = await parseImageResponse(res);
   await noteLlmCall(env, { provider: 'openai', model, imageCount: 1, feature: 'image' });

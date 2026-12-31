@@ -12,7 +12,7 @@ const WORKSPACE_TIMEOUT_MS = 40_000;
 /** 官網長文要等模型寫完 700 字以上，25 秒會被瀏覽器先中斷 */
 const SEO_ARTICLE_TIMEOUT_MS = 100_000;
 
-type RequestOpts = RequestInit & { timeoutMs?: number; retryOn5xx?: boolean };
+type RequestOpts = RequestInit & { timeoutMs?: number; retryOn5xx?: boolean; timeoutMessage?: string };
 
 async function requestOnce<T>(path: string, init: RequestOpts | undefined, timeoutMs: number): Promise<T> {
   const ctrl = new AbortController();
@@ -35,7 +35,7 @@ async function requestOnce<T>(path: string, init: RequestOpts | undefined, timeo
   } catch (e) {
     if (e instanceof ApiError) throw e;
     if (e instanceof DOMException && e.name === 'AbortError') {
-      throw new ApiError(0, '連線逾時，請再試一次');
+      throw new ApiError(0, init?.timeoutMessage ?? '連線逾時，請再試一次');
     }
     throw e;
   } finally {
@@ -933,12 +933,15 @@ export const api = {
   draftAgentPersona: (id: string) =>
     request<{ draft: { nickname: string; characterTitle: string; temperament: string; catchphrase: string; focus: string } }>(`/api/agents/${id}/draft`, { method: 'POST' }),
 
-  agentVoicePreview: (id: string, body: { voice?: 'male' | 'female'; nickname?: string }, signal?: AbortSignal) =>
+  agentVoicePreview: (id: string, body: { voice?: 'male' | 'female'; voiceId?: string; nickname?: string }, signal?: AbortSignal) =>
     requestAudio(`/api/agents/${id}/voice`, body, signal),
+
+  listElevenLabsVoices: () =>
+    request<{ voices: Array<{ voiceId: string; name: string; labels: Record<string, string> }> }>('/api/elevenlabs/voices', { timeoutMs: 40_000 }),
 
   updateAgentPersona: (id: string, body: {
     nickname?: string; characterTitle?: string; temperament?: string; catchphrase?: string; focus?: string;
-    voice?: 'male' | 'female'; enabled?: boolean;
+    voice?: 'male' | 'female'; voiceId?: string; enabled?: boolean;
   }) =>
     request<{ agent: { id: string; displayName: string; persona: import('@/types').AgentPersona } }>(`/api/agents/${id}`, {
       method: 'PUT',
@@ -946,7 +949,11 @@ export const api = {
     }),
 
   generateAgentAvatar: (id: string) =>
-    request<{ avatarUrl: string }>(`/api/agents/${id}/avatar`, { method: 'POST' }),
+    request<{ avatarUrl: string }>(`/api/agents/${id}/avatar`, {
+      method: 'POST',
+      timeoutMs: 90_000,
+      timeoutMessage: '頭像還在畫，請稍等後重新整理頁面，看頭像有沒有更新。',
+    }),
 
   collaborations: () =>
     request<{ collaborations: (import('@/types').Collaboration & { latestBrief?: import('@/types').CollaborationBrief | null })[] }>('/api/collaborations'),

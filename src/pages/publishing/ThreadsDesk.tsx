@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
 import { api, ApiError } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
+import { cleanThreadsTargetText } from '@/lib/threads-target-text';
 import type { ContentStatus, PublishingJobStatus, ThreadsDeskSlot, ThreadsReplyTarget } from '@/types';
 
 const contentStatusLabel: Partial<Record<ContentStatus, string>> = {
@@ -515,6 +516,9 @@ function ReplyCard({
   musePatrol?: boolean;
 }) {
   const key = `reply-${reply.id}`;
+  const original = cleanThreadsTargetText(reply.targetText, reply.targetUsername) || '（無原文）';
+  const replyDraft = draft.trim();
+  const canApprove = Boolean(replyDraft);
   return (
     <Card>
       <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 6 }}>
@@ -522,29 +526,43 @@ function ReplyCard({
         {reply.targetUsername && <Badge>@{reply.targetUsername}</Badge>}
         {reply.sourceKeyword && <Badge tone="secondary">{reply.sourceKeyword}</Badge>}
       </div>
-      <p style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.6, marginBottom: 8 }}>
-        {reply.targetText || '（無原文）'}
-      </p>
-      {reply.targetPermalink && (
-        <p style={{ fontSize: 12, marginBottom: 8 }}>
-          <a href={reply.targetPermalink} target="_blank" rel="noreferrer">原文 ↗</a>
+      <div style={{
+        background: 'var(--color-bg-soft)', borderRadius: 10, padding: '10px 12px', marginBottom: 10,
+      }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 4 }}>
+          對方原文
+          {reply.targetPermalink && (
+            <a href={reply.targetPermalink} target="_blank" rel="noreferrer" style={{ marginLeft: 8, fontWeight: 500 }}>
+              查看原文 ↗
+            </a>
+          )}
+        </div>
+        <p style={{ fontSize: 13.5, whiteSpace: 'pre-wrap', lineHeight: 1.7, margin: 0 }}>
+          {original}
         </p>
-      )}
-      {editing ? (
-        <textarea rows={3} value={draft} onChange={(e) => onDraftChange(e.target.value)} style={{ ...textareaStyle, marginBottom: 10 }} />
-      ) : (
-        <p style={{ fontSize: 13, color: 'var(--color-text-muted)', whiteSpace: 'pre-wrap', marginBottom: 10 }}>
-          回覆草稿：{reply.replyText || '（尚無草稿,按「改」自己寫）'}
-        </p>
-      )}
+      </div>
+      <div style={{ marginBottom: 10 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 4 }}>準備回覆</div>
+        {editing ? (
+          <textarea rows={4} value={draft} onChange={(e) => onDraftChange(e.target.value)} style={textareaStyle} />
+        ) : (
+          <p style={{
+            fontSize: 13.5, whiteSpace: 'pre-wrap', lineHeight: 1.7, margin: 0,
+            padding: '10px 12px', border: '1px solid var(--color-border)', borderRadius: 10,
+            color: 'var(--color-text)',
+          }}>
+            {replyDraft || '這則還沒有回覆草稿，請按「改」自己寫'}
+          </p>
+        )}
+      </div>
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <Button
-          disabled={busy}
+          disabled={busy || !canApprove}
           onClick={() => onAction(key, async () => {
             const res = await api.actThreadsDesk(slug, {
               action: 'reply_approve',
               replyId: reply.id,
-              replyText: draft || reply.replyText || undefined,
+              replyText: replyDraft,
               revision: reply.revision ?? 1,
             });
             return res.detail ?? '已核准，發送中';

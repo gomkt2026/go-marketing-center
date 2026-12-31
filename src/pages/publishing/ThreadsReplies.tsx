@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import { useBrand } from '@/context/BrandContext';
 import { api } from '@/lib/api';
 import { useAsyncData, LoadingState, ErrorState } from '@/hooks/useAsyncData';
+import { cleanThreadsTargetText } from '@/lib/threads-target-text';
 import type { ThreadsKeywordHit, ThreadsReplyDraft, ThreadsReplyStatus, ThreadsReplyTarget } from '@/types';
 
 const TABS: { id: string; label: string }[] = [
@@ -313,7 +314,7 @@ export function ThreadsReplies() {
                       )}
                     </div>
                     <p style={{ fontSize: 13, whiteSpace: 'pre-wrap', color: 'var(--color-text)' }}>
-                      {hit.text || '（無文字）'}
+                      {cleanThreadsTargetText(hit.text, hit.username) || '（無文字）'}
                     </p>
                   </div>
 
@@ -408,7 +409,7 @@ export function ThreadsReplies() {
                         disabled={generatingId === hit.id || !hit.text}
                         onClick={() => void generateReply({
                           key: hit.id,
-                          text: hit.text ?? '',
+                          text: cleanThreadsTargetText(hit.text, hit.username),
                           username: hit.username,
                           keyword: hit.sourceKeyword,
                         })}
@@ -478,7 +479,7 @@ export function ThreadsReplies() {
                     )}
                   </div>
                   <p style={{ fontSize: 13, whiteSpace: 'pre-wrap', color: 'var(--color-text)' }}>
-                    {t.targetText}
+                    {cleanThreadsTargetText(t.targetText, t.targetUsername) || '（無原文）'}
                   </p>
                 </div>
 
@@ -488,10 +489,10 @@ export function ThreadsReplies() {
                   </p>
                 )}
 
-                {t.replyText != null && (
+                {(t.replyText != null || t.status === 'pending' || t.status === 'failed') && (
                   <div style={{ marginBottom: 10 }}>
                     <div style={{ fontSize: 12.5, fontWeight: 700, marginBottom: 4 }}>
-                      {t.status === 'replied' ? '已發布的回覆' : '將發布的回覆'}
+                      {t.status === 'replied' ? '已發布的回覆' : '準備回覆'}
                       {t.replyPermalink && (
                         <a href={t.replyPermalink} target="_blank" rel="noreferrer" style={{ marginLeft: 8, fontWeight: 500 }}>
                           查看回覆 ↗
@@ -514,7 +515,7 @@ export function ThreadsReplies() {
                         fontSize: 13.5, whiteSpace: 'pre-wrap', padding: '10px 12px',
                         border: '1px solid var(--color-border)', borderRadius: 10,
                       }}>
-                        {t.replyText}
+                        {t.replyText?.trim() || '這則還沒有回覆草稿，請按「編輯」自己寫'}
                       </p>
                     )}
                   </div>
@@ -554,18 +555,18 @@ export function ThreadsReplies() {
                   </div>
                 )}
 
-                {(t.status === 'pending' || t.status === 'failed') && t.replyText != null && (
+                {(t.status === 'pending' || t.status === 'failed') && (
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                     {isEditing ? (
                       <>
-                        <Button variant="primary" disabled={busy || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve', editText)}>
+                        <Button variant="primary" disabled={busy || !editText.trim() || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve', editText)}>
                           {busy ? '處理中...' : data.canPatrol ? '核准修改後的回覆' : '發布修改後的回覆'}
                         </Button>
                         <Button variant="ghost" onClick={() => setEditingId(null)}>取消編輯</Button>
                       </>
                     ) : (
                       <>
-                        <Button variant="primary" disabled={busy || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve')}>
+                        <Button variant="primary" disabled={busy || !t.replyText?.trim() || (!data.canPatrol && capReached)} onClick={() => void act(t, 'approve')}>
                           {busy ? '處理中...' : '核准並發送'}
                         </Button>
                         <Button
@@ -580,7 +581,7 @@ export function ThreadsReplies() {
                             disabled={generatingId === t.id || !t.targetText}
                             onClick={() => void generateReply({
                               key: t.id,
-                              text: t.targetText ?? '',
+                              text: cleanThreadsTargetText(t.targetText, t.targetUsername),
                               username: t.targetUsername,
                               keyword: t.sourceKeyword,
                               applyToEdit: true,

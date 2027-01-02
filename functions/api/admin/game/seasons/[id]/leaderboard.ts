@@ -36,6 +36,11 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
     achievedAt: r.achievedAt,
     isWinner: winners.has(r.playerId),
     winnerNote: winners.get(r.playerId) ?? '',
+    reviewStatus: r.reviewStatus,
+    reviewNote: r.reviewNote,
+    inputTrusted: r.inputTrusted,
+    activeMs: r.activeMs,
+    distM: r.distM,
   })));
   return json({ season, map, entries });
 };

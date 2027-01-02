@@ -84,6 +84,9 @@ export interface Env {
   LINE_OPS_ADD_FRIEND_URL?: string;
   /** Cesium ion token（場域地圖 3D；Community 方案僅限評估/非商用） */
   CESIUM_ION_TOKEN?: string;
+  /** 匠城出任務人機驗證。兩支都設定後，開局與送分才會強制檢查。 */
+  TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET?: string;
 }
 
 export function getSessionSecret(env: Env): string {

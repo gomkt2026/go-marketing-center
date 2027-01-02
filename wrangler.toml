@@ -17,6 +17,7 @@ pages_build_output_dir = "dist"
 # 服務展示書管理頁：ADMIN_TOKEN（未設定則沿用 ADMIN_PASSWORD）、IP_SALT（選填）
 # THREADS_OAUTH_REDIRECT 選填,預設 {站台網址}/api/threads-oauth/callback(需登記在 Meta App 的 Threads 重新導向 URI)
 # META_LOGIN_CONFIG_ID：Washgo.Marketing「GO行銷中心發文」組態。有值時 Facebook 登入改帶 config_id。
+# 匠城出任務人機驗證：TURNSTILE_SITE_KEY / TURNSTILE_SECRET。兩支都設定後，開局與送分才會強制檢查。
 
 [vars]
 META_LOGIN_CONFIG_ID = "1520427513482474"

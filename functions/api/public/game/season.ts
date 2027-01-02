@@ -13,6 +13,7 @@ export const onRequestGet: PagesFunction<Env> = async (context) => {
           prize: season.prize, topN: season.topN, prizeMap: season.prizeMap,
         }
         : null,
+      turnstileSiteKey: context.env.TURNSTILE_SECRET ? (context.env.TURNSTILE_SITE_KEY || null) : null,
     }, 200, { 'Cache-Control': 'public, max-age=60' });
   } catch (e) {
     console.error('[game/season]', e);

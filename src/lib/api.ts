@@ -1667,6 +1667,11 @@ export interface GameBoardEntry {
   isBlocked: boolean;
   isWinner: boolean;
   winnerNote: string;
+  reviewStatus?: string;
+  reviewNote?: string;
+  inputTrusted?: number;
+  activeMs?: number;
+  distM?: number;
 }
 
 export const gameAdminApi = {
@@ -1689,6 +1694,8 @@ export const gameAdminApi = {
     request<{ ok: boolean }>(`/api/admin/game/players/${playerId}`, {
       method: 'PATCH', body: JSON.stringify({ isBlocked }),
     }),
+  reviewScore: (body: { playerId: string; seasonId: string; map: GameMap; status: 'ok' | 'pending' | 'rejected'; note?: string }) =>
+    request<{ ok: boolean }>('/api/admin/game/review', { method: 'POST', body: JSON.stringify(body) }),
   wishes: () => request<{ wishes: GameWish[] }>('/api/game/wishes'),
   setWishStatus: (id: string, status: 'visible' | 'hidden') =>
     request<{ ok: boolean }>(`/api/game/wishes/${id}`, {

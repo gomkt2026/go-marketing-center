@@ -32,7 +32,7 @@ function formatDateTime(iso: string): string {
 function emptyForm(): GameSeasonInput {
   const start = new Date();
   start.setMinutes(0, 0, 0);
-  const end = new Date(start.getTime() + 14 * 86400_000);
+  const end = new Date(start.getTime() + 21 * 86400_000);
   return { name: '', startsAt: start.toISOString(), endsAt: end.toISOString(), prize: '', topN: 10, isActive: true, prizeMap: 's' };
 }
 
@@ -218,8 +218,10 @@ export function GameSeasons() {
 
   async function markTopN() {
     if (!season || boardMap !== season.prizeMap) return;
-    const top = entries.filter((e) => !e.isBlocked).slice(0, season.topN).filter((e) => !e.isWinner);
+    const top = entries.filter((e) => !e.isBlocked && e.reviewStatus !== 'rejected').slice(0, season.topN).filter((e) => !e.isWinner);
     if (!top.length) return;
+    const pending = top.filter((e) => e.reviewStatus === 'pending');
+    if (pending.length && !window.confirm(`前段有 ${pending.length} 筆待複核成績。仍要標記得獎嗎？建議先看過操作紀錄。`)) return;
     if (!window.confirm(`把${GAME_MAP_LABELS[boardMap]}前 ${season.topN} 名（排除已取消資格者）標記為得獎者？`)) return;
     for (const e of top) await gameAdminApi.setWinner(season.id, e.playerId, true, '');
     await loadBoard(selected, boardMap);
@@ -232,11 +234,20 @@ export function GameSeasons() {
     await loadBoard(selected, boardMap);
   }
 
+  async function reviewEntry(e: GameBoardEntry, status: 'ok' | 'rejected') {
+    const note = status === 'rejected'
+      ? (window.prompt(`排除 ${e.nickname} 這筆成績的原因`, e.reviewNote || '操作紀錄異常') ?? null)
+      : '';
+    if (note === null) return;
+    await gameAdminApi.reviewScore({ playerId: e.playerId, seasonId: selected, map: boardMap, status, note });
+    await loadBoard(selected, boardMap);
+  }
+
   return (
     <div>
       <PageHeader
         title="遊戲排行榜"
-        subtitle="管理「匠城出任務」賽季、獎品與得獎名單。公開排行榜只顯示暱稱與遮罩手機。"
+        subtitle="管理「匠城出任務」賽季、獎品與得獎名單。三週挑戰可把結束時間設在開始後 21 天。公開排行榜只顯示暱稱與遮罩手機。"
         actions={(
           <div style={{ display: 'flex', gap: 8 }}>
             <a href="/game/" target="_blank" rel="noopener"><Button variant="ghost">開啟遊戲</Button></a>
@@ -337,6 +348,7 @@ export function GameSeasons() {
                   <th style={th}>最佳成績</th>
                   <th style={th}>次數</th>
                   <th style={th}>達成時間</th>
+                  <th style={th}>複核</th>
                   {season && <th style={th}>得獎</th>}
                   <th style={th}>資格</th>
                 </tr>
@@ -350,6 +362,16 @@ export function GameSeasons() {
                     <td style={{ ...td, fontWeight: 700 }}>NT$ {e.score.toLocaleString('en-US')}</td>
                     <td style={td}>{e.plays}</td>
                     <td style={td}>{formatDateTime(e.achievedAt)}</td>
+                    <td style={td}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <span>{e.reviewStatus === 'pending' ? '待複核' : e.reviewStatus === 'rejected' ? '已排除' : '通過'}{e.reviewNote ? `・${e.reviewNote}` : ''}</span>
+                        <span style={muted}>操作 {e.inputTrusted ?? 0}・移動 {e.distM ?? 0}</span>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <Button variant="ghost" onClick={() => void reviewEntry(e, 'ok')}>通過</Button>
+                          <Button variant="danger" onClick={() => void reviewEntry(e, 'rejected')}>排除</Button>
+                        </div>
+                      </div>
+                    </td>
                     {season && (
                       <td style={td}>
                         <label style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>

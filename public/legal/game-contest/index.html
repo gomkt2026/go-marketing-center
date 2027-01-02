@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>匠城出任務 排行榜挑戰｜GO 行銷中心</title>
+  <meta name="robots" content="index,follow">
+  <meta name="description" content="匠城出任務排行榜挑戰：跑完一班、留下暱稱與手機，依計獎地圖名次確認得獎。">
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif; background: #f4f1ea; color: #2c2c2c; }
+    main { max-width: 760px; margin: 0 auto; padding: 32px 16px 48px; }
+    article { background: #fff; border: 1px solid #e6e2d8; border-radius: 20px; padding: 36px 32px; }
+    h1 { font-size: 24px; margin: 0 0 6px; }
+    h2 { font-size: 16px; margin: 28px 0 10px; }
+    p, li { font-size: 14px; line-height: 1.9; }
+    ul, ol { padding-left: 22px; }
+    .muted { font-size: 12.5px; color: #6c6c6c; }
+    .season { background: #fdebd3; border-radius: 12px; padding: 12px 16px; font-size: 14px; line-height: 1.8; white-space: pre-line; }
+    .cta { display: inline-block; margin-top: 8px; background: #1b2233; color: #fff; text-decoration: none; font-weight: 700; border-radius: 999px; padding: 10px 18px; }
+    a { color: #7a5a48; }
+    .back { display: inline-block; margin-top: 24px; font-weight: 700; }
+  </style>
+</head>
+<body>
+  <main>
+    <article>
+      <h1>匠城出任務 排行榜挑戰</h1>
+      <p class="muted">主辦：INFORCRAFT 匠管。詳細條文見 <a href="/legal/game-rules/">活動辦法</a>。</p>
+
+      <h2>本期賽季</h2>
+      <div class="season" id="season">目前沒有進行中的賽季。你仍可玩遊戲，成績會記在總榜。</div>
+      <p><a class="cta" href="/game/">開始上工</a></p>
+
+      <h2>怎麼參加</h2>
+      <ol>
+        <li>打開 <a href="/game/">匠城出任務</a>。第一次玩只要記住：騎去發光的地方，停下來就會完成。</li>
+        <li>小地圖一班 90 秒。跑完再填暱稱與台灣手機，勾選同意，把成績送上排行榜。</li>
+        <li>同一支手機在同一賽季、同一張地圖，只算最佳成績。</li>
+        <li>獎品只看後台設定的計獎地圖；其他地圖的名次僅供參考。</li>
+      </ol>
+
+      <h2>分享</h2>
+      <p>結算畫面可以產生挑戰連結。朋友打開後會看到你的分數。邀請朋友玩完一班，也可以解鎖隱藏版台灣地圖。分享本身不需要留下個資。</p>
+
+      <h2>公平競賽</h2>
+      <ul>
+        <li>每一局都要先向伺服器開局，遊玩中會回報進度與操作紀錄，結束後才能送分。</li>
+        <li>分數必須跟工單數、事件、遊玩時間與移動紀錄對得上。</li>
+        <li>開局與送分可能需要人機驗證。外掛、改程式、自動化腳本、AI 代打、多支門號重複參賽，主辦單位可以取消資格。</li>
+        <li>高分或操作紀錄異常的成績，得獎前會再人工複核。</li>
+      </ul>
+
+      <h2>個資</h2>
+      <p>上榜只蒐集暱稱與手機，用來顯示排名與聯繫得獎。手機加密保存，公開榜只顯示遮罩號碼。完整說明見活動辦法。</p>
+
+      <a class="back" href="/game/">回到遊戲</a>
+      <a class="back" href="/jiangcheng">匠城介紹頁</a>
+    </article>
+  </main>
+  <script>
+    fetch('/api/public/game/season').then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d || !d.season) return;
+      var s = d.season;
+      var f = function (iso) { return new Date(iso).toLocaleString('zh-TW', { hour12: false }); };
+      var maps = { s: '小地圖', m: '中地圖', l: '大地圖', t: '台灣地圖' };
+      document.getElementById('season').textContent =
+        s.name + '\n活動期間：' + f(s.startsAt) + ' – ' + f(s.endsAt) + '\n計獎地圖：' + (maps[s.prizeMap] || '小地圖')
+        + '\n得獎名額：前 ' + s.topN + ' 名' + (s.prize ? '\n獎品：' + s.prize : '');
+    }).catch(function () {});
+  </script>
+</body>
+</html>

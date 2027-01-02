@@ -31,6 +31,120 @@ export function minRunMs(map: GameMap): number {
   return (MAP_RULES[map].seconds - 5) * 1000;
 }
 
+/** 一班至少要有幾次心跳，才算真的在玩。手機背景節流時也不該誤殺。 */
+export function minHeartbeats(map: GameMap): number {
+  return Math.max(4, Math.floor(MAP_RULES[map].seconds / 20));
+}
+
+const GAME_ENVS = ['line', 'instagram', 'threads', 'facebook', 'mobile', 'desktop'] as const;
+export type GameEnv = typeof GAME_ENVS[number];
+
+export function cleanGameEnv(input: unknown): GameEnv | null {
+  const v = String(input ?? '');
+  return (GAME_ENVS as readonly string[]).includes(v) ? v as GameEnv : null;
+}
+
+export function cleanSrc(input: unknown): string | null {
+  const v = String(input ?? '').replace(/[^a-z0-9_-]/gi, '').slice(0, 24);
+  return v || null;
+}
+
+export function cleanUtm(input: unknown): string | null {
+  const v = String(input ?? '').replace(/[^a-z0-9._-]/gi, '').slice(0, 40);
+  return v || null;
+}
+
+export function cleanRefCode(input: unknown): string | null {
+  return isRefCode(input) ? input : null;
+}
+
+/** 結束心跳若比送出分數低太多，代表中途沒有持續回報。 */
+export const SCORE_HEARTBEAT_SLACK = 8_000;
+
+export interface PlayProof {
+  trusted: number;
+  untrusted: number;
+  activeMs: number;
+  dist: number;
+  turns: number;
+}
+
+export function parsePlayProof(input: unknown): PlayProof | null {
+  if (!input || typeof input !== 'object') return null;
+  const o = input as Record<string, unknown>;
+  const proof: PlayProof = {
+    trusted: Math.round(Number(o.trusted)),
+    untrusted: Math.round(Number(o.untrusted)),
+    activeMs: Math.round(Number(o.activeMs)),
+    dist: Math.round(Number(o.dist)),
+    turns: Math.round(Number(o.turns)),
+  };
+  const vals = [proof.trusted, proof.untrusted, proof.activeMs, proof.dist, proof.turns];
+  if (vals.some((n) => !Number.isInteger(n) || n < 0 || n > 1_000_000)) return null;
+  return proof;
+}
+
+export function minActiveMs(map: GameMap): number {
+  return Math.max(8_000, Math.floor(MAP_RULES[map].seconds * 120));
+}
+
+export function minPlayDist(map: GameMap): number {
+  return map === 't' ? 80 : map === 'l' ? 55 : map === 'm' ? 45 : 35;
+}
+
+/** 沒有真人操作痕跡就不能送分。回傳錯誤訊息或 null。 */
+export function checkPlayProof(proof: PlayProof | null, map: GameMap): string | null {
+  if (!proof) return '缺少遊玩操作紀錄';
+  if (proof.untrusted > 0 && proof.trusted < proof.untrusted) return '操作來源不合理';
+  if (proof.trusted < 8 && proof.activeMs < minActiveMs(map)) return '遊玩操作不足';
+  if (proof.activeMs < Math.floor(minActiveMs(map) * 0.55)) return '遊玩操作不足';
+  if (proof.dist < minPlayDist(map)) return '移動距離不足';
+  if (proof.turns < 2) return '轉向紀錄不足';
+  return null;
+}
+
+/** 通過基本檢查、但仍需人工看一眼的成績。 */
+export function flagPlayProof(proof: PlayProof, score: number, map: GameMap): string | null {
+  const total = proof.trusted + proof.untrusted;
+  if (total > 0 && proof.untrusted / total > 0.12) return '操作來源需複核';
+  if (score >= Math.round(MAP_RULES[map].maxScore * 0.72)) return '高分需複核';
+  if (proof.turns > 0 && proof.dist / proof.turns > 80) return '移動軌跡需複核';
+  return null;
+}
+
+export async function verifyTurnstile(
+  env: Env,
+  token: string,
+  request: Request,
+  action: string,
+): Promise<boolean> {
+  if (!env.TURNSTILE_SECRET) return true;
+  if (!token) return false;
+  const body = new URLSearchParams({ secret: env.TURNSTILE_SECRET, response: token });
+  const ip = request.headers.get('CF-Connecting-IP');
+  if (ip) body.set('remoteip', ip);
+  try {
+    const res = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', { method: 'POST', body });
+    const data = await res.json() as { success?: boolean; action?: string; hostname?: string };
+    if (!data.success) return false;
+    if (data.action && data.action !== action) return false;
+    const host = data.hostname || '';
+    const allowed = new Set<string>(['go-marketing-center.pages.dev']);
+    try { allowed.add(new URL(request.url).hostname); } catch { /* ignore */ }
+    if (env.PUBLIC_BASE_URL) {
+      try { allowed.add(new URL(env.PUBLIC_BASE_URL).hostname); } catch { /* ignore */ }
+    }
+    if (host === 'localhost' || host === '127.0.0.1') {
+      const reqHost = new URL(request.url).hostname;
+      return reqHost === 'localhost' || reqHost === '127.0.0.1';
+    }
+    return !host || allowed.has(host);
+  } catch (e) {
+    console.error('[game] turnstile', e);
+    return false;
+  }
+}
+
 /** 與遊戲內 reward() 一致：單價 ×(1 + 0.4×剩餘時間比例)× 連單倍率（1–2）× 急件 1.8。 */
 const BASE_PAY = { taskgo: 1200, homigo: 1500, washgo: 380 } as const;
 const MAX_MULTIPLIER = 1.4 * 2;
@@ -81,12 +195,17 @@ export interface LeaderboardRow {
   achievedAt: string;
   plays: number;
   isBlocked: boolean;
+  reviewStatus: string;
+  reviewNote: string;
+  inputTrusted: number;
+  activeMs: number;
+  distM: number;
 }
 
 export function isMissingGameSchema(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
   return /relation ["']?game_(seasons|players|runs|scores|winners|referrals|wishes|wish_supports)["']? does not exist/i.test(msg)
-    || /column ["']?[a-z_.]*(device_id|nickname|player_id|last_seen_at|last_score|ended_at|map)["']? (of relation ["']?game_[a-z]+["']? )?does not exist/i.test(msg);
+    || /column ["']?[a-z_.]*(device_id|nickname|player_id|last_seen_at|last_score|ended_at|map|heartbeat_count|src|ref_code|env|utm_source|utm_medium|run_id|input_trusted|input_untrusted|active_ms|dist_m|heading_changes|proof_ok|review_status|review_note)["']? (of relation ["']?game_[a-z]+["']? )?does not exist/i.test(msg);
 }
 
 export async function applyGameMigration(env: Env): Promise<string[]> {
@@ -210,6 +329,26 @@ export async function applyGameMigration(env: Env): Promise<string[]> {
     )
   `;
   steps.push('game_wishes');
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS heartbeat_count INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS src TEXT`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS ref_code TEXT`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS env TEXT`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS utm_source TEXT`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS utm_medium TEXT`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_game_runs_ref ON game_runs (ref_code) WHERE ref_code IS NOT NULL`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_game_runs_src ON game_runs (src) WHERE src IS NOT NULL`;
+  await sql`ALTER TABLE game_referrals ADD COLUMN IF NOT EXISTS run_id UUID REFERENCES game_runs(id) ON DELETE SET NULL`;
+  steps.push('game_contest_ready');
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS input_trusted INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS input_untrusted INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS active_ms INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS dist_m INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS heading_changes INTEGER NOT NULL DEFAULT 0`;
+  await sql`ALTER TABLE game_runs ADD COLUMN IF NOT EXISTS proof_ok BOOLEAN`;
+  await sql`ALTER TABLE game_scores ADD COLUMN IF NOT EXISTS review_status TEXT NOT NULL DEFAULT 'ok'`;
+  await sql`ALTER TABLE game_scores ADD COLUMN IF NOT EXISTS review_note TEXT NOT NULL DEFAULT ''`;
+  await sql`CREATE INDEX IF NOT EXISTS idx_game_scores_review ON game_scores (review_status) WHERE review_status <> 'ok'`;
+  steps.push('game_anti_bot');
   return steps;
 }
 
@@ -389,6 +528,11 @@ function mapBoard(rows: Record<string, unknown>[]): LeaderboardRow[] {
     achievedAt: new Date(r.created_at as string).toISOString(),
     plays: Number(r.plays ?? 1),
     isBlocked: Boolean(r.is_blocked),
+    reviewStatus: String(r.review_status ?? 'ok'),
+    reviewNote: String(r.review_note ?? ''),
+    inputTrusted: Number(r.input_trusted ?? 0),
+    activeMs: Number(r.active_ms ?? 0),
+    distM: Number(r.dist_m ?? 0),
   }));
 }
 
@@ -406,9 +550,13 @@ export async function loadLeaderboard(
       SELECT * FROM (
         SELECT DISTINCT ON (s.player_id)
           s.player_id, p.nickname, p.phone_masked, p.phone_enc, p.is_blocked, s.score, s.created_at,
+          s.review_status, s.review_note, r.input_trusted, r.active_ms, r.dist_m,
           COUNT(*) OVER (PARTITION BY s.player_id) AS plays
         FROM game_scores s JOIN game_players p ON p.id = s.player_id
-        WHERE s.season_id = ${seasonId}::uuid AND s.map = ${map} AND (${includeBlocked}::boolean OR NOT p.is_blocked)
+        LEFT JOIN game_runs r ON r.id = s.run_id
+        WHERE s.season_id = ${seasonId}::uuid AND s.map = ${map}
+          AND (${includeBlocked}::boolean OR NOT p.is_blocked)
+          AND (${includeBlocked}::boolean OR s.review_status <> 'rejected')
         ORDER BY s.player_id, s.score DESC, s.created_at ASC
       ) best
       ORDER BY score DESC, created_at ASC
@@ -418,9 +566,13 @@ export async function loadLeaderboard(
       SELECT * FROM (
         SELECT DISTINCT ON (s.player_id)
           s.player_id, p.nickname, p.phone_masked, p.phone_enc, p.is_blocked, s.score, s.created_at,
+          s.review_status, s.review_note, r.input_trusted, r.active_ms, r.dist_m,
           COUNT(*) OVER (PARTITION BY s.player_id) AS plays
         FROM game_scores s JOIN game_players p ON p.id = s.player_id
-        WHERE s.map = ${map} AND (${includeBlocked}::boolean OR NOT p.is_blocked)
+        LEFT JOIN game_runs r ON r.id = s.run_id
+        WHERE s.map = ${map}
+          AND (${includeBlocked}::boolean OR NOT p.is_blocked)
+          AND (${includeBlocked}::boolean OR s.review_status <> 'rejected')
         ORDER BY s.player_id, s.score DESC, s.created_at ASC
       ) best
       ORDER BY score DESC, created_at ASC
